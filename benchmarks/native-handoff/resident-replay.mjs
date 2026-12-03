@@ -17,8 +17,9 @@ const transport = new StdioClientTransport({
   env:{...process.env, AXURE_WRITE_ROOT:dir}, stderr:'pipe',
 });
 const rows = [];
+const heldOutFirst = process.argv.includes('--cold-holdout');
 const samples = [
-  ['cold-earlier','frozen-catalog-plan.json'],
+  heldOutFirst ? ['cold-holdout','frozen-night-school-design.json'] : ['cold-earlier','frozen-catalog-plan.json'],
   ...Array.from({length:5}, () => [
     ['warm-holdout','frozen-night-school-design.json'],
     ['warm-earlier','frozen-catalog-plan.json'],

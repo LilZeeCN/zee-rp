@@ -96,3 +96,14 @@ no page or project cache and still run the native readability/structure gate.
   are checked in.
 
 See [raw measurements and design limitations](recorded-cold-and-workflow.json).
+
+A new same-plan night-school control produced two passing behavior drafts
+(102/102 each), but both failed native handoff due to 26 formula-based viewport
+conditions. Do not divide those elapsed times by the new build time.
+The new fixed-width implementation achieved a cold median of 0.647 s across
+five new processes without bytecode caches, with independent 102/102 behavior
+for the timed output. A model blind review of the four actual Axure-player
+states found the new design a tier higher on this brief. This is separate
+from the greater-than-100× cached-restart result for the device catalog,
+and does not replace a live editor or multi-width comparison. See the
+[night-school comparison](recorded-night-school-comparison.json).
