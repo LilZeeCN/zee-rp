@@ -530,9 +530,9 @@ def _expand_decision_outcomes(pages):
                     label = _text(form.get("label"), ptr(fp, "label"))
                     submit = _text(form.get("submit"), ptr(fp, "submit"))
                     cancel = _text(form.get("cancel"), ptr(fp, "cancel"))
-                    input_block = {"id": "requirement", "role": "input", "label": label}
-                    if "hint" in form:
-                        input_block["hint"] = _text(form["hint"], ptr(fp, "hint"))
+                    hint = _text(form["hint"], ptr(fp, "hint")) if "hint" in form else ""
+                    input_block = {"id": "requirement", "role": "input", "label": label,
+                                   "hint": "必填。"+hint}
                     body = [
                         *([dict(shared[0], id="outcomeContext")] if shared else []),
                         input_block,
@@ -542,10 +542,10 @@ def _expand_decision_outcomes(pages):
                              "feedback": {"id": "validation", "text": _text(form.get("missing"), ptr(fp, "missing"))}},
                             {"label": label+"已填写："+submit, "else": True, "goto": result},
                         ]},
-                        {"id": "cancel", "role": "action", "label": cancel, "style": "quiet", "goto": owner},
                     ]
                     form_plan = {field: plan[field] for field in ("look", "brand") if field in plan}
-                    form_plan.update(title=title, layout="task", blocks=body)
+                    form_plan.update(title=title, layout="task", blocks=body,
+                                     navigation={"id": "cancel", "label": cancel, "goto": owner})
                     generated = {"id": target, "name": title, "composition": form_plan}
                     if "canvas" in page:
                         generated["canvas"] = page["canvas"]
@@ -594,7 +594,7 @@ def expand_composition_pages(spec):
         if any(k in page for k in ("root", "layout", "children", "master", "masters", "slot", "device", "shell")) or "device" in spec:
             fail("E_COMPOSITION", p, "Composition owns the visible page. Use an explicit canvas, not a second root, master or device frame.")
         plan = page.pop("composition")
-        fields(plan, {"look", "brand", "title", "blocks", "layout"}, p)
+        fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation"}, p)
         layout = plan.get("layout", "default")
         if layout not in COMPOSITION_CONTRACT["layouts"]:
             fail("E_COMPOSITION", ptr(p, "layout"), "Unknown page layout role")
@@ -663,6 +663,22 @@ def expand_composition_pages(spec):
             {"type": "box", "children": [], "id": "CompositionAccent", "name": "标题强调线", "w": 48, "h": 4, "fill": c["accent"]},
             _label("CompositionTitle", "页面主标题", title, heading_w, 44 if wide else 34, c["ink"], 700),
         ]
+        if "navigation" in plan:
+            np = ptr(p, "navigation")
+            nav = plan["navigation"]
+            fields(nav, {"id", "label", "goto"}, np)
+            nav_key = ident(nav.get("id"), ptr(np, "id"))
+            if nav_key in roles or nav_key.startswith("Composition"):
+                fail("E_COMPOSITION", ptr(np, "id"), "Header navigation id conflicts with a semantic block")
+            caption = _text(nav.get("label"), ptr(np, "label"))
+            nav_w = min(heading_w, max(116, math.ceil(_width(caption, 16, 600) + 40)))
+            control = _block({**nav, "role": "action", "style": "quiet"}, nav_w, c, np, roles, feedback_variants)
+            if heading_w - nav_w >= 176:
+                brand_cell = _label("CompositionBrand", "品牌栏", brand, heading_w - nav_w - 12, 14, c["accent"], 700)
+                hero[0] = _box("CompositionMasthead", "标识与页首导航", heading_w, [brand_cell, control],
+                               layout="row", align="center", gap=12)
+            else:
+                hero.insert(1, control)
         make = lambda e, width, **style: _block(e[0], width, c, e[1], roles, feedback_variants,
                                               decision_contexts=decision_contexts, **style)
         workflow = _workflow_content(layout, entries, make, hero, c, main, total, split)

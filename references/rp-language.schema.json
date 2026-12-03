@@ -82238,6 +82238,29 @@
             "handoff"
           ]
         },
+        "navigation": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1
+            },
+            "goto": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+            }
+          },
+          "required": [
+            "id",
+            "label",
+            "goto"
+          ],
+          "additionalProperties": false
+        },
         "blocks": {
           "type": "array",
           "items": {

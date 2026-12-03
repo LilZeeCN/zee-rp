@@ -7,6 +7,7 @@ import { generatePrototype } from '../scripts/mcp-tools.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 import { verifyOfficialPreview } from '../scripts/authoring-workflow.mjs';
 import { nativeCheck } from '../scripts/native-check.mjs';
+import { auditNativeHandoff } from '../scripts/interaction-lint.mjs';
 
 const read = () => JSON.parse(readFileSync(new URL('../examples/composition/review-decisions.json', import.meta.url)));
 const click = target => ({action:'click',target});
@@ -18,6 +19,7 @@ const outcomeSteps=[
   click('review/decision_approve'),page('已通过申请'),click('approved/back'),
   click('home/queue_record_lights_action'),click('review/decision_sendback'),page('补充退回原因'),
   text('returnReason/outcomeContext_deadline','今天 15:00 前答复'),
+  text('returnReason/requirement_hint','必填。写给申请人，说明缺哪些材料。'),
   click('returnReason/cancel'),page('舞台灯借用审核'),
   click('review/decision_sendback'),page('补充退回原因'),click('returnReason/submit'),
   text('returnReason/validation','请先写明要补什么，再退回申请。'),
@@ -31,15 +33,20 @@ for(const width of [390,1000]) {
   test('choice determines its prerequisites at '+width+'px',{timeout:180000},async t=>{
     const wd=join(work,String(width)); mkdirSync(wd,{recursive:true});
     const input=read(); for(const p of input.pages) p.canvas[0]=width;
-    const rp=join(wd,'design.rp');
-    const built=generatePrototype({spec:input,cwd:wd,output:rp,overwrite:true,compact:false});
-    assert.equal(built.status,'completed',JSON.stringify(built.diagnostics??built));
-    assert.equal(built.editorHandoff.status,'passed');
+    const timed = width === 1000 ? process.env.ZEE_OUTCOME_TIMED_RP : null;
+    const rp=timed||join(wd,'design.rp');
+    if (!timed) {
+      const built=generatePrototype({spec:input,cwd:wd,output:rp,overwrite:true,compact:false});
+      assert.equal(built.status,'completed',JSON.stringify(built.diagnostics??built));
+      assert.equal(built.editorHandoff.status,'passed');
+    }
     const doc=readRp(readFileSync(rp),{includeUsage:true});
+    assert.equal(auditNativeHandoff(doc).status,'passed');
     assert.equal(doc.counts.pages,input.pages.length+1);
     assert.equal(doc.counts.problems,0); assert.equal(doc.counts.danglingRefs,0);
     const decision=doc.pages.find(p=>p.name==='舞台灯借用审核').widgets;
     assert.equal(decision.filter(w=>w.type==='TextBox').length,0);
+    assert.ok(decision.find(w=>w.name==='返回审核队列').y < decision.find(w=>w.name==='通过申请').y);
     for(const name of ['通过申请','退回补材料']) {
       const event=decision.find(w=>w.name===name).interactions[0];
       assert.equal(event.cases.length,1);
@@ -49,6 +56,7 @@ for(const width of [390,1000]) {
     const form=doc.pages.find(p=>p.name==='补充退回原因').widgets;
     assert.equal(form.find(w=>w.name==='需要补充的材料').type,'TextBox');
     assert.equal(form.find(w=>w.name==='答复时限').text,'今天 15:00 前答复');
+    assert.ok(form.find(w=>w.name==='取消，返回审核').y < form.find(w=>w.name==='需要补充的材料').y);
     const cases=form.find(w=>w.name==='确认退回申请').interactions[0].cases;
     assert.deepEqual(cases.map(c=>c.description),['需要补充的材料未填写：提示补充','需要补充的材料已填写：确认退回申请']);
     assert.ok(cases[0].hasCondition);

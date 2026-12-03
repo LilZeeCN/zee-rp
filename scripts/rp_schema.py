@@ -500,6 +500,7 @@ def language_schema():
     ]
     defs["composition"] = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
         "title": nonempty, "layout": {"enum": COMPOSITION_CONTRACT["layouts"]},
+        "navigation": obj({"id": ident, "label": nonempty, "goto": ident}, ["id", "label", "goto"]),
         "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])
     page = obj({"id": ident, "name": text, "device": {"enum": sorted(DEVICE_CANVAS_PRESETS)}, "shell": {"enum": sorted(DEVICE_CANVAS_PRESETS)},
                 "domain": {"enum": ["web", "mobile", "doc", "test"]},
