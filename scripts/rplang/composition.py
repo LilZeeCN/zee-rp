@@ -123,7 +123,12 @@ def _decision_queue(key, block, w, c, path, roles, feedback, *, handoff_view=Fal
     declared = {item["status"] for item in items if isinstance(item, dict) and item.get("status") in ("ready", "blocked", "done")}
     empty = "ready" not in declared
     ancillary = {"blocked", "done"} & declared
-    rail = w >= 800 and (bool(ancillary) if handoff_view or not empty else {"blocked", "done"} <= declared)
+    presentation = block.get("presentation", "rail")
+    if presentation not in ("rail", "bands"):
+        fail("E_COMPOSITION", ptr(path, "presentation"), "Choose rail or bands")
+    bands = presentation == "bands"
+    rail = not bands and w >= 800 and (bool(ancillary) if handoff_view or not empty else {"blocked", "done"} <= declared)
+    reference_row = bands and w >= 800 and {"blocked", "done"} <= declared
     handoff = _text(block["handoff"], ptr(path, "handoff")) if "handoff" in block else None
     if handoff is not None and not empty:
         fail("E_COMPOSITION", ptr(path, "handoff"), "Handoff copy is only for a queue with no ready records")
@@ -133,6 +138,9 @@ def _decision_queue(key, block, w, c, path, roles, feedback, *, handoff_view=Fal
     leave_rail = empty and not handoff_view
     widths = {"ready": w if leave_rail else ready_w,
               "blocked": ready_w if leave_rail and rail else rail_w or w, "done": rail_w or w}
+    if reference_row:
+        widths["done"] = int(w * .34)
+        widths["blocked"] = w - widths["done"] - column_gap
     groups, seen = {"ready": [], "blocked": [], "done": []}, set()
     for i, item in enumerate(items):
         p = ptr(ip, i)
@@ -199,7 +207,7 @@ def _decision_queue(key, block, w, c, path, roles, feedback, *, handoff_view=Fal
                                  fill=c["emphasis"], stroke=c["rule"], radius=10))
             continue
         sections.append(_box(gid, name+"分组", width, [heading, *records], gap=8))
-    if leave_rail and rail:
+    if (leave_rail and rail) or reference_row:
         reference = _box(key+"_reference", "等待与办结", w, sections[1:], layout="row",
                          align="start", gap=column_gap)
         return _box(key, "处理队列", w, [sections[0], reference], gap=24)

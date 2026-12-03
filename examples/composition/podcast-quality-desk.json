@@ -69,7 +69,8 @@
                 "detail": "等受访者同意公开；不要提前提交。",
                 "status": "blocked"
               }
-            ]
+            ],
+            "presentation": "bands"
           }
         ],
         "navigation": {

@@ -46,7 +46,8 @@
     "decisionQueue": {
       "items": "decision-items",
       "labels": "optional-decision-labels",
-      "handoff": "optional-name"
+      "handoff": "optional-name",
+      "presentation": "optional-decision-presentation"
     },
     "decisionContext": {
       "page": "id",

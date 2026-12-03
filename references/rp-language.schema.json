@@ -82802,6 +82802,12 @@
                   "handoff": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "presentation": {
+                    "enum": [
+                      "rail",
+                      "bands"
+                    ]
                   }
                 },
                 "required": [

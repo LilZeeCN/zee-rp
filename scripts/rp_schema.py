@@ -481,6 +481,7 @@ def language_schema():
         "optional-collection-labels": obj({key: nonempty for key in COMPOSITION_CONTRACT["collectionLabelDefaults"]}),
         "optional-summary-size": {"enum": ["normal", "prominent"]},
         "optional-decision-labels": obj({key: nonempty for key in COMPOSITION_CONTRACT["decisionLabelDefaults"]}),
+        "optional-decision-presentation": {"enum": ["rail", "bands"]},
         "decision-items": {**array({"oneOf": decision_items}), "maxItems": 24},
         "decision-options": {**array(obj({
             "id": ident, "label": nonempty, "goto": ident, "style": {"enum": ["primary", "secondary"]},

@@ -75,6 +75,8 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 
 如果交班页要显示原队列剩余的等待项和已办项，用 `{"role":"decisionHandoff","id":"episodes","page":"home","queue":"episodes","text":"留给下一班跟进。"}` 引用原队列，而不是抄数据。它在生成时忽略可办项，保留等待和办结；两页同样的版心下，桌面依然在同一边显示这些记录。它描述的是交班预览，不会在运行时读写状态。
 
+原队列可加 `"presentation":"bands"`：可办事项占前方整行，等待和办结放在下方的固定栏位。交班后整行换成简短的空态说明，后两组使用相同栏位，不会在任务数归零时挤到一侧。
+
 ### 决定在先，只收这一条路径需要的资料
 
 `decisionOutcomes` 接收 2–4 个 `options`，每个有 `id,label,goto`。不需要额外资料时，按钮直接打开结果页；需要原因或编号时，加 `requireText`：
