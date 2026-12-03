@@ -68,3 +68,7 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 手机先展示可办项，再展示卡住和已结束的项；版心至少 800px 时，将等待和办结放到旁边，以便同时看清工作和阻碍。可办项可选填 `deadline` 和 `priority:"urgent"`；显式紧急项先显示且按钮更突出，其余同组保持计划顺序，不从文案或日期猜紧急程度。可办项必须提供动作和页目标；其他项不可带假按钮。`labels` 可覆盖 `ready`、`blocked`、`done`、`empty`，无待办时也会用结构化空态明确说明。每个可办项都生成单独命名的原生 Axure 按钮与打开链接动作，验收定位符为 `pageId/queueId_record_itemId_action`。只处理这份计划的固定快照，不会自动更新业务状态、持久化或判断权限。
 
 见[完整审核原型](../examples/composition/review-desk.json)：打开两条申请之一，回放通过、缺材料报错、退回和无待办四类结果。单一画布按宽度选择横排或竖排，这不是实时自适应视图。
+
+在记录指向的审批页加 `{"role":"decisionContext","id":"contextCard","page":"home","queue":"queue","item":"lights"}`，会自动带上同一条申请的名称、时限和已知信息。换页不会丢掉决定所需的资料；改一处定稿就能刷新两处。引用串到其他申请会拒绝生成。生成后的文字仍是普通 Axure 文字，可人工改，不是运行时绑定。`action.style:"quiet"` 适合「返回」一类导航，让它不与提交或退回争抢。
+
+没有可办项的快照可写 `handoff`，将「没有待办」与交班说明合成一个醒目的提示，再展示未解除的阻碍和已办记录，而不是留下一个大空列。有可办记录时不得写交班提示。

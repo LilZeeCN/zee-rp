@@ -76,7 +76,7 @@
             "id": "empty",
             "label": "查看本班结束状态",
             "goto": "empty",
-            "style": "secondary"
+            "style": "quiet"
           }
         ]
       }
@@ -94,6 +94,13 @@
         "title": "舞台灯借用审核",
         "layout": "task",
         "blocks": [
+          {
+            "role": "decisionContext",
+            "id": "contextCard",
+            "page": "home",
+            "queue": "queue",
+            "item": "lights"
+          },
           {
             "role": "lead",
             "id": "context",
@@ -149,7 +156,7 @@
             "id": "back",
             "label": "返回审核队列",
             "goto": "home",
-            "style": "secondary"
+            "style": "quiet"
           }
         ]
       }
@@ -168,6 +175,13 @@
         "layout": "default",
         "blocks": [
           {
+            "role": "decisionContext",
+            "id": "contextCard",
+            "page": "home",
+            "queue": "queue",
+            "item": "route"
+          },
+          {
             "role": "lead",
             "id": "intro",
             "text": "档案室将导览牌交给当天值班员。"
@@ -177,7 +191,7 @@
             "id": "back",
             "label": "返回审核队列",
             "goto": "home",
-            "style": "secondary"
+            "style": "quiet"
           }
         ]
       }
@@ -205,7 +219,7 @@
             "id": "back",
             "label": "返回审核队列",
             "goto": "home",
-            "style": "secondary"
+            "style": "quiet"
           }
         ]
       }
@@ -233,7 +247,7 @@
             "id": "back",
             "label": "返回审核队列",
             "goto": "home",
-            "style": "secondary"
+            "style": "quiet"
           }
         ]
       }
@@ -251,11 +265,6 @@
         "title": "此班次暂无待审",
         "layout": "catalog",
         "blocks": [
-          {
-            "role": "lead",
-            "id": "handoff",
-            "text": "还有两项等补材料，交给下一班跟进。"
-          },
           {
             "role": "decisionQueue",
             "id": "queue",
@@ -284,14 +293,15 @@
               "blocked": "等补材料",
               "done": "已办结",
               "empty": "当前没有可审核的申请。"
-            }
+            },
+            "handoff": "还有两项等补材料，交给下一班跟进。"
           },
           {
             "role": "action",
             "id": "back",
             "label": "返回审核队列",
             "goto": "home",
-            "style": "secondary"
+            "style": "quiet"
           }
         ]
       }

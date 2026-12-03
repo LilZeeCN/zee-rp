@@ -82419,7 +82419,8 @@
                   "style": {
                     "enum": [
                       "primary",
-                      "secondary"
+                      "secondary",
+                      "quiet"
                     ]
                   },
                   "goto": {
@@ -82766,12 +82767,48 @@
                     },
                     "required": [],
                     "additionalProperties": false
+                  },
+                  "handoff": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
                   "id",
                   "role",
                   "items"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "role": {
+                    "const": "decisionContext"
+                  },
+                  "page": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "queue": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "item": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "role",
+                  "page",
+                  "queue",
+                  "item"
                 ],
                 "additionalProperties": false
               },

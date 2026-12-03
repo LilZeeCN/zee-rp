@@ -120,11 +120,16 @@ def _decision_queue(key, block, w, c, path, roles, feedback):
     items = block.get("items")
     if not isinstance(items, list) or len(items) > 24:
         fail("E_COMPOSITION", ip, "Expected zero to 24 queue records")
-    rail = w >= 800 and any(isinstance(item, dict) and item.get("status") in ("blocked", "done") for item in items)
+    declared = {item["status"] for item in items if isinstance(item, dict) and item.get("status") in ("ready", "blocked", "done")}
+    empty = "ready" not in declared
+    rail = w >= 800 and ({"blocked", "done"} <= declared if empty else bool({"blocked", "done"} & declared))
+    handoff = _text(block["handoff"], ptr(path, "handoff")) if "handoff" in block else None
+    if handoff is not None and not empty:
+        fail("E_COMPOSITION", ptr(path, "handoff"), "Handoff copy is only for a queue with no ready records")
     rail_w = int(w * .34) if rail else 0
     column_gap = 24
     ready_w = w - rail_w - column_gap if rail else w
-    widths = {"ready": ready_w, "blocked": rail_w or w, "done": rail_w or w}
+    widths = {"ready": w if empty else ready_w, "blocked": ready_w if empty and rail else rail_w or w, "done": rail_w or w}
     groups, seen = {"ready": [], "blocked": [], "done": []}, set()
     for i, item in enumerate(items):
         p = ptr(ip, i)
@@ -179,18 +184,29 @@ def _decision_queue(key, block, w, c, path, roles, feedback):
         gid = key + "_group_" + status
         name = labels[status]
         width = widths[status]
-        heading = _label(gid+"_title", name+"分组标题", f"{name} · {len(records)}", width, 20,
+        heading_w = width - 32 if status == "ready" and not records else width
+        heading = _label(gid+"_title", name+"分组标题", f"{name} · {len(records)}", heading_w, 20,
                          c["accent"] if status == "ready" and records else c["ink"], 700)
         if status == "ready" and not records:
-            records = [_label(gid+"_empty", name+"空状态", labels["empty"], width, 15, c["muted"])]
+            inner = width - 32
+            records = [_label(gid+"_empty", name+"空状态", labels["empty"], inner, 16, c["ink"], 600)]
+            if handoff is not None:
+                records.append(_label(gid+"_handoff", "交接说明", handoff, inner, 15, c["muted"]))
+            sections.append(_box(gid, name+"分组", width, [heading, *records], gap=6, padding=16,
+                                 fill=c["emphasis"], stroke=c["rule"], radius=10))
+            continue
         sections.append(_box(gid, name+"分组", width, [heading, *records], gap=8))
+    if empty and rail:
+        reference = _box(key+"_reference", "等待与办结", w, sections[1:], layout="row",
+                         align="start", gap=column_gap)
+        return _box(key, "处理队列", w, [sections[0], reference], gap=24)
     if rail:
         reference = _box(key+"_reference", "等待与办结", rail_w, sections[1:], gap=24)
         return _box(key, "处理队列", w, [sections[0], reference], layout="row", align="start", gap=column_gap)
     return _box(key, "处理队列", w, sections, gap=24)
 
 
-def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False):
+def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False, decision_contexts=None):
     role, key = block["role"], block["id"]
     if role in {"lead", "note", "feedback"}:
         body = _text(block.get("text"), ptr(bp, "text"), empty=(role == "feedback"))
@@ -209,6 +225,18 @@ def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False):
         return _label(key, "处理状态", value, w, 21 if on_receipt else 15, colors["accent"], 700)
     if role == "decisionQueue":
         return _decision_queue(key, block, w, colors, bp, roles, feedback_variants)
+    if role == "decisionContext":
+        record = decision_contexts[key]
+        inner = w - 32
+        label = _text(record.get("label"), bp)
+        status = _text(record.get("detail"), bp)
+        nodes = [_label(key+"_subject", "申请名称", label, inner, 19, colors["ink"], 700)]
+        if "deadline" in record:
+            deadline = _text(record["deadline"], bp)
+            nodes.append(_label(key+"_deadline", "答复时限", deadline, inner, 15, colors["accent"], 700))
+        nodes.append(_label(key+"_detail", "审核前已知信息", status, inner, 15, colors["muted"]))
+        return _box(key, "本次申请摘要", w, nodes, gap=6, padding=16,
+                    fill=colors["emphasis"], stroke=colors["rule"], radius=10)
     if role == "summary":
         caption = _text(block.get("label"), ptr(bp,"label"))
         values = block.get("items")
@@ -359,16 +387,20 @@ def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False):
             # space after the input for live feedback, not repeated help.
             inputs.insert(1, _label(key+"_hint",label+"说明",hint,w,13,colors["muted"]))
         return _box(key + "_group", label+"区", w, inputs, gap=8)
-    primary = block.get("style", "primary")
-    if primary not in COMPOSITION_CONTRACT["styles"]:
-        fail("E_COMPOSITION", ptr(bp, "style"), "Use primary or secondary")
+    style = block.get("style", "primary")
+    if style not in COMPOSITION_CONTRACT["styles"]:
+        fail("E_COMPOSITION", ptr(bp, "style"), "Use primary, secondary, or quiet")
+    primary = style == "primary"
+    quiet = style == "quiet"
     font = 16
     if _width(label, font, 600) > w - 32:
         fail("E_COMPOSITION", ptr(bp, "label"), "Action caption is too wide; use a concise label")
     node = {"type": "button", "id": key, "name": label, "text": label, "w": w, "h": 50,
-            "fontSize": font, "fontWeight": 600, "radius": 8, "fill": colors["button"] if primary == "primary" else colors["surface"],
-            "stroke": colors["button"] if primary == "primary" else colors["rule"],
-            "color": colors["on"] if primary == "primary" else colors["ink"]}
+            "fontSize": font, "fontWeight": 600, "radius": 8, "fill": colors["button"] if primary else colors["surface"],
+            "stroke": colors["button"] if primary else colors["rule"],
+            "color": colors["on"] if primary else colors["accent"] if quiet else colors["ink"]}
+    if quiet:
+        node.update(fill="transparent", strokeWidth=0)
     cases = _route(block, bp, roles)
     if cases:
         node["on"] = {"click": {"cases": cases}}
@@ -440,6 +472,21 @@ def expand_composition_pages(spec):
     pages = spec.get("pages")
     if not isinstance(pages, list):
         return
+    # Index before expanding any page; references work in either page order.
+    records = {}
+    for source in pages:
+        if not isinstance(source, dict) or not isinstance(source.get("id"), str):
+            continue
+        plan = source.get("composition")
+        if not isinstance(plan, dict) or not isinstance(plan.get("blocks"), list):
+            continue
+        for queue in plan["blocks"]:
+            if not isinstance(queue, dict) or queue.get("role") != "decisionQueue" or not isinstance(queue.get("id"), str):
+                continue
+            for record in queue["items"] if isinstance(queue.get("items"), list) else ():
+                if isinstance(record, dict) and isinstance(record.get("id"), str):
+                    ref = (source["id"], queue["id"], record["id"])
+                    records.setdefault(ref, []).append(record)
     bound_owners = {
         ref for chart in spec.get("statecharts", {}).values()
         if isinstance(chart.get("bind"), dict) and isinstance(chart["bind"].get("events"), dict)
@@ -473,7 +520,7 @@ def expand_composition_pages(spec):
         blocks = plan.get("blocks")
         if not isinstance(blocks, list) or len(blocks) > 48:
             fail("E_COMPOSITION", ptr(p, "blocks"), "Expected at most 48 semantic blocks")
-        roles, entries = {}, []
+        roles, entries, decision_contexts = {}, [], {}
         feedback_variants = {}
         for j, block in enumerate(blocks):
             bp = ptr(ptr(p, "blocks"), j)
@@ -488,6 +535,12 @@ def expand_composition_pages(spec):
                 page_key = page.get("id") or page.get("slug")
                 if f"{page_key}/{key}" not in bound_owners:
                     fail("E_COMPOSITION", bp, "A visible action requires goto, cases, or an owning bound flow")
+            if role == "decisionContext":
+                ref = tuple(ident(block.get(k), ptr(bp, k)) for k in ("page", "queue", "item"))
+                matches = records.get(ref, [])
+                if len(matches) != 1 or matches[0].get("status") != "ready" or matches[0].get("link") != page.get("id"):
+                    fail("E_COMPOSITION", bp, "Context must refer to exactly one ready record which links to this page")
+                decision_contexts[key] = matches[0]
             roles[key] = role
             if isinstance(block.get("cases"), list):
                 for branch in block["cases"]:
@@ -516,7 +569,8 @@ def expand_composition_pages(spec):
             {"type": "box", "children": [], "id": "CompositionAccent", "name": "标题强调线", "w": 48, "h": 4, "fill": c["accent"]},
             _label("CompositionTitle", "页面主标题", title, heading_w, 44 if wide else 34, c["ink"], 700),
         ]
-        make = lambda e, width, **style: _block(e[0], width, c, e[1], roles, feedback_variants, **style)
+        make = lambda e, width, **style: _block(e[0], width, c, e[1], roles, feedback_variants,
+                                              decision_contexts=decision_contexts, **style)
         workflow = _workflow_content(layout, entries, make, hero, c, main, total, split)
         if workflow is not None:
             content = workflow

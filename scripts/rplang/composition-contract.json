@@ -43,7 +43,13 @@
     },
     "decisionQueue": {
       "items": "decision-items",
-      "labels": "optional-decision-labels"
+      "labels": "optional-decision-labels",
+      "handoff": "optional-name"
+    },
+    "decisionContext": {
+      "page": "id",
+      "queue": "id",
+      "item": "id"
     },
     "summary": {
       "label": "nonempty",
@@ -54,7 +60,8 @@
   "description": "From blank: title and semantic blocks, no coordinates. Layout, typography and native widgets are generated. Use stable block IDs. Every action goes somewhere or has Chinese/natural-language named conditions and outcomes.",
   "styles": [
     "primary",
-    "secondary"
+    "secondary",
+    "quiet"
   ],
   "lookDescriptions": {
     "paper": "Warm white with dark olive",
