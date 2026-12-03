@@ -35,9 +35,13 @@ def _lines(text, w, size, weight):
     n = 0
     for paragraph in text.split("\n"):
         n += 1
+        # Most UI labels fit on one line. Shape the whole line first instead
+        # of reshaping all of its growing prefixes one character at a time.
+        if _width(paragraph, size, weight) <= w:
+            continue
         line = ""
         for token in re.findall(r"[A-Za-z0-9_\-./]+|[^A-Za-z0-9_\-./]", paragraph):
-            for piece in ([token] if _width(token, size, weight) <= w else token):
+            for piece in ((token,) if len(token) == 1 or _width(token, size, weight) <= w else token):
                 if line and _width(line + piece, size, weight) > w:
                     n += 1
                     line = piece

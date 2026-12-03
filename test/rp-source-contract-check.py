@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest.mock import patch
 
 from jsonschema import Draft202012Validator
 
@@ -14,6 +15,7 @@ from rp_language import compile_language
 from rp_schema import authoring_token_catalog, language_schema
 from rp_language_cli import read_source
 from rp_dsl import dsl_to_spec
+from rplang.composition import _lines
 
 
 class SourceContractTests(unittest.TestCase):
@@ -22,6 +24,13 @@ class SourceContractTests(unittest.TestCase):
 
     def test_generated_authoring_token_catalog_is_current(self):
         self.assertEqual(authoring_token_catalog(), json.loads((ROOT / "references/rp-authoring-tokens.json").read_text()))
+
+    def test_composition_wrap_keeps_hard_breaks_and_does_not_shape_every_prefix(self):
+        with patch("rplang.composition._estimate_visual_px", side_effect=lambda text, *_: 10 * len(text)) as estimate:
+            self.assertEqual(_lines("节目清单\nEP12 已授权", 200, 14, 500), 2)
+            self.assertEqual(estimate.call_count, 2)
+            self.assertEqual(_lines("ABCDEFGH", 60, 14, 500), 2)
+            self.assertEqual(_lines("等授权还未确认", 60, 14, 500), 2)
 
     def test_complete_documented_sources_compile(self):
         checked = 0
