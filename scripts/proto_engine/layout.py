@@ -191,6 +191,15 @@ def measure_node(node, base_dir=None, available_w=None):
             node["_mw"] = node["_paragraph_mw"]
             node["_mh"] = node["_paragraph_mh"]
             return node["_mw"], node["_mh"]
+        fixed_w, fixed_h = node.get("w"), node.get("h")
+        # With two fixed dimensions and wrapping already enabled, text
+        # metrics cannot change either measured dimension or any wrap flag.
+        # The emitter and the ink audit still measure the rendered text.
+        if (type(fixed_w) in (int, float) and type(fixed_h) in (int, float)
+                and node.get("wrap") is True and node.get("lineHeight") is None):
+            node["_mw"] = resolve_size(fixed_w, 0, "w")
+            node["_mh"] = resolve_size(fixed_h, 0, "h")
+            return node["_mw"], node["_mh"]
         spans = node.get("spans")
         txt = "".join(str(s.get("text", "")) for s in spans) if isinstance(spans, list) and spans else node.get("text", node.get("content", ""))
         fsz = max((int(s.get("size", s.get("fontSize", 14))) for s in spans), default=14) if isinstance(spans, list) and spans else node.get("fontSize", node.get("size", 14))
@@ -255,16 +264,27 @@ def measure_node(node, base_dir=None, available_w=None):
         node["_mh"] = resolve_size(node.get("h"), max(32, th + 12), "h")
         return node["_mw"], node["_mh"]
     all_children = node.get("children", [])
-    for ch in all_children:
-        measure_node(ch, base_dir=base_dir)
-    children = [ch for ch in all_children if not (isinstance(ch, dict) and ch.get("_hidden_lookup"))]
-    pt, pr, pb, pl = parse_padding(node.get("padding", 0))
-    gap = node.get("_paragraphGap", snap_token(node.get("gap", 0), SPACING_TOKENS))
     layout = node.get("layout", "column")
-    slots = _group_when_slots(children) if layout in ("row", "column") else [[ch] for ch in children]
     known_w = available_w
     if known_w is None and node.get("w") is not None and not (is_fill(node.get("w")) or is_hug(node.get("w"))):
         known_w = resolve_size(node["w"], 0, "w")
+    fixed_children = {}
+    for ch in all_children:
+        # A regular box in a non-stretch vertical stack will be measured
+        # at its exact specified width in the allocation pass below. Its
+        # intrinsic pass would recurse over the whole subtree at that same
+        # width. Keep the intrinsic pass where sizing or macro expansion
+        # can affect the chosen width, and for hidden lookup nodes.
+        if (known_w is not None and layout in ("column", "stack") and node.get("align") != "stretch"
+                and ch.get("type", "box") == "box" and "_paragraph" not in ch and not ch.get("_hidden_lookup")
+                and type(ch.get("w")) in (int, float)):
+            fixed_children[id(ch)] = resolve_size(ch["w"], 0, "w")
+        else:
+            measure_node(ch, base_dir=base_dir)
+    children = [ch for ch in all_children if not (isinstance(ch, dict) and ch.get("_hidden_lookup"))]
+    pt, pr, pb, pl = parse_padding(node.get("padding", 0))
+    gap = node.get("_paragraphGap", snap_token(node.get("gap", 0), SPACING_TOKENS))
+    slots = _group_when_slots(children) if layout in ("row", "column") else [[ch] for ch in children]
     if children and known_w is not None:
         inner_w = max(0, int(known_w) - pl - pr)
         if layout == "row":
@@ -294,7 +314,8 @@ def measure_node(node, base_dir=None, available_w=None):
         else:
             for child in children:
                 stretch = is_fill(child.get("w")) or (layout == "column" and (node.get("align") == "stretch" or (child.get("w") is None and (child.get("type") in ("box", "dynamic-panel", "repeater") or child.get("_is_single_paragraph")))))
-                measure_node(child, base_dir=base_dir, available_w=inner_w if stretch else child["_mw"])
+                width = inner_w if stretch else (fixed_children[id(child)] if id(child) in fixed_children else child["_mw"])
+                measure_node(child, base_dir=base_dir, available_w=width)
     if not children:
         cw, ch_val = 0, 0
     elif layout == "row":
