@@ -434,6 +434,327 @@
         521.26,
         272.33
       ]
+    },
+    "fullyDisabledBytecodeLatest": {
+      "commit": "78fc544",
+      "description": "Fixed-width layout deduplication, exact sparse foreground union and compact audit serialization. Paired before/after here isolates serialization.",
+      "trials": {
+        "before1": {
+          "coldMs": 543.73,
+          "warmMs": 192.25,
+          "rows": [
+            {
+              "trial": 1,
+              "mode": "cold",
+              "ms": 552.19,
+              "compileMs": 273,
+              "nativeAssemblyMs": 113
+            },
+            {
+              "trial": 1,
+              "mode": "warm",
+              "ms": 191.33,
+              "compileMs": 79,
+              "nativeAssemblyMs": 88
+            },
+            {
+              "trial": 2,
+              "mode": "cold",
+              "ms": 544.35,
+              "compileMs": 261,
+              "nativeAssemblyMs": 116
+            },
+            {
+              "trial": 2,
+              "mode": "warm",
+              "ms": 195.41,
+              "compileMs": 79,
+              "nativeAssemblyMs": 90
+            },
+            {
+              "trial": 3,
+              "mode": "cold",
+              "ms": 541.07,
+              "compileMs": 261,
+              "nativeAssemblyMs": 116
+            },
+            {
+              "trial": 3,
+              "mode": "warm",
+              "ms": 191.5,
+              "compileMs": 79,
+              "nativeAssemblyMs": 88
+            },
+            {
+              "trial": 4,
+              "mode": "cold",
+              "ms": 543.73,
+              "compileMs": 262,
+              "nativeAssemblyMs": 115
+            },
+            {
+              "trial": 4,
+              "mode": "warm",
+              "ms": 192.25,
+              "compileMs": 78,
+              "nativeAssemblyMs": 89
+            },
+            {
+              "trial": 5,
+              "mode": "cold",
+              "ms": 539.36,
+              "compileMs": 262,
+              "nativeAssemblyMs": 113
+            },
+            {
+              "trial": 5,
+              "mode": "warm",
+              "ms": 192.43,
+              "compileMs": 80,
+              "nativeAssemblyMs": 89
+            }
+          ]
+        },
+        "after1": {
+          "coldMs": 540.57,
+          "warmMs": 189.03,
+          "rows": [
+            {
+              "trial": 1,
+              "mode": "cold",
+              "ms": 541.8,
+              "compileMs": 259,
+              "nativeAssemblyMs": 115
+            },
+            {
+              "trial": 1,
+              "mode": "warm",
+              "ms": 188.94,
+              "compileMs": 77,
+              "nativeAssemblyMs": 88
+            },
+            {
+              "trial": 2,
+              "mode": "cold",
+              "ms": 542.34,
+              "compileMs": 261,
+              "nativeAssemblyMs": 116
+            },
+            {
+              "trial": 2,
+              "mode": "warm",
+              "ms": 189.6,
+              "compileMs": 76,
+              "nativeAssemblyMs": 89
+            },
+            {
+              "trial": 3,
+              "mode": "cold",
+              "ms": 538.54,
+              "compileMs": 259,
+              "nativeAssemblyMs": 116
+            },
+            {
+              "trial": 3,
+              "mode": "warm",
+              "ms": 189.03,
+              "compileMs": 76,
+              "nativeAssemblyMs": 89
+            },
+            {
+              "trial": 4,
+              "mode": "cold",
+              "ms": 540.32,
+              "compileMs": 261,
+              "nativeAssemblyMs": 115
+            },
+            {
+              "trial": 4,
+              "mode": "warm",
+              "ms": 204.88,
+              "compileMs": 92,
+              "nativeAssemblyMs": 89
+            },
+            {
+              "trial": 5,
+              "mode": "cold",
+              "ms": 540.57,
+              "compileMs": 260,
+              "nativeAssemblyMs": 115
+            },
+            {
+              "trial": 5,
+              "mode": "warm",
+              "ms": 188.92,
+              "compileMs": 77,
+              "nativeAssemblyMs": 88
+            }
+          ]
+        },
+        "before2": {
+          "coldMs": 546.27,
+          "warmMs": 192.87,
+          "rows": [
+            {
+              "trial": 1,
+              "mode": "cold",
+              "ms": 545.95,
+              "compileMs": 262,
+              "nativeAssemblyMs": 115
+            },
+            {
+              "trial": 1,
+              "mode": "warm",
+              "ms": 191.99,
+              "compileMs": 78,
+              "nativeAssemblyMs": 88
+            },
+            {
+              "trial": 2,
+              "mode": "cold",
+              "ms": 546.7,
+              "compileMs": 266,
+              "nativeAssemblyMs": 115
+            },
+            {
+              "trial": 2,
+              "mode": "warm",
+              "ms": 193.14,
+              "compileMs": 80,
+              "nativeAssemblyMs": 88
+            },
+            {
+              "trial": 3,
+              "mode": "cold",
+              "ms": 546.27,
+              "compileMs": 265,
+              "nativeAssemblyMs": 116
+            },
+            {
+              "trial": 3,
+              "mode": "warm",
+              "ms": 192.87,
+              "compileMs": 80,
+              "nativeAssemblyMs": 88
+            },
+            {
+              "trial": 4,
+              "mode": "cold",
+              "ms": 549.31,
+              "compileMs": 268,
+              "nativeAssemblyMs": 116
+            },
+            {
+              "trial": 4,
+              "mode": "warm",
+              "ms": 194.84,
+              "compileMs": 80,
+              "nativeAssemblyMs": 90
+            },
+            {
+              "trial": 5,
+              "mode": "cold",
+              "ms": 543.01,
+              "compileMs": 262,
+              "nativeAssemblyMs": 113
+            },
+            {
+              "trial": 5,
+              "mode": "warm",
+              "ms": 191.54,
+              "compileMs": 79,
+              "nativeAssemblyMs": 89
+            }
+          ]
+        },
+        "after2": {
+          "coldMs": 539.63,
+          "warmMs": 190.14,
+          "rows": [
+            {
+              "trial": 1,
+              "mode": "cold",
+              "ms": 544.26,
+              "compileMs": 260,
+              "nativeAssemblyMs": 117
+            },
+            {
+              "trial": 1,
+              "mode": "warm",
+              "ms": 190.98,
+              "compileMs": 77,
+              "nativeAssemblyMs": 89
+            },
+            {
+              "trial": 2,
+              "mode": "cold",
+              "ms": 539.63,
+              "compileMs": 261,
+              "nativeAssemblyMs": 114
+            },
+            {
+              "trial": 2,
+              "mode": "warm",
+              "ms": 188.6,
+              "compileMs": 77,
+              "nativeAssemblyMs": 87
+            },
+            {
+              "trial": 3,
+              "mode": "cold",
+              "ms": 542.61,
+              "compileMs": 260,
+              "nativeAssemblyMs": 116
+            },
+            {
+              "trial": 3,
+              "mode": "warm",
+              "ms": 190.14,
+              "compileMs": 76,
+              "nativeAssemblyMs": 90
+            },
+            {
+              "trial": 4,
+              "mode": "cold",
+              "ms": 538.69,
+              "compileMs": 261,
+              "nativeAssemblyMs": 114
+            },
+            {
+              "trial": 4,
+              "mode": "warm",
+              "ms": 188.58,
+              "compileMs": 77,
+              "nativeAssemblyMs": 88
+            },
+            {
+              "trial": 5,
+              "mode": "cold",
+              "ms": 539.46,
+              "compileMs": 260,
+              "nativeAssemblyMs": 114
+            },
+            {
+              "trial": 5,
+              "mode": "warm",
+              "ms": 192.44,
+              "compileMs": 77,
+              "nativeAssemblyMs": 91
+            }
+          ]
+        }
+      },
+      "actualTimedTrial": {
+        "native": "accepted",
+        "handoff": "passed",
+        "official": {
+          "status": "completed",
+          "passed": 102,
+          "total": 102,
+          "failedSteps": []
+        }
+      },
+      "normalizedAuditIdentical": true
     }
   },
   "podcast": {

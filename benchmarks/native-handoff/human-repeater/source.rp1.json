@@ -1,0 +1,256 @@
+{
+  "language": "rp/1",
+  "target": 9,
+  "name": "离线资料索引",
+  "datasets": {
+    "links": {
+      "model": "Resource",
+      "rows": [
+        {
+          "id": "map",
+          "name": "海港平面图",
+          "note": "三号货台边的避雨通道",
+          "state": "已核对"
+        },
+        {
+          "id": "hours",
+          "name": "阅览室开放时间",
+          "note": "需要核查周日开放时间",
+          "state": "待核对"
+        },
+        {
+          "id": "archive",
+          "name": "旧城建筑目录",
+          "note": "插画与档案页号",
+          "state": "已核对"
+        }
+      ]
+    }
+  },
+  "models": {
+    "Resource": {
+      "id": "id",
+      "name": "text",
+      "note": "text",
+      "state": "text"
+    }
+  },
+  "pages": [
+    {
+      "id": "home",
+      "name": "离线资料索引",
+      "canvas": [
+        900,
+        720
+      ],
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "资料桌",
+        "w": 900,
+        "h": 720,
+        "layout": "column",
+        "padding": 24,
+        "gap": 14,
+        "fill": "#F7F9FC",
+        "children": [
+          {
+            "type": "label",
+            "id": "title",
+            "name": "资料索引标题",
+            "text": "离线资料索引",
+            "w": 852,
+            "h": 60,
+            "fontSize": 32,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "guide",
+            "name": "使用说明",
+            "text": "从目录选择一条资料；或只看待核对项。",
+            "w": 852,
+            "h": 38
+          },
+          {
+            "type": "box",
+            "id": "filters",
+            "name": "目录操作",
+            "layout": "row",
+            "w": 852,
+            "h": 44,
+            "gap": 12,
+            "children": [
+              {
+                "type": "button",
+                "id": "needs_check",
+                "name": "只看待核对",
+                "text": "只看待核对",
+                "w": 176,
+                "h": 44,
+                "on": {
+                  "click": {
+                    "cases": [
+                      {
+                        "label": "只看待核对",
+                        "actions": [
+                          {
+                            "type": "data-filter",
+                            "target": {
+                              "ref": "resources"
+                            },
+                            "name": "needs_check",
+                            "where": {
+                              "op": "==",
+                              "left": {
+                                "item": "state"
+                              },
+                              "right": "待核对"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "button",
+                "id": "show_all",
+                "name": "查看全部",
+                "text": "查看全部",
+                "w": 176,
+                "h": 44,
+                "on": {
+                  "click": {
+                    "cases": [
+                      {
+                        "label": "查看全部",
+                        "actions": [
+                          {
+                            "type": "data-clear-filter",
+                            "target": {
+                              "ref": "resources"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "repeater",
+            "id": "resources",
+            "name": "资料目录",
+            "dataset": "links",
+            "key": "id",
+            "w": 852,
+            "h": 240,
+            "rowHeight": 56,
+            "rowGap": 6,
+            "template": {
+              "type": "box",
+              "id": "row",
+              "name": "资料卡片",
+              "layout": "row",
+              "w": 830,
+              "h": 56,
+              "gap": 18,
+              "padding": 6,
+              "fill": "#FFFFFF",
+              "children": [
+                {
+                  "type": "label",
+                  "id": "title",
+                  "name": "资料名称",
+                  "text": {
+                    "item": "name"
+                  },
+                  "w": 260,
+                  "h": 40
+                },
+                {
+                  "type": "label",
+                  "id": "status",
+                  "name": "核对状态",
+                  "text": {
+                    "item": "state"
+                  },
+                  "w": 180,
+                  "h": 40
+                },
+                {
+                  "type": "button",
+                  "id": "details",
+                  "name": "查看资料",
+                  "text": "查看资料",
+                  "w": 176,
+                  "h": 44,
+                  "on": {
+                    "click": {
+                      "cases": [
+                        {
+                          "label": "查看资料",
+                          "actions": [
+                            {
+                              "type": "set-text",
+                              "target": "selection",
+                              "text": {
+                                "item": "name"
+                              }
+                            },
+                            {
+                              "type": "set-text",
+                              "target": "notes",
+                              "text": {
+                                "item": "note"
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "box",
+            "id": "preview",
+            "name": "当前资料摘要",
+            "layout": "column",
+            "w": 852,
+            "h": 132,
+            "gap": 8,
+            "padding": 10,
+            "fill": "#EAF2FF",
+            "children": [
+              {
+                "type": "label",
+                "id": "selection",
+                "name": "选中的资料名称",
+                "text": "尚未选择资料",
+                "w": 820,
+                "h": 45,
+                "fontSize": 22,
+                "fontWeight": 700
+              },
+              {
+                "type": "label",
+                "id": "notes",
+                "name": "选中的资料说明",
+                "text": "选择上面的资料查看说明。",
+                "w": 820,
+                "h": 48
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

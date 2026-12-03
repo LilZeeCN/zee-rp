@@ -1,0 +1,24 @@
+{
+  "originalHash": "7f4200c2587c85eeb0b2ed0c96b2876843a6b75a3d80ac5834086e74a97fdd73",
+  "editedHash": "6f3dd86b8a03e9a9a8ec5aba31b9e1faceb609e4019dc1cef8bd9401a75eeece",
+  "nativeRepeaters": 1,
+  "templateWidgetsAndActionsUnchanged": true,
+  "runs": [
+    {
+      "expected": "阅览室开放时间",
+      "native": "accepted",
+      "passed": 15,
+      "total": 15,
+      "status": "completed",
+      "failed": []
+    },
+    {
+      "expected": "周末阅览安排",
+      "native": "accepted",
+      "passed": 15,
+      "total": 15,
+      "status": "completed",
+      "failed": []
+    }
+  ]
+}
