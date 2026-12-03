@@ -1,0 +1,672 @@
+{
+  "testCommit": "2b85513",
+  "catalog": {
+    "oldSameFrozenPlanFirstDraftMs": 51523,
+    "cleanRepoNoProjectBytecodeRuntimeLibrariesAllowed": {
+      "before1": {
+        "coldMs": 508.76,
+        "warmMs": 262.65,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 508.24,
+            "compileMs": 236,
+            "nativeAssemblyMs": 113
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 261.62,
+            "compileMs": 152,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 505.86,
+            "compileMs": 234,
+            "nativeAssemblyMs": 110
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 261.32,
+            "compileMs": 151,
+            "nativeAssemblyMs": 87
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 511.12,
+            "compileMs": 239,
+            "nativeAssemblyMs": 112
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 262.69,
+            "compileMs": 152,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 508.76,
+            "compileMs": 235,
+            "nativeAssemblyMs": 113
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 263.73,
+            "compileMs": 153,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 525.62,
+            "compileMs": 254,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 262.65,
+            "compileMs": 153,
+            "nativeAssemblyMs": 87
+          }
+        ]
+      },
+      "after1": {
+        "coldMs": 470.34,
+        "warmMs": 219.31,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 470.34,
+            "compileMs": 194,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 219.31,
+            "compileMs": 110,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 484.21,
+            "compileMs": 195,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 225.86,
+            "compileMs": 115,
+            "nativeAssemblyMs": 87
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 466.52,
+            "compileMs": 195,
+            "nativeAssemblyMs": 112
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 218.1,
+            "compileMs": 110,
+            "nativeAssemblyMs": 85
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 470.4,
+            "compileMs": 197,
+            "nativeAssemblyMs": 112
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 219.74,
+            "compileMs": 110,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 465.01,
+            "compileMs": 195,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 218.19,
+            "compileMs": 111,
+            "nativeAssemblyMs": 85
+          }
+        ]
+      },
+      "before2": {
+        "coldMs": 510.57,
+        "warmMs": 263.43,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 510.57,
+            "compileMs": 237,
+            "nativeAssemblyMs": 110
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 261.62,
+            "compileMs": 153,
+            "nativeAssemblyMs": 85
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 509.21,
+            "compileMs": 239,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 264.48,
+            "compileMs": 154,
+            "nativeAssemblyMs": 87
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 512.29,
+            "compileMs": 239,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 262.6,
+            "compileMs": 153,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 514.05,
+            "compileMs": 240,
+            "nativeAssemblyMs": 113
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 263.43,
+            "compileMs": 154,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 510,
+            "compileMs": 238,
+            "nativeAssemblyMs": 112
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 267.24,
+            "compileMs": 154,
+            "nativeAssemblyMs": 89
+          }
+        ]
+      },
+      "after2": {
+        "coldMs": 470.39,
+        "warmMs": 222.2,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 470.39,
+            "compileMs": 197,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 222.2,
+            "compileMs": 110,
+            "nativeAssemblyMs": 87
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 466.96,
+            "compileMs": 195,
+            "nativeAssemblyMs": 111
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 219.86,
+            "compileMs": 110,
+            "nativeAssemblyMs": 87
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 469.52,
+            "compileMs": 197,
+            "nativeAssemblyMs": 110
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 225.84,
+            "compileMs": 111,
+            "nativeAssemblyMs": 89
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 526.77,
+            "compileMs": 214,
+            "nativeAssemblyMs": 119
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 227.17,
+            "compileMs": 114,
+            "nativeAssemblyMs": 89
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 481.47,
+            "compileMs": 196,
+            "nativeAssemblyMs": 120
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 221.94,
+            "compileMs": 110,
+            "nativeAssemblyMs": 88
+          }
+        ]
+      }
+    },
+    "fullyDisabledPythonBytecode": {
+      "coldMs": 578.25,
+      "warmMs": 227.71,
+      "rows": [
+        {
+          "trial": 1,
+          "mode": "cold",
+          "ms": 602.58,
+          "compileMs": 315,
+          "nativeAssemblyMs": 119
+        },
+        {
+          "trial": 1,
+          "mode": "warm",
+          "ms": 227.43,
+          "compileMs": 113,
+          "nativeAssemblyMs": 88
+        },
+        {
+          "trial": 2,
+          "mode": "cold",
+          "ms": 578.25,
+          "compileMs": 295,
+          "nativeAssemblyMs": 115
+        },
+        {
+          "trial": 2,
+          "mode": "warm",
+          "ms": 225.87,
+          "compileMs": 115,
+          "nativeAssemblyMs": 87
+        },
+        {
+          "trial": 3,
+          "mode": "cold",
+          "ms": 575.93,
+          "compileMs": 295,
+          "nativeAssemblyMs": 115
+        },
+        {
+          "trial": 3,
+          "mode": "warm",
+          "ms": 227.71,
+          "compileMs": 114,
+          "nativeAssemblyMs": 88
+        },
+        {
+          "trial": 4,
+          "mode": "cold",
+          "ms": 576.55,
+          "compileMs": 295,
+          "nativeAssemblyMs": 114
+        },
+        {
+          "trial": 4,
+          "mode": "warm",
+          "ms": 228.14,
+          "compileMs": 113,
+          "nativeAssemblyMs": 89
+        },
+        {
+          "trial": 5,
+          "mode": "cold",
+          "ms": 582.3,
+          "compileMs": 300,
+          "nativeAssemblyMs": 116
+        },
+        {
+          "trial": 5,
+          "mode": "warm",
+          "ms": 228.87,
+          "compileMs": 115,
+          "nativeAssemblyMs": 89
+        }
+      ]
+    },
+    "outputParity": {
+      "pages": 13,
+      "widgets": 419,
+      "nativeWidgetSignaturesIdentical": true
+    },
+    "verifiedTimedArtifact": {
+      "native": "accepted",
+      "handoff": "passed",
+      "scope": {
+        "status": "completed",
+        "passed": 102,
+        "total": 102,
+        "failedSteps": []
+      }
+    },
+    "venvProbeExperimentColdAndWarmMs": {
+      "before1": [
+        506.25,
+        261.13
+      ],
+      "after1": [
+        505.49,
+        260.98
+      ],
+      "before2": [
+        512.47,
+        263.18
+      ],
+      "after2": [
+        509.49,
+        262.19
+      ]
+    },
+    "rejectedRecordWriterExperimentColdAndWarmMs": {
+      "before1": [
+        510.74,
+        261.78
+      ],
+      "after1": [
+        518.15,
+        269.11
+      ],
+      "after2": [
+        530.62,
+        273.35
+      ],
+      "before2": [
+        521.26,
+        272.33
+      ]
+    }
+  },
+  "podcast": {
+    "control": {
+      "engine": "44c0e68",
+      "clock": "wall time from author session log creation to final artifact modification, excluding later independent replay",
+      "approximateWallSeconds": 245.33590600585939,
+      "fullSessionSeconds": 267.594,
+      "passed": 39,
+      "native": "accepted",
+      "handoff": "passed"
+    },
+    "candidate": {
+      "runtime": {
+        "coldMs": 395.79,
+        "warmMs": 147.48,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 395.79,
+            "compileMs": 170,
+            "nativeAssemblyMs": 68
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 148.5,
+            "compileMs": 82,
+            "nativeAssemblyMs": 50
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 391.24,
+            "compileMs": 170,
+            "nativeAssemblyMs": 67
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 147.48,
+            "compileMs": 82,
+            "nativeAssemblyMs": 50
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 399.04,
+            "compileMs": 172,
+            "nativeAssemblyMs": 70
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 147.32,
+            "compileMs": 82,
+            "nativeAssemblyMs": 47
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 396.62,
+            "compileMs": 174,
+            "nativeAssemblyMs": 70
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 146.37,
+            "compileMs": 82,
+            "nativeAssemblyMs": 47
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 393.1,
+            "compileMs": 171,
+            "nativeAssemblyMs": 70
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 150.11,
+            "compileMs": 82,
+            "nativeAssemblyMs": 48
+          }
+        ]
+      },
+      "exactDesktopTrial": 3,
+      "desktopChecked": 41,
+      "mobileChecked": 41,
+      "designLayoutUnchangedByFinalOptimization": {
+        "sameAsBlindedDesign": true,
+        "pages": 9,
+        "widgets": 230
+      }
+    },
+    "earlierModelReview": {
+      "order": {
+        "A": "matching candidate with the original review layout",
+        "B": "independent control"
+      },
+      "result": {
+        "scores": {
+          "A": {
+            "task_clarity": 4,
+            "information_hierarchy": 5,
+            "consistency_spatial_continuity": 4,
+            "visual_craft": 4
+          },
+          "B": {
+            "task_clarity": 5,
+            "information_hierarchy": 4,
+            "consistency_spatial_continuity": 5,
+            "visual_craft": 5
+          }
+        },
+        "A": {
+          "wins": [
+            {
+              "screen": "Queue",
+              "evidence": "深夜修表 EP18 is the first card in 可质检. Its accent border, highlighted 今天 18:00 前完成 deadline, and filled 开始质检 button make today's priority the quickest item to find across the two designs."
+            },
+            {
+              "screen": "Queue and handoff",
+              "evidence": "Both waiting episodes sit together under 等待授权 · 2. Their cards state the missing music authorization and pending guest consent, respectively, and display no review action. The same grouping carries through to handoff."
+            },
+            {
+              "screen": "Transcript issue form",
+              "evidence": "必填。写明哪一句需要修改 explicitly states the requirement. The full-width field has room for several lines, and the visible focus border and caret identify the entry point."
+            }
+          ],
+          "problems": [
+            {
+              "screen": "Review",
+              "evidence": "The three outcome buttons identify pass, sound, and transcript, but the shared instruction gives no branch-specific guidance about the next owner or what to record."
+            },
+            {
+              "screen": "Review to transcript issue form",
+              "evidence": "The episode summary expands from a left-side card to the width of the form, while the return control moves left to align with the narrower page. The same information changes width and position between adjacent steps."
+            }
+          ]
+        },
+        "B": {
+          "wins": [
+            {
+              "screen": "Review",
+              "evidence": "Each outcome pairs the action with its recipient and a specific instruction. The pass goes to the duty editor for scheduling review, the sound issue calls for a time point, and the transcript issue calls for the line to correct."
+            },
+            {
+              "screen": "Review and transcript issue form",
+              "evidence": "The right-hand 节目资料 panel retains its position and dimensions, keeping the deadline, duration, and review materials visible while the left panel changes from outcomes to issue entry."
+            },
+            {
+              "screen": "Handoff",
+              "evidence": "A full-width callout makes 本班没有待质检节目 and the two next-shift follow-ups prominent. The table below keeps episode, status, and explanation aligned with the corresponding queue columns."
+            }
+          ],
+          "problems": [
+            {
+              "screen": "Queue",
+              "evidence": "A blocked episode precedes today's episode, and the two blocked rows sit at opposite ends of the table. The blue highlight and 今日优先 label recover the priority, but finding both authorization reasons takes more scanning than in A."
+            },
+            {
+              "screen": "Transcript issue form",
+              "evidence": "The large field and 写明哪一句需要修改 explain where and what to enter. The screen omits an explicit required-field cue, and the field has no visible focus indicator in the supplied image."
+            }
+          ]
+        },
+        "overall": {
+          "stronger": "B",
+          "reason": "B makes the review decision more actionable, keeps episode details spatially stable during issue entry, and puts the shift outcome prominently above the handoff records. A is stronger at immediate queue triage and makes the transcript input requirement clearer.",
+          "entire_quality_tier_higher": false,
+          "tier_reason": "Both designs visibly support all five intended tasks. B's gains in decision guidance and continuity are meaningful, while A has concrete advantages at priority discovery, blocked-item scanning, and form entry."
+        }
+      }
+    },
+    "finalModelReview": {
+      "order": {
+        "A": "candidate after layout changes",
+        "B": "independent control"
+      },
+      "result": {
+        "ratings": {
+          "A": {
+            "task_clarity": 5,
+            "content_hierarchy": 5,
+            "continuity": 5,
+            "visual_execution": 4
+          },
+          "B": {
+            "task_clarity": 4,
+            "content_hierarchy": 4,
+            "continuity": 4,
+            "visual_execution": 5
+          }
+        },
+        "tasks": {
+          "identify_todays_item": {
+            "A": "深夜修表 EP18 is the first actionable item. Its highlighted deadline and prominent 开始质检 button make the next step immediate.",
+            "B": "The blue row, 今日优先 label, and primary button identify 深夜修表 EP18 clearly, though a blocked item appears above it."
+          },
+          "understand_both_blockers": {
+            "A": "Both episodes sit together under 等待授权 · 2. The notes identify the missing intro music authorization and the pending consent from the interviewee, with an explicit instruction to hold each submission.",
+            "B": "Both blockers are equally explicit in the notes. The matching status badges help locate them, though the two rows are separated in both the queue and handoff."
+          },
+          "choose_among_three_outcomes": {
+            "A": "The three outcomes lead each row as full-width buttons. The supporting lines explain who handles each result and what information they need.",
+            "B": "Each row pairs a receiving editor with an action and a short explanation. This makes ownership especially easy to compare, while the reader has to look to the right to scan the outcome labels."
+          },
+          "enter_a_caption_passage": {
+            "A": "The field explicitly says it is required and asks which line needs changing. The visible caret and bright outline make the entry point obvious, and the episode card repeats the full title and number.",
+            "B": "The spacious field and clear prompt support entry. The page subtitle keeps the episode in view, and the footer places 取消 beside 记录问题. Requiredness is unspecified on the screen."
+          },
+          "understand_handoff_without_rescanning": {
+            "A": "The summary gives the zero count and next-shift instruction. The same waiting and closed groups recur in the same relative positions, so both follow-ups can be found together.",
+            "B": "The large summary makes the empty review queue and next-shift instruction quick to read. The table preserves familiar columns, but finding both follow-up episodes requires scanning past the closed record."
+          }
+        },
+        "visual_execution": {
+          "A": "Strong primary-action emphasis and compact cards support scanning. The supporting text has less typographic separation from neighboring controls than in B.",
+          "B": "Consistent table alignment, well-spaced decision rows, and labeled program details make the screens easy to read. The visual emphasis on today's row partly offsets its position in the queue."
+        },
+        "winner": {
+          "design": "A",
+          "reason": "A gives today's review the first actionable position and keeps both blocked episodes together from queue to handoff. B has clearer role and metadata formatting, but A requires less rescanning for the requested workflow."
+        },
+        "whole_quality_tier_above": {
+          "clearly": false,
+          "reason": "Both designs visibly support all five tasks. A's edge comes from ordering, grouping, and explicit field guidance. B remains clear and has stronger visual structure in the detailed screens."
+        }
+      }
+    }
+  }
+}
