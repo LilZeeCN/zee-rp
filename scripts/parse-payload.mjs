@@ -206,6 +206,18 @@ export function encodePayload(roots) {
   roots.forEach(write); flush(); return Buffer.concat(chunks);
 }
 export function field(map, name) { return map.entries?.find(([k]) => k.text === name)?.[1]; }
+
+// Payload nodes carry only scalar metadata and the grammar's explicit child
+// slots, so cloning them need not cross the generic structured-clone encoder.
+export function clonePayloadNode(node) {
+  const copy = { ...node };
+  if (node.entries) copy.entries = node.entries.map(([k, v]) => [clonePayloadNode(k), clonePayloadNode(v)]);
+  if (node.items) copy.items = node.items.map(clonePayloadNode);
+  if (node.body) copy.body = clonePayloadNode(node.body);
+  if (node.values) copy.values = node.values.slice();
+  return copy;
+}
+
 export function walkNodes(roots, visit) {
   for (const n of roots) { visit(n); if (n.entries) for (const pair of n.entries) walkNodes(pair, visit); if (n.items) walkNodes(n.items, visit); if (n.body) walkNodes([n.body], visit); }
 }

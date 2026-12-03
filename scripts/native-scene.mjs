@@ -1,7 +1,7 @@
 // RP/1's rectangular scene -> editable RP 9 objects. No clipboard, GUI or cache.
 import { randomBytes, createHash } from 'node:crypto';
 import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
-import { parsePayload, encodePayload, field, walkNodes } from './parse-payload.mjs';
+import { parsePayload, encodePayload, field, walkNodes, clonePayloadNode } from './parse-payload.mjs';
 import { detectFileVersion } from './version.mjs';
 
 export function writeNativeScene(file, scene, { pageRecord, append = false, stagePrefix, onSceneWritten } = {}) {
@@ -46,7 +46,7 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
   const sheet = docGraph.objects.get(field(doc.body, 'StyleSheet').value);
   const defaults = docGraph.objects.get(field(sheet.body, 'DefaultStyle').value);
   const docGuids = docGraph.roots.find(n => n.tag === 30).values;
-  const defaultProps = structuredClone(field(defaults.body, 'PropList'));
+  const defaultProps = clonePayloadNode(field(defaults.body, 'PropList'));
   walkNodes([defaultProps], n => {
     if (n.tag === 8) Object.assign(n, str(n.text));
     if (n.tag === 17) {
@@ -56,7 +56,13 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
       n.value = index;
     }
   });
-  for (const p of defaultProps.items) field(p, 'DOAName').value = (field(p, 'DOAName').value & 0x3fffffff) + 0x80000000;
+  const defaultIndices = new Map();
+  for (const [index, p] of defaultProps.items.entries()) {
+    const doa = field(p, 'DOAName');
+    const key = doa.value & 0x3fffffff;
+    doa.value = key + 0x80000000;
+    if (!defaultIndices.has(key)) defaultIndices.set(key, index);
+  }
   const color = c => {
     const channel = n => Math.max(0, Math.min(255, Math.round(n * 255)));
     return ((channel(c.a ?? 1) << 24) | (channel(c.r) << 16) | (channel(c.g) << 8) | channel(c.b)) >>> 0;
@@ -75,11 +81,16 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     return map({ 'fill-type': str('linearGradient'), 'fill-colors': list(cols), 'fill-offsets': list(offs), 'fill-angle': angle });
   };
   function style(id, item, kind) {
-    const props = kind === 'Layer' ? list([]) : structuredClone(defaultProps);
+    const hasDefaults = kind !== 'Layer';
+    const props = hasDefaults ? { ...defaultProps, items: defaultProps.items.slice() } : list([]);
+    const newIndices = new Map();
     const put = (key, value, det = true) => {
       const p = map({ DOAName: int((det ? 0xc0000000 : 0x40000000) + key), Value: value });
-      const index = props.items.findIndex(n => (field(n, 'DOAName').value & 0x3fffffff) === key);
-      if (index < 0) props.items.push(p); else props.items[index] = p;
+      const index = (hasDefaults ? defaultIndices.get(key) : undefined) ?? newIndices.get(key);
+      if (index === undefined) {
+        newIndices.set(key, props.items.length);
+        props.items.push(p);
+      } else props.items[index] = p;
     };
     const r = item.rect;
     put(101, xy(r.location.x, r.location.y));
@@ -120,6 +131,13 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
           : bytes[0] === 255 && bytes[1] === 216 ? '.jpg' : null;
         if (!ext) throw new Error('Native images require embedded PNG or JPEG');
         put(27, map({ Stream: { tag: 4, value: raw }, Extension: str(ext), Hash: str(createHash('md5').update(bytes).digest('base64')) }));
+      }
+    }
+    if (hasDefaults) {
+      // Copy defaults that survived the overrides. No mutable fields are
+      // shared between widgets or between page and document packages.
+      for (let i = 0; i < defaultProps.items.length; i++) {
+        if (props.items[i] === defaultProps.items[i]) props.items[i] = clonePayloadNode(props.items[i]);
       }
     }
     return obj(id, 'Axure:Style', {
