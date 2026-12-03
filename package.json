@@ -106,7 +106,7 @@
     "test:mcp-budget": "node --test test/mcp-budget-check.mjs",
     "test:discoverability": "node --test test/discoverability-gate-f-check.mjs",
     "test:preview-issue": "node --test test/preview-issue-check.mjs",
-    "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs"
+    "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
   "optionalDependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -327,6 +327,7 @@
     "scripts/preview-issue.mjs",
     "scripts/preview-issue-client.mjs",
     "scripts/reuse-native-page.mjs",
+    "scripts/reuse-native-flow.mjs",
     "scripts/scoped-native-edit.mjs",
     "scripts/preview-compare.mjs",
     "scripts/native-edit-benchmark.mjs",
@@ -442,9 +443,10 @@
     "test/mcp-verify-check.mjs",
     "test/preview-issue-check.mjs",
     "test/reuse-native-page-check.mjs",
+    "test/reuse-native-flow-check.mjs",
     "test/scoped-native-edit-check.mjs",
     "test/preview-compare-check.mjs",
-    "test/native-edit-benchmark-check.mjs",
+    "test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs",
     "test/mcp-generate-check.mjs",
     "test/mcp-jobs-check.mjs",
     "test/native-acceptance-check.mjs",

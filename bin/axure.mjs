@@ -19,6 +19,7 @@ if (argv[0] === 'studio') {
 const directCommands = {
   'preview-issue': {load: () => import('../scripts/preview-issue.mjs'), run:'runIssueCli', help:'录制 Axure 预览里的问题并回放'},
   'reuse-page': {load: () => import('../scripts/reuse-native-page.mjs'), run:'runReusePageCli', help:'用已有原生页面作为变体的起点'},
+  'reuse-flow': {load: () => import('../scripts/reuse-native-flow.mjs'), run:'runReuseFlowCli', help:'用人工原生页面组装新流程并自动接好内部跳转'},
   'scoped-edit': {load: () => import('../scripts/scoped-native-edit.mjs'), run:'runScopedNativeEditCli', help:'只交付符合指定范围的原生改稿'},
   'preview-compare': {load: () => import('../scripts/preview-compare.mjs'), run:'runPreviewCompareCli', help:'同一路径重放原版与改稿，生成对照'},
   'edit-benchmark': {load: () => import('../scripts/native-edit-benchmark.mjs'), run:'runNativeEditBenchmarkCli', help:'在已有工程实测改稿范围、耗时和行为'},
