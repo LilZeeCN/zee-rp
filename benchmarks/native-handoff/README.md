@@ -68,3 +68,31 @@ Reproduce through the actual public MCP client, using an empty existing output d
     node benchmarks/native-handoff/resident-replay.mjs <empty-output-dir> <timings.json>
 
 See [timings and blind reviews](recorded-resident-and-design.json).
+
+## Workflows and process restarts
+
+The JS server now loads tool schemas without booting the full Studio runtime,
+and starts the Python compiler in parallel. Save publishes the staged build
+without a second directory copy. Timed requests compile new documents with
+no page or project cache and still run the native readability/structure gate.
+
+- Against 51.523 s for the matched AI-assisted functional/structural 13-page
+  control, fresh restarts without a runtime code cache took a median
+  **0.587 s (~88×)**. This is not 100×.
+- With Node and Python bytecode caching explicitly configured, five new
+  processes after the first setup run took a median **0.493 s (~104×)**.
+  The first run took **0.729 s**, included separately. These caches store
+  compiler modules, not prebuilt pages or a previous user's plan.
+- Task pages separate the primary action and feedback from return. A native
+  handoff layout (catalog plan visual.receiptStyle = "handoff") emphasizes
+  a physical pickup receipt; ordinary receipt leaves brief confirmations
+  simple. Blind model reviewers found a full-tier improvement in one
+  device-pickup experiment, not in the night school. This is not a general
+  design quality pass.
+- The earlier night-school file passed a real RP9 right-panel condition edit
+  and save/reopen. Official browser verification passed **23/23** after
+  the edit: old and lowercase codes failed, the new exact code proceeded,
+  and other course behavior remained intact. No screenshots or binaries
+  are checked in.
+
+See [raw measurements and design limitations](recorded-cold-and-workflow.json).

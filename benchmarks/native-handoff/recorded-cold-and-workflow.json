@@ -1,0 +1,232 @@
+{
+  "speedChange": "cc7aef1",
+  "timedComposition": "first workflow prototype; before the final receipt type split",
+  "olderComparableAiDraftMs": 51523,
+  "noInstalledBytecodeCache": {
+    "previous": {
+      "samples": [
+        {
+          "label": "cold-earlier",
+          "ms": 533.02,
+          "coldWithConnectMs": 828.68,
+          "compileMs": 339,
+          "nativeAssemblyMs": 157,
+          "warm-earlier": 314.67,
+          "warm-holdout": 386.27
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 528.76,
+          "coldWithConnectMs": 791.65,
+          "compileMs": 341,
+          "nativeAssemblyMs": 153,
+          "warm-earlier": 308.08,
+          "warm-holdout": 375.19
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 529.24,
+          "coldWithConnectMs": 792.74,
+          "compileMs": 341,
+          "nativeAssemblyMs": 154,
+          "warm-earlier": 312.02,
+          "warm-holdout": 376.29
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 528.84,
+          "coldWithConnectMs": 789.39,
+          "compileMs": 339,
+          "nativeAssemblyMs": 155,
+          "warm-earlier": 312.89,
+          "warm-holdout": 375.3
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 530.21,
+          "coldWithConnectMs": 791.75,
+          "compileMs": 342,
+          "nativeAssemblyMs": 153,
+          "warm-earlier": 314.65,
+          "warm-holdout": 378.43
+        }
+      ],
+      "medianFullColdMs": 791.75
+    },
+    "candidate": {
+      "samples": [
+        {
+          "label": "cold-earlier",
+          "ms": 347.07,
+          "coldWithConnectMs": 581.34,
+          "compileMs": 161,
+          "nativeAssemblyMs": 153,
+          "warm-earlier": 294.8,
+          "warm-holdout": 345.92
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 351.97,
+          "coldWithConnectMs": 589,
+          "compileMs": 163,
+          "nativeAssemblyMs": 156,
+          "warm-earlier": 294.05,
+          "warm-holdout": 353.57
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 348.1,
+          "coldWithConnectMs": 586.39,
+          "compileMs": 162,
+          "nativeAssemblyMs": 154,
+          "warm-earlier": 300.84,
+          "warm-holdout": 345.33
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 354.3,
+          "coldWithConnectMs": 601.69,
+          "compileMs": 167,
+          "nativeAssemblyMs": 158,
+          "warm-earlier": 305.08,
+          "warm-holdout": 342.15
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 349.66,
+          "coldWithConnectMs": 586.93,
+          "compileMs": 163,
+          "nativeAssemblyMs": 155,
+          "warm-earlier": 293.07,
+          "warm-holdout": 343.89
+        }
+      ],
+      "medianFullColdMs": 586.93
+    }
+  },
+  "standardRuntimeCodeCaches": {
+    "setupFirstRun": {
+      "label": "cold-earlier",
+      "ms": 461.33,
+      "coldWithConnectMs": 729.1,
+      "compileMs": 255,
+      "nativeAssemblyMs": 173,
+      "warm-earlier": 296.81,
+      "warm-holdout": 347.55
+    },
+    "restartsAfterSetup": {
+      "samples": [
+        {
+          "label": "cold-earlier",
+          "ms": 340.75,
+          "coldWithConnectMs": 483.8,
+          "compileMs": 155,
+          "nativeAssemblyMs": 155,
+          "warm-earlier": 305.59,
+          "warm-holdout": 345.64
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 345.88,
+          "coldWithConnectMs": 486.88,
+          "compileMs": 157,
+          "nativeAssemblyMs": 159,
+          "warm-earlier": 343.08,
+          "warm-holdout": 360.73
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 381.01,
+          "coldWithConnectMs": 535.24,
+          "compileMs": 170,
+          "nativeAssemblyMs": 179,
+          "warm-earlier": 306.89,
+          "warm-holdout": 346.06
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 349.47,
+          "coldWithConnectMs": 493.46,
+          "compileMs": 159,
+          "nativeAssemblyMs": 158,
+          "warm-earlier": 342.53,
+          "warm-holdout": 362
+        },
+        {
+          "label": "cold-earlier",
+          "ms": 349.06,
+          "coldWithConnectMs": 498.2,
+          "compileMs": 161,
+          "nativeAssemblyMs": 158,
+          "warm-earlier": 336.85,
+          "warm-holdout": 368.65
+        }
+      ],
+      "medianFullColdMs": 493.46
+    },
+    "settings": "Node >=22 compile cache, Python PYCACHEPREFIX; no prototype, plan, or page artifacts reused. Both caches explicitly configured for the experiment."
+  },
+  "blindReview": {
+    "method": "Source-hidden same-plan screenshots; separate Codex runs. No human design review.",
+    "firstCandidate": {
+      "catalog": "Small preference, not one tier",
+      "nightSchool": "Better at form layout, not one tier"
+    },
+    "secondCandidate": {
+      "catalog": "One reviewer found task clarity and hierarchy a tier higher, visual finish tied; catalog row alignment worse",
+      "nightSchool": "Reviewer preferred prior receipt; overall tied on the four grades."
+    },
+    "adoption": "Separate native primary form from return. Emphasized ticket is opt-in for handoffs, not the default confirmation. Experiments were tuned on both demos, not proof of generalized quality."
+  },
+  "latestNativeProof": {
+    "final-catalog-handoff-plan-official.json": {
+      "native": "accepted",
+      "counts": {
+        "pages": 13,
+        "widgets": 431,
+        "interactions": 24,
+        "issues": 0
+      },
+      "handoff": {
+        "status": "passed",
+        "events": 24,
+        "cases": 36,
+        "findings": []
+      },
+      "officialBrowser": {
+        "status": "completed",
+        "passed": 102,
+        "total": 102,
+        "failedSteps": []
+      }
+    },
+    "final-frozen-night-school-design-official.json": {
+      "native": "accepted",
+      "counts": {
+        "pages": 13,
+        "widgets": 413,
+        "interactions": 24,
+        "issues": 0
+      },
+      "handoff": {
+        "status": "passed",
+        "events": 24,
+        "cases": 36,
+        "findings": []
+      },
+      "officialBrowser": {
+        "status": "completed",
+        "passed": 102,
+        "total": 102,
+        "failedSteps": []
+      }
+    }
+  },
+  "earlierMacEditorProof": {
+    "file": "Copy of measured night-school artifact, original unchanged",
+    "changed": "Native Else If on 签到口令: Ink213 to Ink325, saved and reopened",
+    "rightPanel": "All three cases visible; edited literal and native Open Link / Set Text visible",
+    "officialPostEditSteps": 23,
+    "passed": 23
+  }
+}
