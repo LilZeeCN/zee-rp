@@ -73,6 +73,8 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 
 没有可办项的快照可写 `handoff`，将「没有待办」与交班说明合成一个醒目的提示，再展示未解除的阻碍和已办记录，而不是留下一个大空列。有可办记录时不得写交班提示。
 
+如果交班页要显示原队列剩余的等待项和已办项，用 `{"role":"decisionHandoff","id":"episodes","page":"home","queue":"episodes","text":"留给下一班跟进。"}` 引用原队列，而不是抄数据。它在生成时忽略可办项，保留等待和办结；两页同样的版心下，桌面依然在同一边显示这些记录。它描述的是交班预览，不会在运行时读写状态。
+
 ### 决定在先，只收这一条路径需要的资料
 
 `decisionOutcomes` 接收 2–4 个 `options`，每个有 `id,label,goto`。不需要额外资料时，按钮直接打开结果页；需要原因或编号时，加 `requireText`：
@@ -91,3 +93,5 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 默认第一个为主动作，也可显式设 `style:"primary"` 或 `"secondary"`；同组只允许一个主动作。请声明自己的结果页，生成的表单页 ID 要唯一。每个需填资料的动作有自己的原生页、输入框、具名校验与取消按钮。决策页如果有一份 `decisionContext`，自动带到表单；不同选择不会共用输入框，也不靠公式控制显示。该能力只检查是否为空，不写入业务数据库，不自动把输入传播到结果页，也不判断权限。参见[先选再填的审核工程](../examples/composition/review-decisions.json)。
 
 `composition.navigation:{"id":"back","label":"返回审核队列","goto":"home"}` 把辅助导航固定在页首，不与页面的主要决定混排。窄屏放在标题上边，版心够宽时与品牌同排。新生成的补资料页也把取消入口放在该位置，且明确写出所需字段是必填。若需要一进去就能用键盘填写，可以在 `requireText` 里写 `"focusOnDesktop":true`。生成的宽屏页面用具名的原生载入动作聚焦输入，窄屏页面不强制聚焦。
+
+字段需要写长说明时，在 `requireText` 或普通 `input` 块中写 `"multiline":true`，生成 Axure 原生多行框。[播客质检范例](../examples/composition/podcast-quality-desk.json) 用单行收时间点、用多行收有问题的字幕。

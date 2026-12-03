@@ -82391,6 +82391,9 @@
                   "hint": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "multiline": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -82843,6 +82846,38 @@
                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
                   },
                   "role": {
+                    "const": "decisionHandoff"
+                  },
+                  "page": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "queue": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "id",
+                  "role",
+                  "page",
+                  "queue",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "role": {
                     "const": "decisionOutcomes"
                   },
                   "options": {
@@ -82900,6 +82935,9 @@
                               "minLength": 1
                             },
                             "focusOnDesktop": {
+                              "type": "boolean"
+                            },
+                            "multiline": {
                               "type": "boolean"
                             }
                           },

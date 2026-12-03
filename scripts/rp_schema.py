@@ -475,6 +475,7 @@ def language_schema():
     ]
     composition_kinds = {
         "nonempty": nonempty, "text": text, "id": ident, "optional-text": text, "optional-name": nonempty, "optional-id": ident,
+        "optional-boolean": {"type": "boolean"},
         "optional-cases": array(composition_case, 1), "node": ref("node"),
         "optional-style": {"enum": COMPOSITION_CONTRACT["styles"]},
         "optional-collection-labels": obj({key: nonempty for key in COMPOSITION_CONTRACT["collectionLabelDefaults"]}),
@@ -486,7 +487,7 @@ def language_schema():
             "requireText": obj({
                 "page": ident, "title": nonempty, "label": nonempty, "hint": nonempty,
                 "missing": nonempty, "submit": nonempty, "cancel": nonempty,
-                "focusOnDesktop": {"type": "boolean"},
+                "focusOnDesktop": {"type": "boolean"}, "multiline": {"type": "boolean"},
             }, ["page", "title", "label", "missing", "submit", "cancel"]),
         }, ["id", "label", "goto"]), 2), "maxItems": 4},
         "summary-items": {**array(obj({"id": ident, "label": nonempty, "text": nonempty}, ["id", "label", "text"]), 1), "maxItems": 4},

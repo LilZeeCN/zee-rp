@@ -1,0 +1,297 @@
+{
+  "language": "rp/1",
+  "target": 9,
+  "name": "播客上线质检",
+  "pages": [
+    {
+      "id": "home",
+      "name": "待上线节目",
+      "canvas": [
+        1100,
+        900
+      ],
+      "composition": {
+        "title": "待上线节目",
+        "look": "night",
+        "brand": "片场电台 / 上线质检",
+        "layout": "catalog",
+        "blocks": [
+          {
+            "role": "lead",
+            "id": "assignment",
+            "text": "先审今天排期。缺发布凭据的节目只做跟进，不得送审。"
+          },
+          {
+            "role": "decisionQueue",
+            "id": "episodes",
+            "labels": {
+              "ready": "可质检",
+              "blocked": "等待授权",
+              "done": "已办结",
+              "empty": "本班没有待质检节目。"
+            },
+            "items": [
+              {
+                "id": "city",
+                "label": "城市与风 S02E07",
+                "detail": "尚缺片头音乐授权；授权补齐前不得送审。",
+                "status": "blocked"
+              },
+              {
+                "id": "watch",
+                "label": "深夜修表 EP18",
+                "detail": "成片 28:40，字幕和封面已到。",
+                "deadline": "今天 18:00 前完成",
+                "action": "开始质检",
+                "link": "review",
+                "priority": "urgent",
+                "status": "ready"
+              },
+              {
+                "id": "light",
+                "label": "路灯来信 EP04",
+                "detail": "已复核音量及字幕，排期已交给值班编辑。",
+                "status": "done"
+              },
+              {
+                "id": "coffee",
+                "label": "咖啡站 EP31",
+                "detail": "成片 19:12，仅需复核封面。",
+                "deadline": "明天 10:00 前完成",
+                "action": "查看复核说明",
+                "link": "coffee",
+                "priority": "normal",
+                "status": "ready"
+              },
+              {
+                "id": "rain",
+                "label": "雨夜读稿 EP09",
+                "detail": "等受访者同意公开；不要提前提交。",
+                "status": "blocked"
+              }
+            ]
+          }
+        ],
+        "navigation": {
+          "id": "shift",
+          "label": "查看交班概况",
+          "goto": "shift"
+        }
+      }
+    },
+    {
+      "id": "review",
+      "name": "深夜修表质检",
+      "canvas": [
+        1100,
+        900
+      ],
+      "composition": {
+        "title": "深夜修表质检",
+        "look": "night",
+        "brand": "片场电台 / 上线质检",
+        "layout": "task",
+        "blocks": [
+          {
+            "role": "decisionContext",
+            "id": "context",
+            "page": "home",
+            "queue": "episodes",
+            "item": "watch"
+          },
+          {
+            "role": "lead",
+            "id": "instruction",
+            "text": "对照本期成片、字幕和封面，按复核结果选择一种处理方式。"
+          },
+          {
+            "role": "decisionOutcomes",
+            "id": "decision",
+            "options": [
+              {
+                "id": "pass",
+                "label": "通过质检",
+                "goto": "passDone"
+              },
+              {
+                "id": "audio",
+                "label": "听到声音问题",
+                "goto": "audioDone",
+                "requireText": {
+                  "page": "audioForm",
+                  "title": "记录声音问题",
+                  "label": "问题时间点",
+                  "hint": "如 12:40",
+                  "missing": "请填写问题时间点。",
+                  "submit": "保存质检结果",
+                  "cancel": "取消，返回质检",
+                  "focusOnDesktop": true
+                }
+              },
+              {
+                "id": "captions",
+                "label": "发现字幕问题",
+                "goto": "captionsDone",
+                "requireText": {
+                  "page": "captionsForm",
+                  "title": "记录字幕问题",
+                  "label": "问题字幕",
+                  "hint": "写明哪一句需要修改",
+                  "missing": "请填写需要改的字幕。",
+                  "submit": "保存质检结果",
+                  "cancel": "取消，返回质检",
+                  "focusOnDesktop": true,
+                  "multiline": true
+                }
+              }
+            ]
+          }
+        ],
+        "navigation": {
+          "id": "back",
+          "label": "返回待上线节目",
+          "goto": "home"
+        }
+      }
+    },
+    {
+      "id": "coffee",
+      "name": "咖啡站复核说明",
+      "canvas": [
+        1100,
+        900
+      ],
+      "composition": {
+        "title": "咖啡站复核说明",
+        "look": "night",
+        "brand": "片场电台 / 上线质检",
+        "layout": "task",
+        "blocks": [
+          {
+            "role": "decisionContext",
+            "id": "context",
+            "page": "home",
+            "queue": "episodes",
+            "item": "coffee"
+          },
+          {
+            "role": "lead",
+            "id": "instruction",
+            "text": "核对封面标题和期数即可。"
+          }
+        ],
+        "navigation": {
+          "id": "back",
+          "label": "返回待上线节目",
+          "goto": "home"
+        }
+      }
+    },
+    {
+      "id": "passDone",
+      "name": "质检通过",
+      "canvas": [
+        1100,
+        900
+      ],
+      "composition": {
+        "title": "质检通过",
+        "look": "night",
+        "brand": "片场电台 / 上线质检",
+        "layout": "receipt",
+        "blocks": [
+          {
+            "role": "lead",
+            "id": "step",
+            "text": "交值班编辑复核排期。"
+          }
+        ],
+        "navigation": {
+          "id": "back",
+          "label": "返回待上线节目",
+          "goto": "home"
+        }
+      }
+    },
+    {
+      "id": "audioDone",
+      "name": "已记录声音问题",
+      "canvas": [
+        1100,
+        900
+      ],
+      "composition": {
+        "title": "已记录声音问题",
+        "look": "night",
+        "brand": "片场电台 / 上线质检",
+        "layout": "receipt",
+        "blocks": [
+          {
+            "role": "lead",
+            "id": "step",
+            "text": "音频编辑按时间点检查。"
+          }
+        ],
+        "navigation": {
+          "id": "back",
+          "label": "返回待上线节目",
+          "goto": "home"
+        }
+      }
+    },
+    {
+      "id": "captionsDone",
+      "name": "已记录字幕问题",
+      "canvas": [
+        1100,
+        900
+      ],
+      "composition": {
+        "title": "已记录字幕问题",
+        "look": "night",
+        "brand": "片场电台 / 上线质检",
+        "layout": "receipt",
+        "blocks": [
+          {
+            "role": "lead",
+            "id": "step",
+            "text": "字幕编辑会检查该句。"
+          }
+        ],
+        "navigation": {
+          "id": "back",
+          "label": "返回待上线节目",
+          "goto": "home"
+        }
+      }
+    },
+    {
+      "id": "shift",
+      "name": "交班概况",
+      "canvas": [
+        1100,
+        900
+      ],
+      "composition": {
+        "title": "交班概况",
+        "look": "night",
+        "brand": "片场电台 / 上线质检",
+        "layout": "catalog",
+        "blocks": [
+          {
+            "role": "decisionHandoff",
+            "id": "episodes",
+            "page": "home",
+            "queue": "episodes",
+            "text": "两档节目等凭据，留给下一班跟进。"
+          }
+        ],
+        "navigation": {
+          "id": "back",
+          "label": "返回待上线节目",
+          "goto": "home"
+        }
+      }
+    }
+  ]
+}

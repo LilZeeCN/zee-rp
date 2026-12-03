@@ -19,7 +19,8 @@
     "input": {
       "label": "nonempty",
       "value": "optional-text",
-      "hint": "optional-name"
+      "hint": "optional-name",
+      "multiline": "optional-boolean"
     },
     "feedback": {
       "text": "text",
@@ -50,6 +51,11 @@
       "page": "id",
       "queue": "id",
       "item": "id"
+    },
+    "decisionHandoff": {
+      "page": "id",
+      "queue": "id",
+      "text": "nonempty"
     },
     "decisionOutcomes": {
       "options": "decision-options"

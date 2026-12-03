@@ -107,7 +107,7 @@ def _route(block, path, roles):
     return out
 
 
-def _decision_queue(key, block, w, c, path, roles, feedback):
+def _decision_queue(key, block, w, c, path, roles, feedback, *, handoff_view=False):
     """Make the decision order explicit; never infer it from copy or a color."""
     defaults = COMPOSITION_CONTRACT["decisionLabelDefaults"]
     custom = block.get("labels", {})
@@ -122,14 +122,17 @@ def _decision_queue(key, block, w, c, path, roles, feedback):
         fail("E_COMPOSITION", ip, "Expected zero to 24 queue records")
     declared = {item["status"] for item in items if isinstance(item, dict) and item.get("status") in ("ready", "blocked", "done")}
     empty = "ready" not in declared
-    rail = w >= 800 and ({"blocked", "done"} <= declared if empty else bool({"blocked", "done"} & declared))
+    ancillary = {"blocked", "done"} & declared
+    rail = w >= 800 and (bool(ancillary) if handoff_view or not empty else {"blocked", "done"} <= declared)
     handoff = _text(block["handoff"], ptr(path, "handoff")) if "handoff" in block else None
     if handoff is not None and not empty:
         fail("E_COMPOSITION", ptr(path, "handoff"), "Handoff copy is only for a queue with no ready records")
     rail_w = int(w * .34) if rail else 0
     column_gap = 24
     ready_w = w - rail_w - column_gap if rail else w
-    widths = {"ready": w if empty else ready_w, "blocked": ready_w if empty and rail else rail_w or w, "done": rail_w or w}
+    leave_rail = empty and not handoff_view
+    widths = {"ready": w if leave_rail else ready_w,
+              "blocked": ready_w if leave_rail and rail else rail_w or w, "done": rail_w or w}
     groups, seen = {"ready": [], "blocked": [], "done": []}, set()
     for i, item in enumerate(items):
         p = ptr(ip, i)
@@ -196,7 +199,7 @@ def _decision_queue(key, block, w, c, path, roles, feedback):
                                  fill=c["emphasis"], stroke=c["rule"], radius=10))
             continue
         sections.append(_box(gid, name+"分组", width, [heading, *records], gap=8))
-    if empty and rail:
+    if leave_rail and rail:
         reference = _box(key+"_reference", "等待与办结", w, sections[1:], layout="row",
                          align="start", gap=column_gap)
         return _box(key, "处理队列", w, [sections[0], reference], gap=24)
@@ -206,7 +209,7 @@ def _decision_queue(key, block, w, c, path, roles, feedback):
     return _box(key, "处理队列", w, sections, gap=24)
 
 
-def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False, decision_contexts=None):
+def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False, decision_contexts=None, decision_handoffs=None):
     role, key = block["role"], block["id"]
     if role in {"lead", "note", "feedback"}:
         body = _text(block.get("text"), ptr(bp, "text"), empty=(role == "feedback"))
@@ -225,6 +228,8 @@ def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False, 
         return _label(key, "处理状态", value, w, 21 if on_receipt else 15, colors["accent"], 700)
     if role == "decisionQueue":
         return _decision_queue(key, block, w, colors, bp, roles, feedback_variants)
+    if role == "decisionHandoff":
+        return _decision_queue(key, decision_handoffs[key], w, colors, bp, roles, feedback_variants, handoff_view=True)
     if role == "decisionContext":
         record = decision_contexts[key]
         inner = w - 32
@@ -374,9 +379,12 @@ def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False, 
         ], gap=4)
     if role == "input":
         value = _text(block.get("value", ""), ptr(bp, "value"), empty=True)
+        multiline = block.get("multiline", False)
+        if not isinstance(multiline, bool):
+            fail("E_COMPOSITION", ptr(bp, "multiline"), "Expected true or false")
         inputs = [
             _label(key + "_label", label + "标签", label, w, 15, colors["ink"], 600),
-            {"type": "input", "id": key, "name": label, "w": w, "h": 50, "fontSize": 16,
+            {"type": "textarea" if multiline else "input", "id": key, "name": label, "w": w, "h": 112 if multiline else 50, "fontSize": 16,
              "value": value, "color": colors["ink"], "fill": colors["surface"], "stroke": colors["rule"],
              "textPaddingX": 12, "radius": 8,
              "styles": {"focused": {"fill": colors["surface"], "stroke": colors["accent"], "strokeWidth": 2}}}
@@ -521,7 +529,7 @@ def _expand_decision_outcomes(pages):
                 if "requireText" in option:
                     fp = ptr(op, "requireText")
                     form = option["requireText"]
-                    fields(form, {"page", "title", "label", "hint", "missing", "submit", "cancel", "focusOnDesktop"}, fp)
+                    fields(form, {"page", "title", "label", "hint", "missing", "submit", "cancel", "focusOnDesktop", "multiline"}, fp)
                     target = ident(form.get("page"), ptr(fp, "page"))
                     if target in taken:
                         fail("E_COMPOSITION", ptr(fp, "page"), "The generated form page id cannot collide with a declared or generated page")
@@ -532,7 +540,7 @@ def _expand_decision_outcomes(pages):
                     cancel = _text(form.get("cancel"), ptr(fp, "cancel"))
                     hint = _text(form["hint"], ptr(fp, "hint")) if "hint" in form else ""
                     input_block = {"id": "requirement", "role": "input", "label": label,
-                                   "hint": "必填。"+hint}
+                                   "hint": "必填。"+hint, "multiline": form.get("multiline", False)}
                     body = [
                         *([dict(shared[0], id="outcomeContext")] if shared else []),
                         input_block,
@@ -576,7 +584,7 @@ def expand_composition_pages(spec):
         return
     form_owners = _expand_decision_outcomes(pages)
     # Index before expanding any page; references work in either page order.
-    records = {}
+    records, queues = {}, {}
     for source in pages:
         if not isinstance(source, dict) or not isinstance(source.get("id"), str):
             continue
@@ -586,6 +594,7 @@ def expand_composition_pages(spec):
         for queue in plan["blocks"]:
             if not isinstance(queue, dict) or queue.get("role") != "decisionQueue" or not isinstance(queue.get("id"), str):
                 continue
+            queues.setdefault((source["id"], queue["id"]), []).append(queue)
             for record in queue["items"] if isinstance(queue.get("items"), list) else ():
                 if isinstance(record, dict) and isinstance(record.get("id"), str):
                     ref = (source["id"], queue["id"], record["id"])
@@ -623,7 +632,7 @@ def expand_composition_pages(spec):
         blocks = plan.get("blocks")
         if not isinstance(blocks, list) or len(blocks) > 48:
             fail("E_COMPOSITION", ptr(p, "blocks"), "Expected at most 48 semantic blocks")
-        roles, entries, decision_contexts = {}, [], {}
+        roles, entries, decision_contexts, decision_handoffs = {}, [], {}, {}
         feedback_variants = {}
         for j, block in enumerate(blocks):
             bp = ptr(ptr(p, "blocks"), j)
@@ -645,6 +654,18 @@ def expand_composition_pages(spec):
                 if len(matches) != 1 or matches[0].get("status") != "ready" or matches[0].get("link") != owner:
                     fail("E_COMPOSITION", bp, "Context must refer to exactly one ready record which links to this page")
                 decision_contexts[key] = matches[0]
+            if role == "decisionHandoff":
+                ref = tuple(ident(block.get(k), ptr(bp, k)) for k in ("page", "queue"))
+                matches = queues.get(ref, [])
+                if len(matches) != 1 or not isinstance(matches[0].get("items"), list):
+                    fail("E_COMPOSITION", bp, "Handoff must refer to one declared decision queue")
+                original = matches[0]
+                decision_handoffs[key] = {
+                    **original,
+                    "items": [item for item in original["items"]
+                              if isinstance(item, dict) and item.get("status") in ("blocked", "done")],
+                    "handoff": _text(block.get("text"), ptr(bp, "text")),
+                }
             roles[key] = role
             if isinstance(block.get("cases"), list):
                 for branch in block["cases"]:
@@ -690,7 +711,7 @@ def expand_composition_pages(spec):
             else:
                 hero.insert(1, control)
         make = lambda e, width, **style: _block(e[0], width, c, e[1], roles, feedback_variants,
-                                              decision_contexts=decision_contexts, **style)
+                                              decision_contexts=decision_contexts, decision_handoffs=decision_handoffs, **style)
         workflow = _workflow_content(layout, entries, make, hero, c, main, total, split)
         if workflow is not None:
             content = workflow
