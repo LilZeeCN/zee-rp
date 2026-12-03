@@ -16,3 +16,5 @@ ZEE_VERIFY_PODCAST_OFFICIAL=1 ZEE_PODCAST_TIMED_RP=/path/to/empty-directory/3/co
   node --test --test-concurrency=1 --test-name-pattern=1100 test/native-podcast-holdout-check.mjs
 node benchmarks/native-handoff/podcast/control-replay.mjs /path/to/control.rp /path/to/control.json /path/to/result.json
 ```
+
+The later structured-facts revision records 44 assertions at each tested width (including the actual timed desktop file). Episode length and received materials are separate native text elements generated from one canonical record; updating the input changes those facts in every downstream decision view. A second unlabelled model comparison again preferred the candidate modestly and found **no full quality-tier difference**. The independent control still has advantages in dense table comparison and in exact review-to-entry alignment.

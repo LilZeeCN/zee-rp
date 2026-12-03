@@ -667,6 +667,125 @@
           "reason": "Both designs visibly support all five tasks. A's edge comes from ordering, grouping, and explicit field guidance. B remains clear and has stronger visual structure in the detailed screens."
         }
       }
+    },
+    "latestStructuredFacts": {
+      "sourceCommit": "fd58020",
+      "runtime": {
+        "coldMs": 436.57,
+        "warmMs": 170.14,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 436.57,
+            "compileMs": 189,
+            "nativeAssemblyMs": 80
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 170.14,
+            "compileMs": 93,
+            "nativeAssemblyMs": 55
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 431.18,
+            "compileMs": 189,
+            "nativeAssemblyMs": 79
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 166.1,
+            "compileMs": 92,
+            "nativeAssemblyMs": 53
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 548.88,
+            "compileMs": 220,
+            "nativeAssemblyMs": 134
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 167.94,
+            "compileMs": 95,
+            "nativeAssemblyMs": 53
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 420.43,
+            "compileMs": 180,
+            "nativeAssemblyMs": 78
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 189.92,
+            "compileMs": 115,
+            "nativeAssemblyMs": 54
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 526.01,
+            "compileMs": 210,
+            "nativeAssemblyMs": 109
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 208.78,
+            "compileMs": 114,
+            "nativeAssemblyMs": 75
+          }
+        ]
+      },
+      "exactDesktopTrial": 3,
+      "desktopChecked": 44,
+      "mobileChecked": 44,
+      "blindOrder": {
+        "A": "independent control",
+        "B": "candidate"
+      },
+      "result": {
+        "scores": {
+          "A": {
+            "task_clarity": 4,
+            "hierarchy": 4,
+            "spatial_continuity": 5,
+            "polish": 4
+          },
+          "B": {
+            "task_clarity": 5,
+            "hierarchy": 5,
+            "spatial_continuity": 4,
+            "polish": 4
+          }
+        },
+        "task_comparison": {
+          "find_today_due_show": "B leads with 深夜修表 EP18 in the 可质检 group and puts 今天 18:00 前完成 directly beneath its title. A makes the same show easy to find with a highlighted row and 今日优先 label, one row below an authorization blocker.",
+          "identify_both_blockers": "Both show that 城市与风 S02E07 lacks opening-music authorization and 雨夜读稿 EP09 is waiting for the interviewee’s consent to publish. B groups the two under 等待授权. A’s aligned status column makes all five records easy to compare in one table.",
+          "pick_appropriate_outcome": "B pairs each outcome with the evidence to enter or the next editor to receive it, making the subtitle branch easy to choose. A foregrounds the receiving roles and uses compact, aligned controls. Both visually emphasize passing, so the reviewer still needs to choose according to what they found.",
+          "enter_caption_passage": "Both keep the 28:40 runtime and the received subtitles and cover visible beside the field. A preserves the program panel’s exact position and dimensions between decision and entry, and its 记录问题 button names the action precisely. B also preserves the panel position, explicitly marks the field as required, and shows keyboard focus. Its 保存质检结果 label is broader than the caption task.",
+          "carry_two_records_to_next_shift": "Both say there are no remaining reviews and that two programs need follow-up. B puts both authorization records together under a count of two and gives the completed record its own section. A preserves the queue’s column structure, but the completed record sits between the two follow-ups."
+        },
+        "overall": {
+          "stronger": "B",
+          "margin": "Modest",
+          "rationale": "B makes the time-sensitive review and the two handoff records easier to locate through ordering, grouping, and explicit labels. A offers denser cross-record comparison and the most stable review-to-entry layout. Both show consistent spacing, typography, and control alignment."
+        },
+        "quality_tier_gap": {
+          "full_tier_gap": false,
+          "rationale": "Both support all five tasks in the visible screens. B reduces scanning at the queue and handoff stages, while A retains meaningful advantages in layout continuity and table comparison."
+        },
+        "evidence_scope": "Static screenshots support judgments about visible cues and layout. Save behavior, validation feedback, and state changes are unverified."
+      }
     }
   }
 }
