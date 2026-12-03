@@ -16,6 +16,12 @@ if (argv[0] === 'studio') {
   process.exit(res.status ?? 0);
 }
 
+if (argv[0] === 'preview-issue') {
+  const { runIssueCli } = await import('../scripts/preview-issue.mjs');
+  await runIssueCli(argv.slice(1)).catch(error => { console.error(error.message); process.exitCode = 1; });
+  process.exit(process.exitCode ?? 0);
+}
+
 if (argv[0] === 'doctor') {
   const { spawnSync } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
@@ -27,7 +33,7 @@ if (argv[0] === 'doctor') {
 function commandList() {
   const studioEntry = `  ${'studio'.padEnd(24)} 启动或操作 zee-rp Studio 自由画布 (start / context / screenshot / export)`;
   const doctorEntry = `  ${'doctor'.padEnd(24)} 一键检查 Node / Python / 依赖 / Chrome / RP9 模板与可用能力矩阵 (--json / --strict)`;
-  return [studioEntry, doctorEntry, ...listCommands().map(c => `  ${c.command.padEnd(24)} ${c.summary}`)].join('\n');
+  return [studioEntry, doctorEntry, '  preview-issue            录制 Axure 预览里的问题并回放', ...listCommands().map(c => `  ${c.command.padEnd(24)} ${c.summary}`)].join('\n');
 }
 
 if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {

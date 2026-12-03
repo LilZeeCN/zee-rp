@@ -104,7 +104,8 @@
     "test:template-free": "node --test test/template-free-synthesis-check.mjs",
     "test:verify-observability": "node --test test/verify-observability-check.mjs",
     "test:mcp-budget": "node --test test/mcp-budget-check.mjs",
-    "test:discoverability": "node --test test/discoverability-gate-f-check.mjs"
+    "test:discoverability": "node --test test/discoverability-gate-f-check.mjs",
+    "test:preview-issue": "node --test test/preview-issue-check.mjs"
   },
   "optionalDependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -322,6 +323,8 @@
     "scripts/patch-string.mjs",
     "scripts/place-master.mjs",
     "scripts/preview-runtime.mjs",
+    "scripts/preview-issue.mjs",
+    "scripts/preview-issue-client.mjs",
     "scripts/proto.mjs",
     "scripts/proto.py",
     "scripts/prototype-worker.mjs",
@@ -432,6 +435,7 @@
     "test/mcp-check.mjs",
     "test/mcp-export-check.mjs",
     "test/mcp-verify-check.mjs",
+    "test/preview-issue-check.mjs",
     "test/mcp-generate-check.mjs",
     "test/mcp-jobs-check.mjs",
     "test/native-acceptance-check.mjs",
@@ -736,6 +740,7 @@
     "scripts/native-program-patch.mjs",
     "scripts/interaction-lint.mjs",
     "docs/native-interaction-workflow.md",
+    "docs/preview-issue.md",
     "examples/authoring/native-async-tasks.rp1",
     "examples/authoring/native-async-tasks.rp1.interactions.json",
     "examples/authoring/native-countdown.rp1",
