@@ -8,6 +8,47 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from .fonts import KINSOKU_HEAD, KINSOKU_TAIL, _measure_line_with_fallbacks, describe_unrenderable_glyphs, is_glyph_renderable_in_pingfang, load_fallback_font, load_font, resolve_glyph_font_path, wrap_text
 from .tokens import blend_hex_over_rgb, contrast_ratio_rgb, hex_to_rgba_tuple, parse_padding
 
+
+def _foreground_pixel_count(canvas_w, canvas_h, boxes):
+    """Exact rectangle union with Pillow's inclusive integer pixels."""
+    if (len(boxes) <= 64 and type(canvas_w) is int and type(canvas_h) is int and canvas_w > 0 and canvas_h > 0
+            and all(type(x) is int and type(y) is int and type(w) is int and type(h) is int
+                    and w > 0 and h > 0 for x, y, w, h in boxes)):
+        events = {}
+        for x, y, w, h in boxes:
+            x0, x1 = max(0, x), min(canvas_w, x + w)
+            y0, y1 = max(0, y), min(canvas_h, y + h)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            interval = (x0, x1)
+            events.setdefault(y0, []).append((interval, 1))
+            events.setdefault(y1, []).append((interval, -1))
+        area, previous_y, covered = 0, 0, 0
+        active = {}
+        for y in sorted(events):
+            area += covered * (y - previous_y)
+            for interval, delta in events[y]:
+                count = active.get(interval, 0) + delta
+                if count:
+                    active[interval] = count
+                else:
+                    active.pop(interval, None)
+            covered, right = 0, 0
+            for x0, x1 in sorted(active):
+                if x1 > right:
+                    covered += x1 - max(x0, right)
+                    right = x1
+            previous_y = y
+        return area
+    # Preserve the existing raster behavior for dense scenes and atypical
+    # coordinates; the sparse path doesn't approximate or skip the audit.
+    mask = Image.new("L", (canvas_w, canvas_h), 0)
+    draw = ImageDraw.Draw(mask)
+    for x, y, w, h in boxes:
+        draw.rectangle([x, y, x + w - 1, y + h - 1], fill=255)
+    return canvas_w * canvas_h - mask.histogram()[0]
+
+
 # -------------------- 4. MULTI-VIEW RENDERER & QUANTITATIVE AUDITOR --------------------
 def render_flat_children_png(w, h, bg_hex, flat_children, include_modal=False, scale=1):
     """渲染高保真 1x/2x 原型预览图 (支持透明 PNG 叠加、圆角填充、描边、PingFang SC 精确垂直居中排版)。"""
@@ -567,8 +608,7 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
     font_compliance_pct = round(100.0 * font_passed / font_total, 2) if font_total else None
 
     # 4. 留白率
-    fg_mask = Image.new("L", (canvas_w, canvas_h), 0)
-    fg_draw = ImageDraw.Draw(fg_mask)
+    foreground_boxes = []
     for c in flat:
         if c.get("_whenHiddenPreview"):
             continue
@@ -581,9 +621,8 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
         area = c["w"] * c["h"]
         if area > effective_screen_area * 0.10 and not c.get("text"):
             continue
-        fg_draw.rectangle([c["x"], c["y"], c["x"] + c["w"] - 1, c["y"] + c["h"] - 1], fill=255)
-    hist = fg_mask.histogram()
-    fg_pixels = sum(hist[1:])
+        foreground_boxes.append((c["x"], c["y"], c["w"], c["h"]))
+    fg_pixels = _foreground_pixel_count(canvas_w, canvas_h, foreground_boxes)
     whitespace_ratio_pct = round(max(0.0, min(100.0, 100.0 * (1.0 - fg_pixels / effective_screen_area))), 2)
 
     # 5. 色彩收敛度

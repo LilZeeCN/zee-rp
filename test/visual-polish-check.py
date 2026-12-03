@@ -6,13 +6,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from PIL import Image, ImageChops
+from random import Random
+from PIL import Image, ImageChops, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from proto import (expand_declarative_tree, measure_node, layout_node, emit_tree_to_axvg,
                    compose_device_shell, measure_text, render_flat_children_png, audit_prototype, THEMES)
 from rp_language import compile_language, LanguageError
 from rp_dsl import dsl_to_spec
+from proto_engine.audit import _foreground_pixel_count
 
 
 def render(root):
@@ -23,6 +25,21 @@ def render(root):
 
 
 class VisualPolish(unittest.TestCase):
+    def test_sparse_whitespace_audit_matches_raster_coverage(self):
+        rng = Random(814)
+        cases = [[], [(0, 0, 1, 1)], [(0, 0, 70, 50)] * 64,
+                 [(-8, -9, 250, 299)], [(-3, -2, 19, 22), (2, 2, 4, 8)], [(1, 1, 3, 2)] * 65,
+                 [(1.5, 1.5, 2, 3)]]
+        for _ in range(100):
+            cases.append([(rng.randrange(-30, 90), rng.randrange(-30, 78), rng.randrange(1, 45), rng.randrange(1, 36))
+                          for _ in range(rng.randrange(64))])
+        for boxes in cases:
+            image = Image.new("L", (70, 50), 0)
+            draw = ImageDraw.Draw(image)
+            for x, y, w, h in boxes:
+                draw.rectangle([x, y, x + w - 1, y + h - 1], fill=255)
+            self.assertEqual(_foreground_pixel_count(70, 50, boxes), sum(image.histogram()[1:]), boxes)
+
     def test_centered_single_label_inherits_alignment(self):
         for explicit in (None, 'left', 'right'):
             label = {'type': 'label', 'name': 'digit', 'text': '1', 'w': 16, 'h': 20}
