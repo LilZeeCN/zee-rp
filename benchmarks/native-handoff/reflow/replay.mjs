@@ -1,4 +1,4 @@
-// Time the responsive implementation after a single RP/1 layout plan is ready.
+// Time implementation after a single RP/1 layout plan is ready.
 // Run a fresh MCP process on each cold sample; never reuse the generated work.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -9,7 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
 const out = resolve(process.argv[2]);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const examples = new URL('./service-intake.rp1.json', import.meta.url);
+const examples = process.argv[3] ? resolve(process.argv[3]) : new URL('./service-intake.rp1.json', import.meta.url);
 const rows = [];
 for (let trial = 0; trial < 5; trial++) {
   const dir = join(out, String(trial + 1)); mkdirSync(dir, { recursive: false });
