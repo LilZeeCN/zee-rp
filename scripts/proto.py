@@ -266,7 +266,7 @@ def main(argv=None):
                 no_interactions=args.no_interactions,
                 strict_audit=args.strict_audit,
             )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
+        print(json.dumps(res, ensure_ascii=False, indent=None if args.skip_previews else 2))
         sys.exit(0 if res["ok"] else 1)
     elif args.cmd in ("dump-spec", "dump-preset-spec"):
         if getattr(args, "preset", "mobile-lostfound") == "web-dashboard":

@@ -2688,7 +2688,10 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
     with open(plan_path, "w", encoding="utf-8") as f:
         f.write(json.dumps(compile_plan, ensure_ascii=False, indent=None if skip_previews else 2))
     with open(audit_path, "w", encoding="utf-8") as f:
-        json.dump(combined_audit, f, ensure_ascii=False, indent=2)
+        # Fast runs still save the very same audit. Keep intermediate
+        # JSON compact like the plan, so writing evidence doesn't become
+        # thousands of Python-level pretty-print operations.
+        f.write(json.dumps(combined_audit, ensure_ascii=False, indent=None if skip_previews else 2))
     return {
         "ok": overall_ok,
         "structural_ok": overall_structural_ok,
