@@ -82534,6 +82534,41 @@
                       "additionalProperties": false
                     },
                     "minItems": 1
+                  },
+                  "labels": {
+                    "type": "object",
+                    "properties": {
+                      "group": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "item": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "location": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "time": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "action": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "verb": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "compactAction": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [

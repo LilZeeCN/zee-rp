@@ -456,6 +456,7 @@ def language_schema():
         "nonempty": nonempty, "text": text, "optional-text": text, "optional-name": nonempty, "optional-id": ident,
         "optional-cases": array(composition_case, 1), "node": ref("node"),
         "optional-style": {"enum": COMPOSITION_CONTRACT["styles"]},
+        "optional-collection-labels": obj({key: nonempty for key in COMPOSITION_CONTRACT["collectionLabelDefaults"]}),
         "optional-summary-size": {"enum": ["normal", "prominent"]},
         "summary-items": {**array(obj({"id": ident, "label": nonempty, "text": nonempty}, ["id", "label", "text"]), 1), "maxItems": 4},
         "items": array(obj({"id": ident, "label": nonempty, "subtitle": nonempty, "detail": nonempty,

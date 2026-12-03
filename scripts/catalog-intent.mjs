@@ -29,6 +29,10 @@ export function catalogIntentToSpec(plan) {
   const req=collect(screens?.request,['titlePrefix','idPrefix','codeId','feedbackId','submitId','backId','empty','wrong'],'/screens/request');
   const done=collect(screens?.receipt,['titlePrefix','idPrefix','status','resetId','resetText'],'/screens/receipt');
   const captions=collect(plan.copy,['codeLabel','feedbackName','submitText','returnText','visitHeading','careHeading'],'/copy');
+  const catalogLabels = plan.copy.catalogLabels === undefined ? null : collect(plan.copy.catalogLabels,
+    ['group','item','location','time','action','verb','compactAction'],'/copy/catalogLabels');
+  const inputHint = plan.copy.inputHint === undefined ? '字母区分大小写，请按原样输入。'
+    : nonempty(plan.copy.inputHint, '/copy/inputHint');
   const labels = screens?.request?.labels;
   if(!Array.isArray(labels) || labels.length!==3) bad('/screens/request/labels','give distinct names for empty, correct and invalid');
   labels.forEach((x,i)=>nonempty(x,`/screens/request/labels/${i}`));
@@ -73,17 +77,18 @@ export function catalogIntentToSpec(plan) {
     composition:{look:theme,brand:title,title:head,blocks,...(layout ? {layout}: {})}});
   // Role-based layouts are centrally styled and emitted as real native widgets.
   const index=[role('intro','lead',{text:catalog.body}),
-    role('inventory','collection',{items:rows.map(r=>({id:r.open,label:r.name,subtitle:r.place,detail:r.time,link:r.request}))})];
+    role('inventory','collection',{items:rows.map(r=>({id:r.open,label:r.name,subtitle:r.place,detail:r.time,link:r.request})),
+      ...(catalogLabels ? {labels:catalogLabels} : {})})];
   const output=[page(catalog.id,catalog.title,catalog.title,index,'catalog')];
   for (const r of rows) {
     const essential = role('visit','summary',{label:captions.visitHeading,items:[
-      {id:'place',label:'领取点',text:r.place},
-      {id:'time',label:'可领取时段',text:r.time}
+      {id:'place',label:catalogLabels?.location ?? '领取点',text:r.place},
+      {id:'time',label:catalogLabels?.time ?? '可领取时段',text:r.time}
     ]});
     output.push(page(r.request,req.titlePrefix+r.name,req.titlePrefix+r.name,[
       essential,
       section('care',captions.careHeading,r.care),
-      role(req.codeId,'input',{label:captions.codeLabel,hint:'字母区分大小写，请按原样输入。'}),
+      role(req.codeId,'input',{label:captions.codeLabel,hint:inputHint}),
       role(req.feedbackId,'feedback',{text:plan.copy.initialFeedback,name:captions.feedbackName}),
       role(req.submitId,'action',{label:captions.submitText,cases:[
         {label:labels[0],when:`=@${req.codeId} == ""`,feedback:{id:req.feedbackId,text:req.empty}},

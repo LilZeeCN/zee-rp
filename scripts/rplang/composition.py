@@ -155,6 +155,11 @@ def _block(block, w, colors, bp, roles, feedback_variants):
         return _box(key,caption,w,[head,*facts],gap=10,padding=20,
                     fill=colors["emphasis"],stroke=colors["rule"],radius=10)
     if role == "collection":
+        label_defaults = COMPOSITION_CONTRACT["collectionLabelDefaults"]
+        custom = block.get("labels", {})
+        lp = ptr(bp, "labels")
+        fields(custom, set(label_defaults), lp)
+        copy = {**label_defaults, **{key: _text(value, ptr(lp, key)) for key, value in custom.items()}}
         entries = block.get("items")
         if not isinstance(entries, list) or not 1 <= len(entries) <= 24:
             fail("E_COMPOSITION", ptr(bp, "items"), "Expected 1–24 collection entries")
@@ -162,15 +167,25 @@ def _block(block, w, colors, bp, roles, feedback_variants):
         gap = 16
         tile = (w - (columns - 1) * gap) // columns
         inner = tile - 32
-        list_mode = w >= 760
+        # A scan task with many same-shaped entries should read down columns,
+        # not force readers to zigzag across repeated cards. Keep a stacking
+        # fallback at widths where the facts and button cannot coexist.
+        list_mode = w >= 760 or (bool(custom) and len(entries) >= 5 and w >= 580)
         panels, known = [], set()
-        if list_mode:
+        if custom:
+            action_w = max(100, math.ceil(_width(copy["compactAction"], 16, 600) + 32))
+            fact_width = w - action_w - 3*gap
+            list_mode = list_mode and fact_width >= 400
+            name_w, site_w = int(fact_width*.38), int(fact_width*.34)
+            time_w = fact_width - name_w - site_w
+        elif list_mode:
             name_w, site_w, time_w = int(w*.23), int(w*.25), int(w*.22)
             action_w = w - name_w - site_w - time_w - 3*gap
+        if list_mode:
             widths = (name_w, site_w, time_w, action_w)
             headers = [
                 _label(key + "_head" + str(j), "目录列标题", title, column_w, 13, colors["muted"], 600)
-                for j, (title, column_w) in enumerate(zip(("名称", "领取点", "可领取时段", "操作"), widths))
+                for j, (title, column_w) in enumerate(zip((copy[k] for k in ("item", "location", "time", "action")), widths))
             ]
             head = {"type":"box", "layout":"row", "id":key+"_head", "name":"目录表头", "w":w, "h":"hug",
                     "gap":gap, "children":headers}
@@ -184,40 +199,44 @@ def _block(block, w, colors, bp, roles, feedback_variants):
             title = _text(item.get("label"), ptr(ip, "label"))
             subtitle = _text(item.get("subtitle"), ptr(ip, "subtitle"))
             detail = _text(item.get("detail"), ptr(ip, "detail"))
+            # The function and domain come from the plan. A row/tile already
+            # names its item; don't squeeze a second copy of a long name into its button.
+            cta = copy["compactAction"] if custom and list_mode else copy["verb"] + " " + title
+            limit = action_w if list_mode else inner
+            if _width(cta, 16, 600) > limit - 32:
+                cta = copy["compactAction"]
             if list_mode:
-                # Visible choice and editor name both identify the selected item.
-                cta = "预约 " + title
-                if _width(cta,16,600) > action_w-32:
-                    cta = "预约此项"
                 button = _block({"id": iid, "role": "action", "label": cta,
                                 "goto": item.get("link"), "style": "secondary"}, action_w, colors, ip, roles, feedback_variants)
-                button["name"] = "选择设备 · " + title
+                button["name"] = (copy["verb"] if custom else "选择设备") + " · " + title
                 cells = [
-                    _label(iid + "_name", "器材名称", title, name_w, 18, colors["ink"], 600),
-                    _label(iid + "_site", "领取点", subtitle, site_w, 15, colors["ink"]),
-                    _label(iid + "_slot", "可领取时段", detail, time_w, 15, colors["muted"]), button,
+                    _label(iid + "_name", (copy["item"] if custom else "器材名称"), title, name_w, 18, colors["ink"], 600),
+                    _label(iid + "_site", copy["location"], subtitle, site_w, 15, colors["ink"]),
+                    _label(iid + "_slot", copy["time"], detail, time_w, 15, colors["muted"]), button,
                 ]
                 row = {"type":"box", "layout":"row", "align":"center", "id":iid+"_row",
                        "name":title+"记录", "w":w, "h":"hug", "gap":gap, "children":cells}
                 line={"type":"box","children":[],"id":iid+"_rule","name":"行分隔线",
                       "w":w,"h":1,"fill":colors["rule"]}
-                panels.append(_box(iid+"_pair",title+"预约入口",w,[line,row],gap=6))
+                panels.append(_box(iid+"_pair",title+(copy["verb"]+"入口" if custom else "预约入口"),w,[line,row],gap=6))
                 continue
-            button = _block({"id": iid, "role": "action", "label": "预约 " + title,
+            button = _block({"id": iid, "role": "action", "label": cta,
                              "goto": item.get("link"), "style": "secondary"}, inner, colors, ip, roles, feedback_variants)
+            if custom:
+                button["name"] = copy["verb"] + " · " + title
             segments = [
-                _label(iid + "_name", "器材名称", title, inner, 22, colors["ink"], 700),
-                _label(iid + "_site", "领取点", subtitle, inner, 14, colors["muted"]),
-                _label(iid + "_slot", "可领取时段", detail, inner, 14, colors["muted"]), button
+                _label(iid + "_name", copy["item"] if custom else "器材名称", title, inner, 22, colors["ink"], 700),
+                _label(iid + "_site", copy["location"], subtitle, inner, 14, colors["muted"]),
+                _label(iid + "_slot", copy["time"], detail, inner, 14, colors["muted"]), button
             ]
-            panels.append(_box(iid + "_tile", title + "预约入口", tile, segments,
+            panels.append(_box(iid + "_tile", title + (copy["verb"]+"入口" if custom else "预约入口"), tile, segments,
                                gap=8, padding=16, fill=colors["surface"], stroke=colors["rule"], radius=12))
         if list_mode:
-            return _box(key,"可预约器材",w,[head, *panels],gap=6)
+            return _box(key,copy["group"],w,[head, *panels],gap=6)
         rows = []
         for i in range(0, len(panels), columns):
             rows.append({"type": "box", "layout": "row", "id": f"{key}_row{i//columns+1}",
-                         "name": f"器材目录第 {i//columns+1} 组", "w": w, "h": "hug",
+                         "name": f"{copy['group'] if custom else '器材目录'}第 {i//columns+1} 组", "w": w, "h": "hug",
                          "gap": gap, "children": panels[i:i+columns]})
         return _box(key, "可预约器材", w, rows, gap=gap)
     if role == "native":
@@ -237,11 +256,15 @@ def _block(block, w, colors, bp, roles, feedback_variants):
         inputs = [
             _label(key + "_label", label + "标签", label, w, 15, colors["ink"], 600),
             {"type": "input", "id": key, "name": label, "w": w, "h": 50, "fontSize": 16,
-             "value": value, "color": colors["ink"], "fill": colors["surface"], "stroke": colors["rule"], "radius": 8}
+             "value": value, "color": colors["ink"], "fill": colors["surface"], "stroke": colors["rule"],
+             "textPaddingX": 12, "radius": 8,
+             "styles": {"focused": {"fill": colors["surface"], "stroke": colors["accent"], "strokeWidth": 2}}}
         ]
         if "hint" in block:
             hint = _text(block["hint"], ptr(bp,"hint"))
-            inputs.append(_label(key+"_hint",label+"说明",hint,w,13,colors["muted"]))
+            # Keep the help visible before typing and leave the immediate
+            # space after the input for live feedback, not repeated help.
+            inputs.insert(1, _label(key+"_hint",label+"说明",hint,w,13,colors["muted"]))
         return _box(key + "_group", label+"区", w, inputs, gap=8)
     primary = block.get("style", "primary")
     if primary not in COMPOSITION_CONTRACT["styles"]:

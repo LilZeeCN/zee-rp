@@ -35,7 +35,8 @@
       "node": "node"
     },
     "collection": {
-      "items": "items"
+      "items": "items",
+      "labels": "optional-collection-labels"
     },
     "status": {
       "text": "nonempty"
@@ -61,5 +62,14 @@
     "catalog",
     "task",
     "receipt"
-  ]
+  ],
+  "collectionLabelDefaults": {
+    "group": "可预约器材",
+    "item": "名称",
+    "location": "领取点",
+    "time": "可领取时段",
+    "action": "操作",
+    "verb": "预约",
+    "compactAction": "预约此项"
+  }
 }

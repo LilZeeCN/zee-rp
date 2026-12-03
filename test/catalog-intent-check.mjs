@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {catalogIntentToSpec} from '../scripts/catalog-intent.mjs';
 import {generatePrototype} from '../scripts/mcp-tools.mjs';
 import {readRp} from '../scripts/rp-read.mjs';
+import {readRecords} from '../scripts/rp-records.mjs';
+import {field,parsePayload} from '../scripts/parse-payload.mjs';
 
 const load=()=>JSON.parse(readFileSync(new URL('../benchmarks/native-handoff/frozen-catalog-plan.json',import.meta.url)));
 const temp=mkdtempSync(join(tmpdir(),'zee-catalog-contract-'));
@@ -90,4 +92,37 @@ test('a fresh native graph build matches the cached package path on the unseen n
     }))}));
   };
   assert.deepEqual(render(true),render(false));
+});
+
+test('business words flow through catalog, controls and receipts and focus belongs to the input',()=>{
+  const plan=JSON.parse(readFileSync(new URL('../benchmarks/native-handoff/frozen-night-school-design.json',import.meta.url)));
+  const spec=catalogIntentToSpec(plan);
+  const built=generatePrototype({spec,output:join(temp,'spoken.rp'),cwd:temp,
+    noCache:true,nativeHandoff:'strict',verifyMode:'fast',compact:false});
+  assert.equal(built.status,'completed',JSON.stringify(built.diagnostics ?? built));
+  const file=readFileSync(built.output), summary=readRp(file);
+  const names=summary.pages.flatMap(p=>p.widgets.map(w=>[w.name,w.text].join(' ')));
+  assert.ok(names.some(name=>name.includes('去签到 · 水墨里的夜市')));
+  assert.ok(names.some(name=>name.includes('教室')));
+  assert.ok(names.some(name=>name.includes('开课时间')));
+  assert.ok(!names.some(name=>/器材|领取点|可领取时段|预约/.test(name)));
+  const namesInList=summary.pages[0].widgets.filter(w=>w.name?.startsWith('去签到 · '));
+  assert.equal(namesInList.length,6);
+  assert.equal(new Set(namesInList.map(w=>w.x)).size,1,'use one scannable action column on the mid-width list');
+  const request=summary.pages.find(p=>p.name==='签到 · 水墨里的夜市');
+  const input=request.widgets.find(w=>w.name==='签到口令');
+  assert.equal(input.type,'TextBox');
+  const hint=request.widgets.find(w=>w.name==='签到口令说明');
+  const feedback=request.widgets.find(w=>w.name==='签到口令提示');
+  assert.ok(hint.y+hint.h<=input.y && input.y+input.h<=feedback.y,'show help before typing and feedback immediately after the input');
+  assert.ok(!request.widgets.some(w=>w.name==='签到口令_外框'));
+  const graph=parsePayload(readRecords(file)[request.record]);
+  const widget=graph.objects.get(input.id);
+  const style=graph.objects.get(field(widget.body,'MyStyle').value);
+  const property=(style,key)=>field(field(style.body,'PropList').items
+    .find(p=>(field(p,'DOAName').value&0x3fffffff)===key),'Value');
+  const focused=graph.objects.get(field(property(style,21),'Focused').value);
+  assert.equal(focused.className,'Axure:Style');
+  assert.equal(property(focused,15).value,2);
+  assert.equal((field(property(focused,8),'fill-color').value>>>0),0xffc6fa83);
 });
