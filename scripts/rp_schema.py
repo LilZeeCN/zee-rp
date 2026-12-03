@@ -468,6 +468,13 @@ def language_schema():
         "optional-summary-size": {"enum": ["normal", "prominent"]},
         "optional-decision-labels": obj({key: nonempty for key in COMPOSITION_CONTRACT["decisionLabelDefaults"]}),
         "decision-items": {**array({"oneOf": decision_items}), "maxItems": 24},
+        "decision-options": {**array(obj({
+            "id": ident, "label": nonempty, "goto": ident, "style": {"enum": ["primary", "secondary"]},
+            "requireText": obj({
+                "page": ident, "title": nonempty, "label": nonempty, "hint": nonempty,
+                "missing": nonempty, "submit": nonempty, "cancel": nonempty,
+            }, ["page", "title", "label", "missing", "submit", "cancel"]),
+        }, ["id", "label", "goto"]), 2), "maxItems": 4},
         "summary-items": {**array(obj({"id": ident, "label": nonempty, "text": nonempty}, ["id", "label", "text"]), 1), "maxItems": 4},
         "items": array(obj({"id": ident, "label": nonempty, "subtitle": nonempty, "detail": nonempty,
             "link": ident}, ["id", "label", "subtitle", "detail", "link"]), 1),

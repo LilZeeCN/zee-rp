@@ -107,7 +107,7 @@
     "test:discoverability": "node --test test/discoverability-gate-f-check.mjs",
     "test:preview-issue": "node --test test/preview-issue-check.mjs",
     "test:native-human-handoff": "node --test test/native-human-handoff-check.mjs",
-    "test:composition": "node --test test/composition-check.mjs test/catalog-intent-check.mjs test/native-decision-queue-check.mjs",
+    "test:composition": "node --test test/composition-check.mjs test/catalog-intent-check.mjs test/native-decision-queue-check.mjs test/native-outcome-choice-check.mjs",
     "test:bound-native-flows": "node --test test/bound-native-flows-check.mjs",
     "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
@@ -774,6 +774,8 @@
     "examples/composition/night-ride.json",
     "examples/composition/review-desk.json",
     "test/native-decision-queue-check.mjs",
+    "examples/composition/review-decisions.json",
+    "test/native-outcome-choice-check.mjs",
     "test/native-human-handoff-check.mjs",
     "test/bound-native-flows-check.mjs",
     "examples/authoring/native-async-tasks.rp1",

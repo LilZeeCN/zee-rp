@@ -72,3 +72,20 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 在记录指向的审批页加 `{"role":"decisionContext","id":"contextCard","page":"home","queue":"queue","item":"lights"}`，会自动带上同一条申请的名称、时限和已知信息。换页不会丢掉决定所需的资料；改一处定稿就能刷新两处。引用串到其他申请会拒绝生成。生成后的文字仍是普通 Axure 文字，可人工改，不是运行时绑定。`action.style:"quiet"` 适合「返回」一类导航，让它不与提交或退回争抢。
 
 没有可办项的快照可写 `handoff`，将「没有待办」与交班说明合成一个醒目的提示，再展示未解除的阻碍和已办记录，而不是留下一个大空列。有可办记录时不得写交班提示。
+
+### 决定在先，只收这一条路径需要的资料
+
+`decisionOutcomes` 接收 2–4 个 `options`，每个有 `id,label,goto`。不需要额外资料时，按钮直接打开结果页；需要原因或编号时，加 `requireText`：
+
+```json
+{"role":"decisionOutcomes","id":"decision","options":[
+  {"id":"approve","label":"通过申请","goto":"approved"},
+  {"id":"sendback","label":"退回补材料","goto":"returned","requireText":{
+    "page":"returnReason","title":"补充退回原因","label":"需要补充的材料",
+    "hint":"写给申请人，说明缺哪些材料。","missing":"请先写明要补什么，再退回申请。",
+    "submit":"确认退回申请","cancel":"取消，返回审核"
+  }}
+]}
+```
+
+默认第一个为主动作，也可显式设 `style:"primary"` 或 `"secondary"`；同组只允许一个主动作。请声明自己的结果页，生成的表单页 ID 要唯一。每个需填资料的动作有自己的原生页、输入框、具名校验与取消按钮。决策页如果有一份 `decisionContext`，自动带到表单；不同选择不会共用输入框，也不靠公式控制显示。该能力只检查是否为空，不写入业务数据库，不自动把输入传播到结果页，也不判断权限。参见[先选再填的审核工程](../examples/composition/review-decisions.json)。

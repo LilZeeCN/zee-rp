@@ -468,10 +468,103 @@ def _workflow_content(layout, entries, make, hero, colors, main, total, split):
     return None
 
 
+def _expand_decision_outcomes(pages):
+    """Lower an outcome contract to native navigation or a dedicated form page."""
+    taken = {page["id"] for page in pages if isinstance(page, dict) and isinstance(page.get("id"), str)}
+    destinations = set(taken)
+    form_owners = {}
+    for i, page in enumerate(list(pages)):
+        if not isinstance(page, dict) or not isinstance(page.get("composition"), dict):
+            continue
+        plan = page["composition"]
+        blocks = plan.get("blocks")
+        if not isinstance(blocks, list):
+            continue
+        lowered = []
+        shared = [b for b in blocks if isinstance(b, dict) and b.get("role") == "decisionContext"]
+        sibling_ids = [b.get("id") for b in blocks if isinstance(b, dict)]
+        owner = page.get("id")
+        found = False
+        for j, block in enumerate(blocks):
+            if not isinstance(block, dict) or block.get("role") != "decisionOutcomes":
+                lowered.append(block)
+                continue
+            bp = f"/pages/{i}/composition/blocks/{j}"
+            if found or len(shared) > 1:
+                fail("E_COMPOSITION", bp, "A decision screen can define one outcome group and one context")
+            found = True
+            owner = ident(owner, f"/pages/{i}/id")
+            fields(block, {"id", "role", "options"}, bp)
+            prefix = ident(block.get("id"), ptr(bp, "id"))
+            if prefix.startswith("Composition") or sibling_ids.count(prefix) != 1:
+                fail("E_COMPOSITION", ptr(bp, "id"), "Decision group id must be unique and cannot start with Composition")
+            options = block.get("options")
+            if not isinstance(options, list) or not 2 <= len(options) <= 4:
+                fail("E_COMPOSITION", ptr(bp, "options"), "Expected two to four outcomes")
+            seen, styles = set(), []
+            for k, option in enumerate(options):
+                op = ptr(ptr(bp, "options"), k)
+                fields(option, {"id", "label", "goto", "style", "requireText"}, op)
+                key = ident(option.get("id"), ptr(op, "id"))
+                if key in seen:
+                    fail("E_COMPOSITION", ptr(op, "id"), "Outcome ids must be distinct")
+                seen.add(key)
+                caption = _text(option.get("label"), ptr(op, "label"))
+                result = ident(option.get("goto"), ptr(op, "goto"))
+                if result == owner or result not in destinations:
+                    fail("E_COMPOSITION", ptr(op, "goto"), "An outcome needs a declared result page other than the decision screen")
+                style = option.get("style", "primary" if k == 0 else "secondary")
+                if style not in ("primary", "secondary"):
+                    fail("E_COMPOSITION", ptr(op, "style"), "Choose primary or secondary")
+                styles.append(style)
+                target = result
+                if "requireText" in option:
+                    fp = ptr(op, "requireText")
+                    form = option["requireText"]
+                    fields(form, {"page", "title", "label", "hint", "missing", "submit", "cancel"}, fp)
+                    target = ident(form.get("page"), ptr(fp, "page"))
+                    if target in taken:
+                        fail("E_COMPOSITION", ptr(fp, "page"), "The generated form page id cannot collide with a declared or generated page")
+                    taken.add(target)
+                    title = _text(form.get("title"), ptr(fp, "title"))
+                    label = _text(form.get("label"), ptr(fp, "label"))
+                    submit = _text(form.get("submit"), ptr(fp, "submit"))
+                    cancel = _text(form.get("cancel"), ptr(fp, "cancel"))
+                    input_block = {"id": "requirement", "role": "input", "label": label}
+                    if "hint" in form:
+                        input_block["hint"] = _text(form["hint"], ptr(fp, "hint"))
+                    body = [
+                        *([dict(shared[0], id="outcomeContext")] if shared else []),
+                        input_block,
+                        {"id": "validation", "role": "feedback", "text": "", "name": label+"填写提示"},
+                        {"id": "submit", "role": "action", "label": submit, "cases": [
+                            {"label": label+"未填写：提示补充", "when": '=@requirement == ""',
+                             "feedback": {"id": "validation", "text": _text(form.get("missing"), ptr(fp, "missing"))}},
+                            {"label": label+"已填写："+submit, "else": True, "goto": result},
+                        ]},
+                        {"id": "cancel", "role": "action", "label": cancel, "style": "quiet", "goto": owner},
+                    ]
+                    form_plan = {field: plan[field] for field in ("look", "brand") if field in plan}
+                    form_plan.update(title=title, layout="task", blocks=body)
+                    generated = {"id": target, "name": title, "composition": form_plan}
+                    if "canvas" in page:
+                        generated["canvas"] = page["canvas"]
+                    pages.append(generated)
+                    form_owners[target] = owner
+                lowered.append({"role": "action", "id": prefix+"_"+key, "label": caption,
+                                "style": style, "goto": target})
+            if styles.count("primary") != 1:
+                fail("E_COMPOSITION", ptr(bp, "options"), "Exactly one outcome must be primary")
+        if found:
+            plan["blocks"] = lowered
+    return form_owners
+
+
 def expand_composition_pages(spec):
     pages = spec.get("pages")
     if not isinstance(pages, list):
         return
+    form_owners = _expand_decision_outcomes(pages)
     # Index before expanding any page; references work in either page order.
     records = {}
     for source in pages:
@@ -538,7 +631,8 @@ def expand_composition_pages(spec):
             if role == "decisionContext":
                 ref = tuple(ident(block.get(k), ptr(bp, k)) for k in ("page", "queue", "item"))
                 matches = records.get(ref, [])
-                if len(matches) != 1 or matches[0].get("status") != "ready" or matches[0].get("link") != page.get("id"):
+                owner = form_owners.get(page.get("id"), page.get("id"))
+                if len(matches) != 1 or matches[0].get("status") != "ready" or matches[0].get("link") != owner:
                     fail("E_COMPOSITION", bp, "Context must refer to exactly one ready record which links to this page")
                 decision_contexts[key] = matches[0]
             roles[key] = role

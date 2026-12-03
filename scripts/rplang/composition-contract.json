@@ -51,6 +51,9 @@
       "queue": "id",
       "item": "id"
     },
+    "decisionOutcomes": {
+      "options": "decision-options"
+    },
     "summary": {
       "label": "nonempty",
       "items": "summary-items",

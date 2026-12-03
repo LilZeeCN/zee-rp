@@ -82820,6 +82820,100 @@
                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
                   },
                   "role": {
+                    "const": "decisionOutcomes"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "goto": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                        },
+                        "style": {
+                          "enum": [
+                            "primary",
+                            "secondary"
+                          ]
+                        },
+                        "requireText": {
+                          "type": "object",
+                          "properties": {
+                            "page": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                            },
+                            "title": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "hint": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "missing": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "submit": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "cancel": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "page",
+                            "title",
+                            "label",
+                            "missing",
+                            "submit",
+                            "cancel"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "goto"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 2,
+                    "maxItems": 4
+                  }
+                },
+                "required": [
+                  "id",
+                  "role",
+                  "options"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "role": {
                     "const": "summary"
                   },
                   "label": {
