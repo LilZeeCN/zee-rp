@@ -1,9 +1,20 @@
 #!/usr/bin/env node
 import { listMcpTools, callCommandTool, jobTools, validateInput, MCP_PROFILES, resolveMcpProfile } from '../scripts/mcp-tools.mjs';
 import { JobManager } from '../scripts/jobs.mjs';
+import { createResidentCompiler } from '../scripts/compiler-resident.mjs';
 import { mcpInstructions, packageVersion } from '../scripts/authoring-workflow.mjs';
 
+let resident, shuttingDown = false;
+const compilerContext = () => {
+  if (shuttingDown || process.env.ZEE_DISABLE_RESIDENT_COMPILER === '1') return undefined;
+  if (!resident || resident.closed) {
+    try { resident = createResidentCompiler(); } catch { return undefined; }
+  }
+  return { compiler: resident };
+};
 const shutdownDaemons = async () => {
+  shuttingDown = true;
+  resident?.close();
   try {
     const { closeAssemblyDaemons } = await import('../tools/native-assembly/bridge.mjs');
     await closeAssemblyDaemons();
@@ -44,7 +55,11 @@ try {
         return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false };
       }
       const tool = jobTools.find(t => t.name === name);
-      if (!tool) return callCommandTool(name, input);
+      if (!tool) {
+        const useResident = name === 'generate_prototype' && input.verifyMode === 'fast'
+          && input.spec && typeof input.spec === 'object' && !input.verify;
+        return callCommandTool(name, input, useResident ? compilerContext() : undefined);
+      }
       validateInput(tool.inputSchema, input);
       let value;
       if (name === 'gui_roundtrip') {
@@ -71,6 +86,9 @@ try {
   process.stdin.once('end', () => { void jobs.close(); void shutdownDaemons(); });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => { await Promise.all([jobs.close(), shutdownDaemons()]); await server.close(); process.exit(0); });
   await server.connect(new StdioServerTransport());
+  // Load compiler code while the client is still planning; nothing derived
+  // from that client's prototype is available to build at this point.
+  if (!profileAllow || profileAllow.has('generate_prototype')) setImmediate(compilerContext);
 } catch (error) {
   console.error(error.code === 'ERR_MODULE_NOT_FOUND' ? 'MCP 需要可选依赖：在 zee-rp 目录运行 npm ci --ignore-scripts。核心 CLI 无需安装依赖。' : error.message);
   process.exitCode = 1;

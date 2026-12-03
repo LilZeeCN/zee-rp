@@ -41,7 +41,7 @@ class _StructuredArgumentParser(argparse.ArgumentParser):
         fail("E_CLI", "/arguments", message)
 
 
-def main():
+def main(argv=None):
     parser = _StructuredArgumentParser(
         description="zee-axure 直接原型生成引擎 (proto.py) — 支持声明式 JSON spec、Web/Mobile 双域组件库、两级审计门禁与静态交付"
     )
@@ -84,7 +84,7 @@ def main():
     p_meas.add_argument("--spec", required=True)
     p_meas.add_argument("--theme", default=None)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.cmd == "doctor":
         import platform
         probe = load_font(14, 400)
@@ -284,9 +284,12 @@ def main():
         print(json.dumps(res, ensure_ascii=False, indent=2))
         sys.exit(0 if res["ok"] else 1)
 
-if __name__ == "__main__":
+def run_cli(argv):
     try:
-        main()
+        main(argv)
+        return 0
+    except SystemExit as error:
+        return error.code or 0
     except LanguageError as error:
         import rp_language_cli
         diag = dict(error.diagnostic)
@@ -309,14 +312,18 @@ if __name__ == "__main__":
         elif "line" in diag:
             diag["sourceSpan"] = {"line": diag["line"], **({"column": diag["column"]} if "column" in diag else {})}
         result = {"ok": False, "language": "rp/1", "diagnostics": [diag]}
-        out_stream = sys.stdout if sys.argv[1:2] in (["check"], ["merge"], ["measure"], ["tokens"], ["doctor"]) else sys.stderr
+        out_stream = sys.stdout if argv[:1] in (["check"], ["merge"], ["measure"], ["tokens"], ["doctor"]) else sys.stderr
         print(json.dumps(result, ensure_ascii=False), file=out_stream)
-        sys.exit(1)
+        return 1
     except (OSError, UnicodeError, RuntimeError, ValueError) as error:
         result = {"ok": False, "language": "rp/1", "diagnostics": [{
             "code": "E_SOURCE_IO", "pointer": "/", "severity": "error", "message": str(error),
         }]}
-        out_stream = sys.stdout if sys.argv[1:2] in (["check"], ["merge"], ["measure"], ["tokens"], ["doctor"]) else sys.stderr
+        out_stream = sys.stdout if argv[:1] in (["check"], ["merge"], ["measure"], ["tokens"], ["doctor"]) else sys.stderr
         print(json.dumps(result, ensure_ascii=False), file=out_stream)
-        sys.exit(1)
+        return 1
 
+
+
+if __name__ == "__main__":
+    sys.exit(run_cli(sys.argv[1:]))

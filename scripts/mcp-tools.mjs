@@ -446,12 +446,12 @@ const LEGACY_TOOL_HINTS = {
   jobs_cancel: '异步任务取消已合并至 jobs({ action: "cancel", id })。',
 };
 
-export function callCommandTool(name, input) {
+export function callCommandTool(name, input, context) {
   const legacyHint = LEGACY_TOOL_HINTS[name];
   const command = listCommands().find(c => toolName(c.command) === name);
   try {
     const sessionTool = sessionToolIndex.get(name);
-    if (sessionTool) return sessionTool(input);
+    if (sessionTool) return sessionTool(input, context);
     if (legacyHint) throw new Error(`未知工具 ${name}：${legacyHint}`);
     if (command) throw new Error(`未知工具 ${name}：底层原生命令已折叠至 rp_command({ command: "${command.command}", params | args })。`);
     throw new Error(`未知工具 ${name}`);
@@ -1653,7 +1653,27 @@ function publishBuildDirectory(stage, target) {
   }
 }
 
-export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
+export function generatePrototype(args, hooks) {
+  const job = prototypeBuild(args, hooks);
+  const request = job.next();
+  if (request.done) return request.value;
+  let compiled;
+  try { compiled = compilePrototype(...request.value); }
+  catch (error) { return job.throw(error).value; }
+  return job.next(compiled).value;
+}
+
+export async function generatePrototypeWithCompiler(args, compiler, hooks) {
+  const job = prototypeBuild(args, hooks);
+  const request = job.next();
+  if (request.done) return request.value;
+  let compiled;
+  try { compiled = await compiler.compile(...request.value); }
+  catch (error) { return job.throw(error).value; }
+  return job.next(compiled).value;
+}
+
+function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
   let spec = { language: 'rp/1', target: 9 };
   let unlock = null;
   let stage = 'validation', output, artifactDir, source, resolvedSourceFile = null, inlineCompilePath = null, plan;
@@ -1791,11 +1811,11 @@ export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program,
     reportPrototypeProgress('compile', 0, 1);
     const buildCacheRoot = !noCache && (cacheRoot ?? join(dirname(output), '.zee-cache'));
     const compileStarted = performance.now();
-    const compiled = compilePrototype(resolvedSourceFile ?? inlineCompilePath ?? source, artifactDir, {
+    const compiled = yield [resolvedSourceFile ?? inlineCompilePath ?? source, artifactDir, {
       strictAudit, autoHeal: Boolean(autoHeal), nativeProgram: nativeInteractions?.program || nativeInteractions?.programs ? nativeInteractions.path : undefined,
       skipPreviews: verifyMode === 'fast',
       pageCacheDir: buildCacheRoot ? cacheDirectory(buildCacheRoot, 'pages') : undefined,
-    });
+    }];
     const compileMs = Math.round(performance.now() - compileStarted);
     reportPrototypeProgress('compile', 1, 1);
     plan = JSON.parse(readFileSync(compiled.planPath, 'utf8'));
@@ -3899,27 +3919,34 @@ export const sessionTools = [
       virtualClock: { type: 'boolean' },
       includeStoryboard: { type: 'boolean' },
     }, required: ['output'], additionalProperties: false },
-    handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }) => {
+    handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
       const rawHtmlCandidate = input.source ?? input.sourcePath;
       const htmlMode = isHtmlInput(rawHtmlCandidate);
       if (!verify && !htmlMode) {
-        const result = generatePrototype({ ...input, verifySteps });
-        if (result.status !== 'completed') return result;
-        const images = [];
-        if (includeImage) {
-          const path = result.contactSheet;
-          try {
-            if (path && lstatSync(path).size <= 1024 * 1024) {
-              images.push({ mimeType: 'image/png', data: readFileSync(path).toString('base64') });
-              result.previewImage = 'attached';
-            } else {
+        const finish = result => {
+          if (result.status !== 'completed') return result;
+          const images = [];
+          if (includeImage) {
+            const path = result.contactSheet;
+            try {
+              if (path && lstatSync(path).size <= 1024 * 1024) {
+                images.push({ mimeType: 'image/png', data: readFileSync(path).toString('base64') });
+                result.previewImage = 'attached';
+              } else {
+                result.previewImage = 'use-preview-paths';
+              }
+            } catch {
               result.previewImage = 'use-preview-paths';
             }
-          } catch {
-            result.previewImage = 'use-preview-paths';
           }
+          return images.length ? { ...result, mcpImages: images } : result;
+        };
+        const args = { ...input, verifySteps };
+        if (compiler && input.verifyMode === 'fast' && input.spec && typeof input.spec === 'object'
+          && !input.variants?.length && !input.program && !input.programs && !input.baseRp) {
+          return generatePrototypeWithCompiler(args, compiler).then(finish);
         }
-        return images.length ? { ...result, mcpImages: images } : result;
+        return finish(generatePrototype(args));
       }
       return (async () => {
         let stageDir = null;
@@ -4235,7 +4262,7 @@ export const sessionTools = [
   ...studioTools,
 ];
 
-const sessionToolIndex = new Map(sessionTools.map(tool => [tool.name, input => {
+const sessionToolIndex = new Map(sessionTools.map(tool => [tool.name, (input, context) => {
   const unexpected = tool.name === 'export_prototype' && input && typeof input === 'object'
     ? Object.keys(input).find(key => !Object.hasOwn(tool.inputSchema.properties, key)) : null;
   if (unexpected) {
@@ -4247,7 +4274,7 @@ const sessionToolIndex = new Map(sessionTools.map(tool => [tool.name, input => {
       acceptedFields: Object.keys(tool.inputSchema.properties) }] }, true);
   }
   validateInput(tool.inputSchema, input);
-  const value = tool.handler(input);
+  const value = tool.handler(input, context);
   const finish = result => toolResult(result, result.ok === false || result.status === 'failed' || result.status === 'conflict');
   if (value && typeof value.then === 'function') return value.then(finish).catch(error => toolResult({ status: 'failed',
     diagnostics: [{ code: error.code ?? 'E_TOOL_INPUT', message: error.message,

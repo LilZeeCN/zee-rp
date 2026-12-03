@@ -59,6 +59,25 @@ try {
     assert.equal(control.interactions[0].cases[0].description,'未填写：提示输入');
     assert.equal(result.verification.axureOpened,false);
   });
+  await check('fast public generation reuses the compiler without leaking one plan into the next', async () => {
+    const a=JSON.parse(readFileSync(join(root,'examples/composition/workshop.json')));
+    const b=JSON.parse(readFileSync(join(root,'examples/composition/night-ride.json')));
+    const request = (spec, name) => ({ spec, output:join(work,name+'.rp'), verifyMode:'fast',
+      nativeHandoff:'strict', noCache:true });
+    const broken=structuredClone(a); broken.pages[0].composition.title='';
+    assert.equal((await failure(request(broken,'fast-invalid'))).stage,'compile');
+    assert.equal(existsSync(join(work,'fast-invalid.rp')),false);
+    const [ra,rb]=await Promise.all([
+      call('generate_prototype',request(a,'fast-a')),call('generate_prototype',request(b,'fast-b')),
+    ]);
+    assert.equal(ra.pages[0].name,'选择工作坊');
+    assert.equal(rb.pages[0].name,'车况确认');
+    for(const result of [ra,rb]){
+      assert.equal(result.editorHandoff.status,'passed');
+      const record=JSON.parse(readFileSync(join(result.output.replace(/\.rp$/,'.assets'),'build-report.json')));
+      assert.equal(record.nativeAssembly,'shared-graph');
+    }
+  });
   await check('one MCP call builds three pages, shared components and cross-page data actions', async () => {
     const supplied = structuredClone(spec); delete supplied.language; delete supplied.target;
     generated = await call('generate_prototype', { spec: supplied, output: join(work, 'three-pages.rp'), compact: false });

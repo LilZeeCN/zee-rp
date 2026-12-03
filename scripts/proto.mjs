@@ -240,7 +240,10 @@ function runPy(args, { verbose = false, allowAuditFailure = false } = {}) {
   const invocation = pythonInvocation([PROTO_PY, ...args]);
   logVerbose(verbose, 'compile:start', `${invocation.command} proto.py ${args.join(' ')}`);
   const r = spawnSync(invocation.command, invocation.args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-  const elapsed = Date.now() - t0;
+  return parseCompileResult(r, args, Date.now() - t0, { verbose, allowAuditFailure });
+}
+
+export function parseCompileResult(r, args, elapsed, { verbose = false, allowAuditFailure = false } = {}) {
   if (r.status !== 0) {
     if (allowAuditFailure) {
       try { const result = JSON.parse(r.stdout); if (result.audit) return result; } catch {}
@@ -548,7 +551,7 @@ export function buildInteractiveRp(
   reportPrototypeProgress('merge-pages', 0, 1);
   let currentBuf = flatProject?.template ?? mergePages(builtPageInputs);
   reportPrototypeProgress('merge-pages', 1, 1);
-  logVerbose(verbose, 'merge-pages', `pages=${builtPageInputs.length}`, Date.now() - mergeT0);
+  logVerbose(verbose, 'merge-pages', `pages=${pagesList.length}`, Date.now() - mergeT0);
 
   if ((plan.masters ?? []).length) {
     for (const mPlan of plan.masters) {
@@ -792,6 +795,31 @@ export function buildInteractiveRp(
     native: (widgetsByName.get(symbol.nativeName ?? symbol.name) ?? [])
       .map(w => ({ record: w.record, id: w.id, container: w.container ?? [] })),
   }));
+  // Reverse-index candidate backend names once per widget. The existing
+  // exact wrapper matcher still guards ambiguous prefixes and suffixes.
+  const nearbyNames = new Map();
+  for (const widget of nativeWidgets) {
+    const name = widget.name;
+    if (!name) continue;
+    const keys = new Set([name]);
+    const wrapper = inner => { keys.add(inner); keys.add(inner.replace(/_\d+$/, '')); };
+    for (const prefix of ['frame-', 'bg-', 'bg-box-', 'grp-box-']) {
+      if (name.startsWith(prefix)) wrapper(name.slice(prefix.length));
+    }
+    for (let i = name.indexOf('bg-frame-'); i >= 0; i = name.indexOf('bg-frame-', i + 1)) {
+      wrapper(name.slice(i + 'bg-frame-'.length));
+    }
+    if (name.startsWith('__native-slot-')) {
+      const inner = name.slice('__native-slot-'.length);
+      for (let length = 1; length <= inner.length; length++) keys.add(inner.slice(0, length));
+    }
+    const suffixless = name.replace(/-(?:bg|x|cap|l\d+|s\d+)(?:_\d+)?$/, '');
+    keys.add(suffixless);
+    for (const key of keys) {
+      if (!nearbyNames.has(key)) nearbyNames.set(key, []);
+      nearbyNames.get(key).push(widget);
+    }
+  }
   const wrapperMatchFor = symbol => {
     const backendName = symbol.nativeName ?? symbol.name;
     const esc = backendName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -825,9 +853,11 @@ export function buildInteractiveRp(
   for (const symbol of renameSymbols) {
     const backendName = symbol.nativeName ?? symbol.name;
     const isInput = symbol.kind === 'input' || symbol.kind === 'textarea';
+    const candidates = nearbyNames.get(backendName);
+    if (!candidates) continue;
     const matchesWrapperName = wrapperMatchFor(symbol);
     // Frames and generated backgrounds also appear in OUTLINE; humanize wrapper prefixes cleanly.
-    for (const w of nativeWidgets) {
+    for (const w of candidates) {
       const key = `${w.record}:${w.id}`;
       const match = !renames.has(key) && matchesWrapperName(w.name);
       if (!match) continue;
@@ -946,8 +976,12 @@ export function buildInteractiveRp(
   };
 }
 
-export function compilePrototype(specPath, outDir, { strictAudit = false, autoHeal = false, theme, title, nativeProgram, skipPreviews = false, pageCacheDir } = {}) {
-  return runPy(buildCompileArgs({ spec: specPath, nativeProgram, 'strict-audit': strictAudit, 'auto-heal': autoHeal, 'skip-previews': skipPreviews, pageCacheDir, theme, title }, outDir), { allowAuditFailure: true });
+export function compilePrototypeInvocation(specPath, outDir, { strictAudit = false, autoHeal = false, theme, title, nativeProgram, skipPreviews = false, pageCacheDir } = {}) {
+  return buildCompileArgs({ spec: specPath, nativeProgram, 'strict-audit': strictAudit, 'auto-heal': autoHeal, 'skip-previews': skipPreviews, pageCacheDir, theme, title }, outDir);
+}
+
+export function compilePrototype(specPath, outDir, options) {
+  return runPy(compilePrototypeInvocation(specPath, outDir, options), { allowAuditFailure: true });
 }
 
 function buildCompileArgs(flags, outDir) {
