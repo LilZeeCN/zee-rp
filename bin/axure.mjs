@@ -16,9 +16,18 @@ if (argv[0] === 'studio') {
   process.exit(res.status ?? 0);
 }
 
-if (argv[0] === 'preview-issue') {
-  const { runIssueCli } = await import('../scripts/preview-issue.mjs');
-  await runIssueCli(argv.slice(1)).catch(error => { console.error(error.message); process.exitCode = 1; });
+const directCommands = {
+  'preview-issue': {load: () => import('../scripts/preview-issue.mjs'), run:'runIssueCli', help:'录制 Axure 预览里的问题并回放'},
+  'reuse-page': {load: () => import('../scripts/reuse-native-page.mjs'), run:'runReusePageCli', help:'用已有原生页面作为变体的起点'},
+  'scoped-edit': {load: () => import('../scripts/scoped-native-edit.mjs'), run:'runScopedNativeEditCli', help:'只交付符合指定范围的原生改稿'},
+  'preview-compare': {load: () => import('../scripts/preview-compare.mjs'), run:'runPreviewCompareCli', help:'同一路径重放原版与改稿，生成对照'},
+  'edit-benchmark': {load: () => import('../scripts/native-edit-benchmark.mjs'), run:'runNativeEditBenchmarkCli', help:'在已有工程实测改稿范围、耗时和行为'},
+};
+
+if (Object.hasOwn(directCommands, argv[0])) {
+  const command=directCommands[argv[0]];
+  try { await (await command.load())[command.run](argv.slice(1)); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
   process.exit(process.exitCode ?? 0);
 }
 
@@ -33,7 +42,7 @@ if (argv[0] === 'doctor') {
 function commandList() {
   const studioEntry = `  ${'studio'.padEnd(24)} 启动或操作 zee-rp Studio 自由画布 (start / context / screenshot / export)`;
   const doctorEntry = `  ${'doctor'.padEnd(24)} 一键检查 Node / Python / 依赖 / Chrome / RP9 模板与可用能力矩阵 (--json / --strict)`;
-  return [studioEntry, doctorEntry, '  preview-issue            录制 Axure 预览里的问题并回放', ...listCommands().map(c => `  ${c.command.padEnd(24)} ${c.summary}`)].join('\n');
+  return [studioEntry, doctorEntry, ...Object.entries(directCommands).map(([name,cmd])=>`  ${name.padEnd(24)} ${cmd.help}`), ...listCommands().map(c => `  ${c.command.padEnd(24)} ${c.summary}`)].join('\n');
 }
 
 if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {

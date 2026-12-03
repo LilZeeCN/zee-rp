@@ -86,7 +86,7 @@ page #notes name="手记" device=iphone-17-pro
 
 ### 已有原型哪里不对？直接点给 AI 看
 
-用 `zee-rp preview-issue record <文件.rp>` 打开本地 Axure 官方预览，录下点击路径、写一句问题，再复制给 AI。也能把同一段操作重放在改稿副本上。[录制与回放指南](docs/preview-issue.md)
+用 `zee-rp preview-issue record <文件.rp>` 打开本地 Axure 官方预览，录下点击路径、写一句问题，再复制给 AI。也能把同一段操作重放在改稿副本上。[录制与回放指南](docs/preview-issue.md) · [复用、局部改稿与对照](docs/native-edit-workflow.md)
 
 ### 一条命令安装（直接来自 GitHub）
 
