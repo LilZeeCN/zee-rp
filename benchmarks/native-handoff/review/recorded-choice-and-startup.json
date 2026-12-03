@@ -756,6 +756,96 @@
     "actualStrictCatalogArtifact": {
       "native": "accepted",
       "passed": 102
+    },
+    "finalCleanSourceSnapshot": {
+      "code": "3137c44",
+      "timing": {
+        "coldMs": 523.44,
+        "warmMs": 269.1,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 523.29,
+            "compileMs": 240,
+            "nativeAssemblyMs": 114
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 267.06,
+            "compileMs": 156,
+            "nativeAssemblyMs": 87
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 523.44,
+            "compileMs": 241,
+            "nativeAssemblyMs": 115
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 272.01,
+            "compileMs": 155,
+            "nativeAssemblyMs": 90
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 522.1,
+            "compileMs": 240,
+            "nativeAssemblyMs": 113
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 269.1,
+            "compileMs": 156,
+            "nativeAssemblyMs": 90
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 525.41,
+            "compileMs": 244,
+            "nativeAssemblyMs": 114
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 267.98,
+            "compileMs": 157,
+            "nativeAssemblyMs": 87
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 530.58,
+            "compileMs": 247,
+            "nativeAssemblyMs": 116
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 270.29,
+            "compileMs": 157,
+            "nativeAssemblyMs": 89
+          }
+        ]
+      },
+      "timedTrial": 3,
+      "verified": {
+        "native": "accepted",
+        "handoff": "passed",
+        "browser": {
+          "status": "completed",
+          "passed": 102,
+          "total": 102,
+          "failedSteps": []
+        }
+      }
     }
   }
 }
