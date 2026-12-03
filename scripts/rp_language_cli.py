@@ -11,11 +11,6 @@ from rp_language import (
     explore_state_space, inspect_spec, explain_spec, complete_spec,
     simulate_spec, patch_spec, auto_heal_spec, validate_source_tree,
 )
-from rp_schema import language_schema
-
-
-from rp_dsl import dsl_to_spec, spec_to_dsl, format_dsl, preserve_rp1_comments
-
 _LAST_SPAN_MAP = {}
 _LAST_RAW_RP1_TEXT = None
 
@@ -61,6 +56,7 @@ def read_source(path):
     global _LAST_SPAN_MAP, _LAST_RAW_RP1_TEXT
     text = Path(path).read_text(encoding="utf-8")
     if str(path).endswith(".rp1"):
+        from rp_dsl import dsl_to_spec
         _LAST_RAW_RP1_TEXT = text
         try:
             spec, spans = dsl_to_spec(text, return_spans=True)
@@ -182,6 +178,7 @@ def parse_args():
 
 
 def _emit_rp1_preserving_comments(spec, raw_rp1_text=None):
+    from rp_dsl import spec_to_dsl, preserve_rp1_comments
     dsl_out = spec_to_dsl(spec)
     if raw_rp1_text:
         return preserve_rp1_comments(raw_rp1_text, dsl_out)
@@ -191,6 +188,7 @@ def _emit_rp1_preserving_comments(spec, raw_rp1_text=None):
 def main():
     args = parse_args()
     if args.command == "schema":
+        from rp_schema import language_schema
         result = language_schema()
     elif args.command == "decompile":
         if getattr(args, "out", None) and not (str(args.out).endswith(".rp1") or str(args.out).endswith(".json")):
