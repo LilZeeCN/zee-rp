@@ -1089,7 +1089,7 @@ def _render_sparkline(points, w, h, color_hex, fill_hex=None, stroke_w=2.0, smoo
     return _encode_pil_png(img.resize((w * 2, h * 2), Image.Resampling.LANCZOS))
 
 
-def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=False, base_dir=None, canvas_background=True):
+def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=False, base_dir=None, canvas_background=True, lock_font_sizes=False):
     """递归遍历已完成自动布局的节点树，生成带原生编组 (itemType: 0) 的 Axvg items 与扁平 spec children。"""
     id_counter = [1]
     active_when_ctx = [()]
@@ -1419,6 +1419,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             aln = node.get("align", "left")
             if (
                 ntype == "label"
+                and not lock_font_sizes
                 and not resolved_spans
                 and not isinstance(node.get("worstCase"), dict)
                 and not re.search(r"-l\d+$", str(name))

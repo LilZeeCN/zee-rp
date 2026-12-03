@@ -37,7 +37,7 @@ import { readRp } from './rp-read.mjs';
 import { createGlobalVariable, removeGlobalVariable } from './create-global-variable.mjs';
 import { setWidgetText } from './set-widget-text.mjs';
 import { setWidgetNames } from './name-widget.mjs';
-import { readRecords, encodeRecord, replaceRecord, appendPackage } from './rp-records.mjs';
+import { readRecords, encodeRecord, replaceRecord, replaceRecords, appendPackage } from './rp-records.mjs';
 import { parsePayload, encodePayload, field } from './parse-payload.mjs';
 import { guidKey } from './duplicate-page.mjs';
 import { assertNotProtected } from './engine.mjs';
@@ -638,10 +638,10 @@ export function buildInteractiveRp(
     field(docObj.body, 'AdaptiveViewSets').items.push(ref(set.id));
     const sitemapAt = g.roots.findIndex(n => n.tag === 9 && n.className === 'Axure:SiteTreeMap');
     g.roots.splice(sitemapAt >= 0 ? sitemapAt : g.roots.length - 1, 0, set, baseView, ...childViews);
-    currentBuf = replaceRecord(currentBuf, doc, encodeRecord(doc, strings, encodePayload(g.roots)));
-    const pageCount = readRecords(currentBuf).filter(r => r.className === 'Axure:Page').length;
-    for (let pageIdx = pageCount - 1; pageIdx >= 0; pageIdx--) {
-      const r = readRecords(currentBuf).filter(rec => rec.className === 'Axure:Page')[pageIdx];
+    const edits = [{ record: doc, raw: encodeRecord(doc, strings, encodePayload(g.roots)) }];
+    const pageRecords = recs.filter(r => r.className === 'Axure:Page');
+    for (const [pageIdx, r] of pageRecords.entries()) {
+      const pageAdaptive = pagesList[pageIdx]?.adaptiveOverrides ?? {};
       const pg = parsePayload(r), pstr = [...r.strings], pgGuids = pg.roots.find(n => n.tag === 0x1e).values;
       const ps = t => { let i = pstr.indexOf(t); if (i < 0) { i = pstr.length; pstr.push(t); } return { tag: 8, value: i + 1, text: t }; };
       const po = [...pg.objects.values()].find(o => o.className === 'Axure:Page');
@@ -667,10 +667,9 @@ export function buildInteractiveRp(
         };
         const pageStyle = pg.objects.get(field(po.body, 'page-style')?.value);
         addStyle(po, 'Axure:PageStyle', [], pageStyle);
-        const overrides = Object.assign({}, ...pagesList.map(p => p.adaptiveOverrides ?? {}));
         for (const widget of [...pg.objects.values()].filter(o => o.className?.startsWith('Axure:DiagramObject:'))) {
           const name = field(field(widget.body, 'name-block') ?? {}, 'text')?.text;
-          const geom = overrides[name]?.[sp.sourceId] ?? overrides[name]?.[sp.name];
+          const geom = pageAdaptive[name]?.[sp.sourceId] ?? pageAdaptive[name]?.[sp.name];
           if (!geom) continue;
           const base = pg.objects.get(field(widget.body, 'MyStyle')?.value), props = [];
           const baseValue = (doa, key, fallback) => {
@@ -686,8 +685,9 @@ export function buildInteractiveRp(
           addStyle(widget, 'Axure:Style', props, base);
         }
       }
-      currentBuf = replaceRecord(currentBuf, r, encodeRecord(r, pstr, encodePayload(pg.roots)));
+      edits.push({ record: r, raw: encodeRecord(r, pstr, encodePayload(pg.roots)) });
     }
+    currentBuf = replaceRecords(currentBuf, edits);
   }
 
   // Mobile-first native views are already selected by Axure. Do not add

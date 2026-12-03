@@ -2015,6 +2015,78 @@ def compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None, 
         return result
 
 
+def _responsive_geometry(page, base, views, theme, base_dir, *, domain, theme_name, source_symbols, strict_audit):
+    """Re-evaluate the same widget graph at every native breakpoint."""
+    policy = page["reflow"]
+    path = "/pages/" + page["slug"] + "/reflow"
+    permitted = {"rect", "text"}
+    axes = ("x", "y", "w", "h")
+    by_view, audits = {}, {}
+    if (base.get("device") or base["dynamicPanels"] or base["repeaters"] or base["masterInstances"]):
+        raise LanguageError("E_REFLOW", path, "Reflow supports page-level objects, not panels, repeaters, masters or device frames")
+
+    def measured(emitted):
+        widgets = {}
+        for kind, items in (("visual", emitted["flatChildren"]), ("input", emitted["nativeInputs"])):
+            for item in items:
+                key = item.get("name")
+                if (not key or key in widgets or (kind == "visual" and item.get("kind") not in permitted)
+                    or any(axis not in item or type(item[axis]) not in (int, float) for axis in axes)):
+                    raise LanguageError("E_REFLOW", path, "Reflow requires unique painted shapes and ordinary native inputs with finite rectangles")
+                geom = {axis: item[axis] for axis in axes}
+                fingerprint = {k: v for k, v in item.items() if k not in axes}
+                widgets[key] = (kind, geom, fingerprint)
+        return widgets
+
+    original = measured(base)
+    for view in views:
+        vid, vw = view["id"], int(view["width"])
+        settings = policy.get(vid, {})
+        node = copy.deepcopy(page["root"])
+        assigned = set()
+
+        def apply_layout(current):
+            key = current.get("name")
+            if current.get("adaptive"):
+                raise LanguageError("E_REFLOW", path, "Choose automatic reflow or manual widget geometry, not both on a page")
+            if key in settings:
+                assigned.add(key)
+                current["layout"] = settings[key]
+            for child in current.get("children", ()):
+                apply_layout(child)
+
+        apply_layout(node)
+        if assigned != set(settings):
+            raise LanguageError("E_REFLOW", path, "Cannot resolve a responsive container in the lowered page")
+        node = expand_declarative_tree(node, prefix=page["slug"])
+        ensure_unique_names(node, scope_prefix=page["slug"], skip_legacy_prefix=True)
+        ch = int(page["canvas"]["h"])
+        measure_node(node, base_dir=base_dir, available_w=vw)
+        layout_node(node, 0, 0, vw, ch)
+        variant = emit_tree_to_axvg(node, theme, include_dynamic_panel_placeholders=False, base_dir=base_dir, lock_font_sizes=True)
+        changed = measured(variant)
+        checked = audit_prototype(node, variant, {
+            "pageName": page["name"], "language": "rp/1", "theme": theme_name, "domain": domain,
+            "allMainWidgets": variant["flatChildren"], "nativeInputs": variant["nativeInputs"], "sourceSymbols": source_symbols,
+        }, strict_audit=strict_audit)
+        if not checked["ok"]:
+            findings = [f.get("gate", "unknown") for f in checked.get("failures", ())][:4]
+            raise LanguageError("E_REFLOW", path, f"{vw}px view failed layout audit: " + ", ".join(findings or checked.get("warnings", ())[:2]))
+        audits[vid] = {"width": vw, "structuralOk": checked["structural_ok"], "aestheticOk": checked["aesthetic_ok"],
+                       "warningCount": len(checked.get("warnings", ()))}
+        if original.keys() != changed.keys():
+            raise LanguageError("E_REFLOW", path, "Responsive layout must retain the same set of native widgets")
+        for key, (kind, geom, fingerprint) in changed.items():
+            old_kind, old_geom, old_fp = original[key]
+            if old_kind != kind or old_fp != fingerprint:
+                raise LanguageError("E_REFLOW", path, "Responsive layout changed widget styling or content: " + key)
+            if (geom["w"] <= 0 or geom["h"] <= 0 or geom["x"] < 0 or geom["y"] < 0 or geom["x"] + geom["w"] > vw + 1):
+                raise LanguageError("E_REFLOW", path, f"{key} does not fit the {vw}px view")
+            if geom != old_geom:
+                by_view.setdefault(key, {})[vid] = geom
+    return by_view, audits
+
+
 def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None, no_interactions=False, strict_audit=False, source_path=None, ink_sink=None, auto_heal=False, skip_previews=False, page_cache_dir=None):
     STATE_PREVIEWS.clear()  # 每次编译先清空，避免跨次残留
     """通用声明式多页/多状态原型编译器：支持 --spec <spec.json>、数据绑定、静态模式与两级审计门禁。"""
@@ -2118,7 +2190,8 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         ensure_unique_names(root_main, scope_prefix=p_slug, skip_legacy_prefix=bool(language_ir))
         measure_node(root_main, base_dir=base_dir, available_w=cw)
         layout_node(root_main, 0, 0, cw, ch)
-        em_main = emit_tree_to_axvg(root_main, theme_dict, include_dynamic_panel_placeholders=False, base_dir=base_dir)
+        em_main = emit_tree_to_axvg(root_main, theme_dict, include_dynamic_panel_placeholders=False,
+                                  base_dir=base_dir, lock_font_sizes="reflow" in p_spec)
         if dev_shell:
             em_main = compose_device_shell(em_main, p_slug, shell_name=dev_shell)
 
@@ -2129,14 +2202,18 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                               or any(inp.get("slotName") for inp in em_main["nativeInputs"]))
         if needs_preview_emit:
             root_prev = copy.deepcopy(root_main)
-            em_prev = emit_tree_to_axvg(root_prev, theme_dict, include_dynamic_panel_placeholders=True, base_dir=base_dir)
+            em_prev = emit_tree_to_axvg(root_prev, theme_dict, include_dynamic_panel_placeholders=True,
+                                      base_dir=base_dir, lock_font_sizes="reflow" in p_spec)
             if dev_shell:
                 em_prev = compose_device_shell(em_prev, p_slug, shell_name=dev_shell)
         else:
             root_prev, em_prev = root_main, em_main
 
         master_node_names = set()
-        adaptive_overrides = {}
+        adaptive_overrides, adaptive_audits = (_responsive_geometry(
+            p_spec, em_main, spec_data["adaptiveViews"], theme_dict, base_dir,
+            domain=p_domain, theme_name=theme_name, source_symbols=source_symbols, strict_audit=is_strict,
+        ) if "reflow" in p_spec else ({}, {}))
         view_ids = {v.get("id", v.get("name")) for v in spec_data.get("adaptiveViews", [])}
 
         def collect_native_metadata(node, in_master=False, in_container=False):
@@ -2338,6 +2415,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             "interactions": p_interactions,
             "masters": em_main["masterInstances"],
             "adaptiveOverrides": adaptive_overrides,
+            **({"adaptiveAudits": adaptive_audits} if adaptive_audits else {}),
             "knownPageNames": known_page_names,
             "schemaWarnings": p_schema_warnings,
             "sourceSymbols": source_symbols,

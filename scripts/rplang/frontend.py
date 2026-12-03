@@ -4843,7 +4843,7 @@ class Frontend:
         lowered["pages"] = []
         for i, page in enumerate(pages):
             pp = ptr("/pages", i)
-            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar"}, pp)
+            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow"}, pp)
             if "slug" in page:
                 if "id" in page and page["id"] != page["slug"]:
                     fail("E_PAGE", ptr(pp, "slug"), "slug 与 id 冲突；只保留一个")
@@ -4867,6 +4867,35 @@ class Frontend:
                       **({"domain": page["domain"]} if "domain" in page else ({"domain": self.spec["domain"]} if "domain" in self.spec else {})),
                       **({"device": page["device"]} if "device" in page else {}),
                       "root": self.node(page["root"], pid, {}, ptr(pp, "root")), "interactions": []}
+            if "reflow" in page:
+                spec_reflow = page["reflow"]
+                reflow_path = ptr(pp, "reflow")
+                if not isinstance(spec_reflow, dict):
+                    fail("E_REFLOW", reflow_path, "Expected {viewId: {containerId: row or column}}")
+                views = self.spec.get("adaptiveViews", [])
+                if not isinstance(views, list) or not views or any(
+                    not isinstance(v, dict) or v.get("activation") != "native" for v in views
+                ):
+                    fail("E_REFLOW", reflow_path, "Reflow requires native adaptive views")
+                known_views = {v.get("id") for v in views if isinstance(v.get("id"), str)}
+                if page.get("device") or page.get("shell") or pid in self.page_master_placements:
+                    fail("E_REFLOW", reflow_path, "Device frames and master instances are not supported by the native reflow path")
+                compiled_reflow = {}
+                for view_id, layouts in spec_reflow.items():
+                    vp = ptr(reflow_path, view_id)
+                    if view_id not in known_views or not isinstance(layouts, dict):
+                        fail("E_REFLOW", vp, "Expected layouts for a declared adaptive view")
+                    compiled_reflow[view_id] = {}
+                    for target, new_layout in layouts.items():
+                        tp = ptr(vp, target)
+                        ident(target, tp)
+                        symbol = self.symbols.get(pid + "/" + target)
+                        if not symbol or symbol["kind"] not in {"box", "card"}:
+                            fail("E_REFLOW", tp, "Reflow layouts must refer to a box on this page")
+                        if new_layout not in ("row", "column"):
+                            fail("E_REFLOW", tp, "Expected row or column")
+                        compiled_reflow[view_id][symbol["name"]] = new_layout
+                result["reflow"] = compiled_reflow
             if pid in self.passthrough_layers:
                 result["passthrough_layer"] = copy.deepcopy(self.passthrough_layers[pid])
             if pid in self.page_master_placements:

@@ -1622,6 +1622,18 @@
           },
           "composition": {
             "$ref": "#/$defs/composition"
+          },
+          "reflow": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "enum": [
+                  "row",
+                  "column"
+                ]
+              }
+            }
           }
         },
         "required": [

@@ -364,6 +364,8 @@ def expand_composition_pages(spec):
         if not isinstance(page, dict) or "composition" not in page:
             continue
         p = ptr(ptr("/pages", i), "composition")
+        if "reflow" in page:
+            fail("E_REFLOW", ptr(ptr("/pages", i), "reflow"), "Use a shared RP/1 root for automatic reflow; composition has its own layout")
         if any(k in page for k in ("root", "layout", "children", "master", "masters", "slot", "device", "shell")) or "device" in spec:
             fail("E_COMPOSITION", p, "Composition owns the visible page. Use an explicit canvas, not a second root, master or device frame.")
         plan = page.pop("composition")

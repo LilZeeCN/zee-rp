@@ -1,0 +1,59 @@
+{
+  "language": "rp/1",
+  "target": 9,
+  "name": "社区维修站 · 取件报修",
+  "adaptiveViews": [{ "id": "desk", "name": "桌面", "width": 880, "activation": "native" }],
+  "pages": [
+    {
+      "id": "intake", "name": "报修登记", "canvas": [390, 840],
+      "reflow": { "desk": { "columns": "row" } },
+      "root": {
+        "id": "sheet", "type": "box", "name": "报修登记页", "layout": "column", "w": "fill", "h": "fill",
+        "fill": "#F5F6F2", "padding": 24, "gap": 24,
+        "children": [
+          { "id": "eyebrow", "type": "label", "name": "维修站名称", "text": "社区维修站 / 服务台", "w": "fill", "h": 24, "color": "#30654C", "fontSize": 14, "fontWeight": 700 },
+          { "id": "heading", "type": "label", "name": "报修页面标题", "text": "用取件号登记报修", "w": "fill", "h": 56, "color": "#182E26", "fontSize": 30, "fontWeight": 700 },
+          { "id": "columns", "type": "box", "name":"报修须知和登记区", "layout": "column", "w": "fill", "h": "hug", "gap": 20, "align": "start",
+            "children": [
+              { "id": "instructions", "type": "box", "layout": "column", "name": "服务资格与开放时间", "w": "fill", "h": 196, "padding":20, "gap": 8,
+                "fill": "#DFEEE4", "stroke": "#B5D0BE", "radius": 12,
+                "children": [
+                  { "id": "who", "type": "label", "name": "资格标题", "text": "什么情况可以登记？", "w": "fill", "h": 34, "fontSize": 19, "fontWeight": 700, "color": "#182E26" },
+                  { "id": "eligibility", "type": "label", "name": "资格说明", "text": "限本站已受理的器具。取件号印在纸质维修单右上角。", "w": "fill", "h": 54, "wrap": true, "fontSize": 15, "color": "#234434" },
+                  { "id": "hours", "type": "label", "name": "值班时间", "text": "值班：周一至周六 09:00–18:00", "w": "fill", "h": 42, "wrap": true, "fontSize": 15, "fontWeight": 600, "color": "#234434" }
+                ]
+              },
+              { "id": "registration", "type": "box", "layout": "column", "name": "登记表单", "w": "fill", "h": 260, "padding": 20, "gap": 8,
+                "fill": "#FFFFFF", "stroke": "#C9D6CD", "radius": 12,
+                "children": [
+                  { "id": "tag", "type": "label", "name": "取件号标签", "text": "取件号 · 区分大小写", "w": "fill", "h": 28, "fontSize": 16, "fontWeight": 700, "color": "#182E26" },
+                  { "id": "reference", "type": "input", "name": "取件号", "w": "fill", "h": 50, "fontSize": 16, "value": "", "fill": "#FFFFFF", "stroke": "#799789" },
+                  { "id": "feedback", "type": "label", "name": "登记错误说明", "text": "核对纸质单上的号码", "w": "fill", "h": 46, "wrap": true, "fontSize": 14, "color": "#8E3729" },
+                  { "id": "send", "type": "button", "name": "核对并登记", "text": "核对并登记", "w": "fill", "h": 50, "fontSize": 16, "fontWeight": 700, "fill": "#285842", "color": "#FFFFFF", "radius": 8,
+                    "on": { "click": { "cases": [
+                      { "label": "未填写：提示先填取件号", "when": "=@reference == \"\"", "actions": [{ "type": "set-text", "target": "feedback", "text": "请先填写取件号" }] },
+                      { "label": "取件号匹配：打开登记结果", "when": "=@reference == \"Fix72\"", "actions": [{ "type": "link", "page": "ticket" }] },
+                      { "label": "取件号不符：提示核对纸质单", "else": true, "actions": [{ "type": "set-text", "target": "feedback", "text": "取件号不符，请核对纸质单" }] }
+                    ] } }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ticket", "name": "登记结果", "canvas": [390, 840], "reflow": {},
+      "root": {
+        "id": "sheet", "type": "box", "name": "登记结果页", "layout": "column", "w": "fill", "h": "fill",
+        "fill": "#F5F6F2", "padding": 24, "gap": 16,
+        "children": [
+          { "id": "heading", "type": "label", "text": "报修登记成功", "w": "fill", "h": 50, "fontSize": 28, "fontWeight": 700, "color": "#183525" },
+          { "id": "next", "type": "label", "name": "下一步", "text": "保留纸质单。请到一楼维修台交接器具。", "w": "fill", "h": 48, "wrap": true, "fontSize": 16, "color": "#234434" },
+          { "id": "back", "type": "button", "name": "返回报修首页", "text": "返回报修首页", "w": "fill", "h": 50, "fontSize": 16, "fill": "#E5EFE8", "color": "#1F4435", "on": { "click": [{ "type": "link", "page": "intake" }] } }
+        ]
+      }
+    }
+  ]
+}

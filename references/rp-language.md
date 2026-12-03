@@ -377,6 +377,21 @@ python3 scripts/rp_oracle.py examples/rp-language/benchmark_1_smart_cart.json
   如果 Base 就是手机稿，并希望 Axure 按自身宽度断点切换到桌面稿，对每个子视图设置 `"activation": "native"`，使用大于 Base 画板宽度且互不重复的断点宽度，不写 `condition` 或非零 `height`。生成器不再为这些视图添加页面载入和缩放公式；同一按钮保留同一套可编辑事件。传统显式条件继续使用旧路径。
 
 
+### 用一套控件生成多个原生版式
+
+如果同一页面在手机上竖排、在桌面上并排，不必给每个控件手填第二份坐标。
+在使用 `activation: "native"` 的工程里，页面可以声明
+`"reflow": { "desk": { "columns": "row" } }`。其中 `desk` 是自适应视图 ID，
+`columns` 是当前页容器 ID。原来的 `column` 规则用于 Base，`desk` 使用
+`row`；`"reflow": {}` 表示每个视图都按自己的宽度重新计算现有布局。
+建议用 `w: "fill"` 表示弹性宽度。原型只有一套控件和交互，不复制表单。
+编译器逐宽度检查横向溢出、可读性与布局，并拒绝改变对象身份或样式的方案。
+
+目前适用于共享 RP/1 `root` 的原生文字、形状和输入控件。并非浏览器实时
+自动排版；只有声明过的 Axure 视图会切换。不要在同页混用 `composition`、
+手填 `widget.adaptive`、设备外框、嵌套面板、中继器或母版。见
+[维修站报修与错误恢复](../benchmarks/native-handoff/reflow/service-intake.rp1.json)。
+
 ## `stack` 布局约束：`after` / `afterGap` / `alignX` / `pin`（0.2.1）
 
 绝对定位之外，`layout:"stack"` 的父容器支持四类约束，编译期解析成坐标后回写，不进入原生属性：
