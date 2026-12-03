@@ -196,12 +196,14 @@ node scripts/proto.mjs build-rp --plan ./bundle/compile-plan.json --out ./anothe
 
 ```json
 {"on":{"click":{"cases":[
-  {"when":{"op":"!=","left":{"widget":{"ref":"field"}},"right":""},"actions":[
+  {"label":"已填写：更新提交状态","when":{"op":"!=","left":{"widget":{"ref":"field"}},"right":""},"actions":[
     {"type":"set-text","target":{"ref":"status"},"text":"已填写"}
   ]},
-  {"else":true,"actions":[{"type":"set-text","target":{"ref":"status"},"text":"请先填写"}]}
+  {"label":"未填写：提醒补充","else":true,"actions":[{"type":"set-text","target":{"ref":"status"},"text":"请先填写"}]}
 ]}}}
 ```
+
+控件的 `name` 出现在 Axure 编辑器中，条件分支的 `label` 出现在「交互」面板的原生 Case 标题。给交接用的控件和分支命名时，描述业务含义，而不是写 `btn-1` 或 `Case 1`。原生文本输入框与空字符串的直接比较会写成 Axure 的文字比较条件，而不是把整个判断塞进表达式。复杂的嵌套条件仍可能被展开，不能假定每一层都有独立 Case。例：[从空白生成退款申请](../examples/handoff/refund-request.json)。
 
 条件类型为布尔，`else` 只能放在最后并跟在条件分支后。动作按声明顺序执行；生成绑定动作不会弹出 Axure 的无条件 Case 选择菜单。
 

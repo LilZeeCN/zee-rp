@@ -1,0 +1,223 @@
+{
+  "language": "rp/1",
+  "target": 9,
+  "name": "订单退款",
+  "theme": "mobile-lowfi",
+  "domain": "test",
+  "pages": [
+    {
+      "id": "request",
+      "name": "01 申请退款",
+      "canvas": {
+        "w": 440,
+        "h": 690
+      },
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "退款申请页内容",
+        "w": "fill",
+        "h": "hug",
+        "layout": "column",
+        "children": [
+          {
+            "type": "label",
+            "id": "eyebrow",
+            "name": "页面眉题",
+            "w": "fill",
+            "h": 24,
+            "text": "订单服务 / 01",
+            "fontSize": 13,
+            "color": "#305D94"
+          },
+          {
+            "type": "label",
+            "id": "heading",
+            "name": "页面标题",
+            "w": "fill",
+            "h": 42,
+            "text": "申请退款",
+            "fontSize": 30,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "intro",
+            "name": "页面说明",
+            "w": "fill",
+            "h": 26,
+            "text": "提交后，退款申请将进入人工审核。",
+            "fontSize": 14
+          },
+          {
+            "type": "box",
+            "id": "order",
+            "name": "订单摘要",
+            "w": "fill",
+            "h": "hug",
+            "layout": "column",
+            "children": [
+              {
+                "type": "label",
+                "id": "order_label",
+                "name": "订单编号",
+                "w": "fill",
+                "h": 24,
+                "text": "订单 #R2048",
+                "fontSize": 15,
+                "fontWeight": 700
+              },
+              {
+                "type": "label",
+                "id": "amount",
+                "name": "申请金额",
+                "w": "fill",
+                "h": 34,
+                "text": "申请退款  ¥128.00",
+                "fontSize": 24,
+                "fontWeight": 700
+              }
+            ],
+            "gap": 6,
+            "padding": 16,
+            "fill": "#ECF3FC"
+          },
+          {
+            "type": "label",
+            "id": "reason_label",
+            "name": "原因字段标签",
+            "w": "fill",
+            "h": 24,
+            "text": "退款原因",
+            "fontSize": 15,
+            "fontWeight": 700
+          },
+          {
+            "type": "input",
+            "id": "reason",
+            "name": "退款原因输入框",
+            "w": "fill",
+            "h": 44,
+            "value": ""
+          },
+          {
+            "type": "label",
+            "id": "notice",
+            "name": "退款提示",
+            "w": "fill",
+            "h": 26,
+            "text": "请填写退款原因。",
+            "fontSize": 14,
+            "color": "#A52920"
+          },
+          {
+            "type": "button",
+            "id": "submit",
+            "name": "提交退款按钮",
+            "w": "fill",
+            "h": 44,
+            "text": "提交退款",
+            "variant": "primary",
+            "on": {
+              "click": {
+                "cases": [
+                  {
+                    "label": "退款原因为空：留在本页并提示",
+                    "when": "=@reason == \"\"",
+                    "actions": [
+                      {
+                        "type": "set-text",
+                        "target": {
+                          "ref": "notice"
+                        },
+                        "text": "请先填写退款原因，再提交。"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "退款原因已填：打开受理页",
+                    "else": true,
+                    "actions": [
+                      {
+                        "goto": "received"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "gap": 12,
+        "padding": 28,
+        "fill": "#FFFFFF"
+      }
+    },
+    {
+      "id": "received",
+      "name": "02 退款已受理",
+      "canvas": {
+        "w": 440,
+        "h": 690
+      },
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "退款受理页内容",
+        "w": "fill",
+        "h": "hug",
+        "layout": "column",
+        "children": [
+          {
+            "type": "label",
+            "id": "eyebrow",
+            "name": "页面眉题",
+            "w": "fill",
+            "h": 24,
+            "text": "订单服务 / 02",
+            "fontSize": 13,
+            "color": "#305D94"
+          },
+          {
+            "type": "label",
+            "id": "heading",
+            "name": "页面标题",
+            "w": "fill",
+            "h": 42,
+            "text": "退款申请已受理",
+            "fontSize": 28,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "detail",
+            "name": "退款进度说明",
+            "w": "fill",
+            "h": 27,
+            "text": "接下来由客服审核，预计 1–2 个工作日。",
+            "fontSize": 14
+          },
+          {
+            "type": "button",
+            "id": "back",
+            "name": "返回申请按钮",
+            "w": "fill",
+            "h": 44,
+            "text": "返回申请",
+            "variant": "primary",
+            "on": {
+              "click": [
+                {
+                  "goto": "request"
+                }
+              ]
+            }
+          }
+        ],
+        "gap": 12,
+        "padding": 28,
+        "fill": "#FFFFFF"
+      }
+    }
+  ]
+}

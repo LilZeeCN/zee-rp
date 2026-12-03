@@ -106,6 +106,7 @@
     "test:mcp-budget": "node --test test/mcp-budget-check.mjs",
     "test:discoverability": "node --test test/discoverability-gate-f-check.mjs",
     "test:preview-issue": "node --test test/preview-issue-check.mjs",
+    "test:native-human-handoff": "node --test test/native-human-handoff-check.mjs",
     "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
   "optionalDependencies": {
@@ -754,6 +755,9 @@
     "docs/preview-issue.md",
     "docs/native-edit-workflow.md",
     "examples/native-edit-benchmark/three-navigation-labels.json",
+    "examples/handoff/refund-request.json",
+    "examples/handoff/README.md",
+    "test/native-human-handoff-check.mjs",
     "examples/authoring/native-async-tasks.rp1",
     "examples/authoring/native-async-tasks.rp1.interactions.json",
     "examples/authoring/native-countdown.rp1",

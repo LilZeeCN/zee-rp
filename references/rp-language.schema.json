@@ -81206,6 +81206,10 @@
                     "$ref": "#/$defs/statementList"
                   }
                 ]
+              },
+              "label": {
+                "type": "string",
+                "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
               }
             },
             "required": [],

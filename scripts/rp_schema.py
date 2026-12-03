@@ -413,7 +413,7 @@ def language_schema():
     for key in ("show", "hide", "toggle", "enable", "disable", "focus"):
         actions.append(obj({key: ref("reference")}, [key]))
     defs["action"] = {"anyOf": actions}
-    case = obj({"when": ref("value"), "else": {"type": "boolean"}, "actions": either(ref("statement"), ref("statementList")), "do": either(ref("statement"), ref("statementList"))})
+    case = obj({"label": {"type": "string", "pattern": r"^[^\r\n]*\S[^\r\n]*$"}, "when": ref("value"), "else": {"type": "boolean"}, "actions": either(ref("statement"), ref("statementList")), "do": either(ref("statement"), ref("statementList"))})
     case["oneOf"] = [{"required": ["actions"], "not": {"required": ["do"]}}, {"required": ["do"], "not": {"required": ["actions"]}}]
     defs["casesBlock"] = obj({"cases": array(case, 1)}, ["cases"])
     defs["statement"] = either(ref("action"), ref("casesBlock"))

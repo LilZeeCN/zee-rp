@@ -446,6 +446,23 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
   const buildCondition = when => {
     if (!when || typeof when !== 'object') throw new Error('Condition "when" must be a non-null object');
     // when: { op:'==', left:{widget:'X', fn:'GetWidgetText'} | {value:'abc'}, right:{value:'Yes'} | {widget} }
+    // RP/1 wraps boolean runtime expressions as `expr == true`. For plain
+    // text checks on native input fields, emit the Condition Builder's two
+    // editable operands rather than leaking an [[LVAR1 ...]] expression.
+    const rt = when.left?.runtime;
+    const truth = when.right?.runtime;
+    if (when.op === '==' && truth?.kind === 'literal' && truth.value === true &&
+        rt?.kind === 'binary' && ['==', '!='].includes(rt.op)) {
+      const [widgetExpr, textExpr] = rt.left?.kind === 'widget' ? [rt.left, rt.right] : [rt.right, rt.left];
+      if (widgetExpr?.kind === 'widget' && widgetExpr.valueType === 'text' &&
+          ['value', 'text'].includes(widgetExpr.accessor ?? 'value') &&
+          textExpr?.kind === 'literal' && textExpr.value === '' &&
+          ['Axure:DiagramObject:TextBox', 'Axure:DiagramObject:TextArea'].includes(findWidget(widgetExpr.name).className)) {
+        const widgetText = { widget: widgetExpr.name, fn: 'GetWidgetText' };
+        const empty = { value: '' };
+        when = { op: rt.op, left: rt.left === widgetExpr ? widgetText : empty, right: rt.left === widgetExpr ? empty : widgetText };
+      }
+    }
     const operation = expression => {
       const op = typeof expression.op === 'number' ? expression.op : OPS[expression.op];
       if (op === undefined) throw new Error(`Unknown condition operator "${expression.op}". Known: ${Object.keys(OPS).join(', ')}`);

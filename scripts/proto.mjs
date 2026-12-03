@@ -732,7 +732,7 @@ export function buildInteractiveRp(
       : { ...(typeof ix.trigger === 'object' ? ix.trigger : { widget: ix.trigger }), ...owner };
     const normEvents = normalizeEvents(ix.events).map(ev => ({
       ...ev,
-      cases: (ev.cases ?? []).map(c => ({ ...c, description: humanizeCaseDescription(c.description, pageName) })),
+      cases: (ev.cases ?? []).map(c => ({ ...c, description: c.literalLabel ? c.description : humanizeCaseDescription(c.description, pageName) })),
     }));
     let res;
     try {

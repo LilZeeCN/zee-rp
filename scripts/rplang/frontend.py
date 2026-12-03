@@ -3994,12 +3994,12 @@ class Frontend:
                     branch_conds.append(br["when"])
                 items = br["items"]
                 if items[0][0] == "actions":
-                    out.append({"conds": branch_conds, "actions": items[0][1], "desc": br["desc"]})
+                    out.append({"conds": branch_conds, "actions": items[0][1], "desc": br["desc"], "literalLabel": br.get("literalLabel", False)})
                     sub_complete = True
                 else:
                     sub_leaves, sub_complete = cls._raw_flatten_cases(items[0][1])
                     for sl in sub_leaves:
-                        out.append({"conds": [*branch_conds, *sl["conds"]], "actions": sl["actions"], "desc": sl["desc"] or br["desc"]})
+                        out.append({"conds": [*branch_conds, *sl["conds"]], "actions": sl["actions"], "desc": sl["desc"] or br["desc"], "literalLabel": sl.get("literalLabel", False) if sl["desc"] else br.get("literalLabel", False)})
                 if br["when"] is not None:
                     prev_conds.append(br["when"])
                 if not sub_complete:
@@ -4010,12 +4010,12 @@ class Frontend:
                 else_conds = [cls._not_rt_ast(c) for c in prev_conds]
                 items = br["items"]
                 if items[0][0] == "actions":
-                    out.append({"conds": else_conds, "is_else": True, "actions": items[0][1], "desc": br["desc"]})
+                    out.append({"conds": else_conds, "is_else": True, "actions": items[0][1], "desc": br["desc"], "literalLabel": br.get("literalLabel", False)})
                     sub_complete = True
                 else:
                     sub_leaves, sub_complete = cls._raw_flatten_cases(items[0][1])
                     for sl in sub_leaves:
-                        out.append({"conds": [*else_conds, *sl["conds"]], "is_else": bool(sl.get("is_else")), "actions": sl["actions"], "desc": sl["desc"] or br["desc"]})
+                        out.append({"conds": [*else_conds, *sl["conds"]], "is_else": bool(sl.get("is_else")), "actions": sl["actions"], "desc": sl["desc"] or br["desc"], "literalLabel": sl.get("literalLabel", False) if sl["desc"] else br.get("literalLabel", False)})
                 if not sub_complete:
                     all_complete = False
         chain_complete = bool(branches and branches[-1]["else"] and all_complete)
@@ -4026,7 +4026,7 @@ class Frontend:
     def _try_flatten_branch_items(self, items, true_preds, false_preds, path, title, max_leaves=8):
         if len(items) < 2 or any(self._item_uses_call_or_wait(it) for it in items):
             return None
-        paths = [{"conds": [], "known_true": list(true_preds), "known_false": list(false_preds), "acts": [], "w_vars": set(), "w_widgets": set(), "desc": None}]
+        paths = [{"conds": [], "known_true": list(true_preds), "known_false": list(false_preds), "acts": [], "w_vars": set(), "w_widgets": set(), "desc": None, "literalLabel": False}]
         for kind, payload in items:
             if kind == "actions":
                 wv, ww, unk = self._actions_write_vars(payload)
@@ -4076,6 +4076,7 @@ class Frontend:
                         combined_ww = p["w_widgets"] | ww_leaf
                         next_kt = [pr for pr in [*p["known_true"], *needed_conds] if not (self._ast_read_vars(pr) & combined_wv) and not (self._ast_read_widgets(pr) & combined_ww)]
                         next_kf = [pr for pr in [*p["known_false"], *sub_prev_neg] if not (self._ast_read_vars(pr) & combined_wv) and not (self._ast_read_widgets(pr) & combined_ww)]
+                        keep_desc = p["desc"] and p["desc"] != title and not needed_conds
                         new_paths.append({
                             "conds": [*p["conds"], *needed_conds],
                             "known_true": next_kt,
@@ -4083,7 +4084,8 @@ class Frontend:
                             "acts": [*p["acts"], *copy.deepcopy(sl["actions"])],
                             "w_vars": combined_wv,
                             "w_widgets": combined_ww,
-                            "desc": p["desc"] if (p["desc"] and p["desc"] != title and not needed_conds) else (sl["desc"] or p["desc"]),
+                            "desc": p["desc"] if keep_desc else (sl["desc"] or p["desc"]),
+                            "literalLabel": p["literalLabel"] if keep_desc or not sl["desc"] else sl.get("literalLabel", False),
                         })
                         if not needed_conds and not sl.get("is_else"):
                             break
@@ -4094,7 +4096,7 @@ class Frontend:
                     return None
         if any(len(p["acts"]) > 12 for p in paths):
             return None
-        if len(paths) == 1 and not paths[0]["conds"]:
+        if len(paths) == 1 and not paths[0]["conds"] and not paths[0]["literalLabel"]:
             return [("actions", paths[0]["acts"])]
         out_branches = []
         for idx, p in enumerate(paths):
@@ -4103,6 +4105,7 @@ class Frontend:
                 "when": None if is_last_else else self._and_rt_ast(p["conds"]),
                 "else": is_last_else,
                 "desc": p["desc"] or title,
+                "literalLabel": p["literalLabel"],
                 "items": [("actions", p["acts"])],
                 "path": path,
             })
@@ -4250,7 +4253,7 @@ class Frontend:
                     if isinstance(case, dict) and "_when_origin" in case:
                         case = dict(case)
                         when_origin = case.pop("_when_origin", None)
-                    fields(case, {"when", "else", "actions", "_program_case"}, cp)
+                    fields(case, {"when", "else", "actions", "label", "_program_case"}, cp)
                     if "when" in case and isinstance(case["when"], str) and not case["when"].strip():
                         fail("E_EXPRESSION", when_origin or ptr(cp, "when"), "Expected a nonempty condition expression")
                     if "when" not in case and not case.get("else") and not case.get("actions"):
@@ -4272,7 +4275,8 @@ class Frontend:
                     branches.append({
                         "when": when_ast,
                         "else": bool(case.get("else")),
-                        "desc": case.get("_program_case"),
+                        "desc": self._case_title_from_source(case, cp),
+                        "literalLabel": "label" in case,
                         "items": sub_items,
                         "path": cp,
                     })
@@ -4351,6 +4355,16 @@ class Frontend:
             return f"{fn}({', '.join(args)})"
         return ""
 
+    def _case_title_from_source(self, case, path):
+        if "label" not in case:
+            return case.get("_program_case")
+        at = ptr(path, "label")
+        label = case["label"]
+        self.typecheck(label, "text", at)
+        if not label.strip() or "\n" in label or "\r" in label:
+            fail("E_PROPERTY", at, "Case label must be a nonempty single line")
+        return label.strip()
+
     def _flatten_decision_tree(self, branches, inherited_conds, title, *, inherited_is_positive=True):
         flat_cases = []
         prior_incomplete_negations = []
@@ -4366,11 +4380,11 @@ class Frontend:
                 if items[0][0] == "actions":
                     combined = self._and_rt_ast(branch_conds)
                     desc = br["desc"] or title
-                    if combined is not None and inherited_conds and inherited_is_positive and not prior_incomplete_negations:
+                    if not br.get("literalLabel") and combined is not None and inherited_conds and inherited_is_positive and not prior_incomplete_negations:
                         fmt = self._format_rt_cond_label(combined, guard_var=g_var)
                         if fmt:
                             desc = f"当 {fmt}" if len(fmt) <= 44 else f"当 {fmt[:41]}…"
-                    case_obj = {"description": desc, "actions": items[0][1]}
+                    case_obj = {"description": desc, "literalLabel": br.get("literalLabel", False), "actions": items[0][1]}
                     if combined is not None:
                         case_obj["when"] = self._wrap_cond_ast(combined)
                     flat_cases.append(case_obj)
@@ -4387,14 +4401,14 @@ class Frontend:
             else:
                 items = br["items"]
                 if items[0][0] == "actions" and not inherited_conds and not prior_incomplete_negations:
-                    flat_cases.append({"description": br["desc"] or title, "else": True, "actions": items[0][1]})
+                    flat_cases.append({"description": br["desc"] or title, "literalLabel": br.get("literalLabel", False), "else": True, "actions": items[0][1]})
                     sub_complete = True
                 else:
                     else_conds = [*inherited_conds, *[self._not_rt_ast(c) for c in prev_conds]]
                     if items[0][0] == "actions":
                         combined = self._and_rt_ast(else_conds)
                         desc = br["desc"] or title
-                        case_obj = {"description": desc, "actions": items[0][1]}
+                        case_obj = {"description": desc, "literalLabel": br.get("literalLabel", False), "actions": items[0][1]}
                         if combined is not None:
                             case_obj["when"] = self._wrap_cond_ast(combined)
                         else:
@@ -4410,7 +4424,7 @@ class Frontend:
         return flat_cases, chain_complete
 
     def _try_lower_single_branch_direct(self, branch, scope, path, title, native, guard_ast):
-        if branch["else"] or branch["when"] is None:
+        if branch.get("literalLabel") or branch["else"] or branch["when"] is None:
             return None
         eff_guard = self._and_rt_ast([guard_ast, branch["when"]])
         guard_r_vars = self._ast_read_vars(eff_guard)
@@ -4440,6 +4454,8 @@ class Frontend:
             out = []
             for idx, fc in enumerate(flat_cases):
                 c_obj = {"description": fc["description"], "isNewIfGroup": idx == 0, "actions": fc["actions"]}
+                if fc.get("literalLabel"):
+                    c_obj["literalLabel"] = True
                 if fc.get("else"):
                     c_obj["condition"] = "else"
                 elif "when" in fc:
@@ -4475,6 +4491,7 @@ class Frontend:
                     cond_desc = br0["desc"] or title
                     return [{
                         "description": cond_desc,
+                        **({"literalLabel": True} if br0.get("literalLabel") else {}),
                         "isNewIfGroup": True,
                         "condition": "if",
                         "when": self._wrap_cond_ast(br0["when"]),
@@ -4506,6 +4523,8 @@ class Frontend:
                 entry_acts = [{"type": "set-variable", "variable": tag_var, "value": 0}, *lead_actions]
 
             c_obj = {"description": br["desc"] or title, "isNewIfGroup": idx == 0, "actions": entry_acts}
+            if br.get("literalLabel"):
+                c_obj["literalLabel"] = True
             if br["else"]:
                 if guard_ast is not None:
                     c_obj["when"] = self._wrap_cond_ast(guard_ast)
@@ -4628,7 +4647,7 @@ class Frontend:
                     if isinstance(case, dict) and "_when_origin" in case:
                         case = dict(case)
                         when_origin = case.pop("_when_origin", None)
-                    fields(case, {"when", "else", "actions", "_program_case"}, cp)
+                    fields(case, {"when", "else", "actions", "label", "_program_case"}, cp)
                     if "when" in case and isinstance(case["when"], str) and not case["when"].strip():
                         fail("E_EXPRESSION", when_origin or ptr(cp, "when"), "Expected a nonempty condition expression")
                     if "when" not in case and not case.get("else") and not case.get("actions"):
@@ -4642,7 +4661,8 @@ class Frontend:
                     unconditional = "when" not in case and not case.get("else")
                     new_group = i == 0 or (grouped and (unconditional or previous_unconditional))
                     previous_unconditional = unconditional
-                    compiled = {"description": case.get("_program_case") or title,
+                    compiled = {"description": self._case_title_from_source(case, cp) or title,
+                                **({"literalLabel": True} if "label" in case else {}),
                                 "isNewIfGroup": new_group,
                                 "actions": [item for j, a in enumerate(desugared_acts) for result in [self.action(a, scope, ptr(ptr(cp, "actions"), j))] for item in (result if isinstance(result, list) else [result])]}
                     for act in compiled["actions"]:
