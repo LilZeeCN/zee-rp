@@ -82234,6 +82234,7 @@
             "default",
             "catalog",
             "task",
+            "decision",
             "receipt",
             "handoff"
           ]
@@ -82448,6 +82449,10 @@
                       "secondary",
                       "quiet"
                     ]
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1
                   },
                   "goto": {
                     "type": "string",
@@ -82902,6 +82907,10 @@
                             "primary",
                             "secondary"
                           ]
+                        },
+                        "description": {
+                          "type": "string",
+                          "minLength": 1
                         },
                         "requireText": {
                           "type": "object",

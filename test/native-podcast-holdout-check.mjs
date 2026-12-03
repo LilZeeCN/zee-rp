@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -19,6 +19,7 @@ const steps=[
   page('待上线节目'),text('home/episodes_record_city_detail',hold),
   text('home/episodes_record_watch_deadline','今天 18:00 前完成'),
   click('home/episodes_record_coffee_action'),page('咖啡站复核说明'),click('coffee/back'),enter,page('深夜修表质检'),
+  text('review/decision_audio_description','填写问题时间点，交给音频编辑检查。'),
   click('review/decision_pass'),page('质检通过'),click('passDone/back'),enter,
   click('review/decision_audio'),page('记录声音问题'),click('audioForm/submit'),
   text('audioForm/validation','请填写问题时间点。'),click('audioForm/cancel'),page('深夜修表质检'),
@@ -60,6 +61,11 @@ for(const width of [390,1100]){
       assert.equal(a.x,b.x);
       assert.equal(a.width,b.width);
     }
+    if(width===1100){
+      const bounds=page=>{const p=get(page).find(w=>w.name==='答复时限');return [p.x,p.y,p.width,p.height]};
+      assert.deepEqual(bounds('深夜修表质检'),bounds('记录声音问题'));
+      assert.deepEqual(bounds('深夜修表质检'),bounds('记录字幕问题'));
+    }
     if(process.env.ZEE_VERIFY_PODCAST_OFFICIAL==='1'){
       assert.equal((await nativeCheck(rp,{compile:true})).status,'accepted');
       const r=await verifyOfficialPreview({rp,cwd:work,engine:'official',steps,viewport:{width,height:900,dpr:1},timeoutMs:16000,
@@ -85,3 +91,27 @@ test('handoff reads the canonical record, rejects an unresolved queue and filter
   shift.composition.blocks[0].queue='typo';
   assert.equal(generatePrototype({spec,cwd:base,output:join(base,'broken.rp'),overwrite:true}).status,'failed');
 });
+
+test('official preview resolves spaced labels in source even without a sidecar',
+  {skip:process.env.ZEE_VERIFY_PODCAST_OFFICIAL!=='1',timeout:90000},async()=>{
+    const work=join(base,'spaced-labels'); mkdirSync(work,{recursive:true});
+    const button=(id,label,y)=>({id,type:'button',name:label,text:label,x:20,y,w:220,h:52,goto:'done'});
+    const source={language:'rp/1',target:9,name:'标点定位回归',pages:[
+      {id:'home',name:'首页',canvas:[420,720],root:{id:'root',type:'box',w:420,h:720,children:[
+        button('open','前往  →',20),button('collision1','重放  →',100),button('collision2','重放    →',180),
+      ]}},
+      {id:'done',name:'已抵达',canvas:[420,720],root:{id:'doneRoot',type:'box',w:420,h:720,children:[
+        {id:'title',type:'label',text:'已抵达',x:20,y:20,w:200,h:60},
+      ]}},
+    ]};
+    const original=join(work,'source.json'), output=join(work,'with-map.rp'), rp=join(work,'without-map.rp');
+    writeFileSync(original,JSON.stringify(source,null,2));
+    const generated=generatePrototype({spec:source,cwd:work,output,overwrite:true});
+    assert.equal(generated.status,'completed',JSON.stringify(generated.diagnostics??generated));
+    copyFileSync(output,rp);
+    const report=await verifyOfficialPreview({rp,source:original,cwd:work,engine:'official',viewport:{width:420,height:720},
+      noCache:true,steps:[click('home/collision1'),page('首页'),click('home/open'),page('已抵达')]});
+    assert.equal(report.passed,3,JSON.stringify(report.failedSteps));
+    assert.equal(report.failedSteps.length,1);
+    assert.equal(report.failedSteps[0].code,'E_PREVIEW_AMBIGUOUS');
+  });

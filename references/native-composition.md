@@ -95,3 +95,5 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 `composition.navigation:{"id":"back","label":"返回审核队列","goto":"home"}` 把辅助导航固定在页首，不与页面的主要决定混排。窄屏放在标题上边，版心够宽时与品牌同排。新生成的补资料页也把取消入口放在该位置，且明确写出所需字段是必填。若需要一进去就能用键盘填写，可以在 `requireText` 里写 `"focusOnDesktop":true`。生成的宽屏页面用具名的原生载入动作聚焦输入，窄屏页面不强制聚焦。
 
 字段需要写长说明时，在 `requireText` 或普通 `input` 块中写 `"multiline":true`，生成 Axure 原生多行框。[播客质检范例](../examples/composition/podcast-quality-desk.json) 用单行收时间点、用多行收有问题的字幕。
+
+涉及取舍而资料需要一直可见时，用 `composition.layout:"decision"`。宽屏把操作放左侧、资料放在固定右栏；由该页生成的补资料页沿用这个布局。可以为每个选项写 `description`，在点之前说明后果、需要补什么或由谁处理。窄屏仍按原顺序纵排；所有说明和按钮都是独立可编辑的原生元件。

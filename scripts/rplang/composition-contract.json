@@ -29,6 +29,7 @@
     "action": {
       "label": "nonempty",
       "style": "optional-style",
+      "description": "optional-name",
       "goto": "optional-id",
       "cases": "optional-cases"
     },
@@ -81,6 +82,7 @@
     "default",
     "catalog",
     "task",
+    "decision",
     "receipt",
     "handoff"
   ],

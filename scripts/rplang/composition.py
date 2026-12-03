@@ -412,6 +412,11 @@ def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False, 
     cases = _route(block, bp, roles)
     if cases:
         node["on"] = {"click": {"cases": cases}}
+    if "description" in block:
+        note = _text(block["description"], ptr(bp, "description"))
+        return _box(key+"_choice", label+"与说明", w, [
+            node, _label(key+"_description", label+"说明", note, w, 14, colors["muted"]),
+        ],gap=5)
     return node
 
 
@@ -512,7 +517,7 @@ def _expand_decision_outcomes(pages):
             seen, styles = set(), []
             for k, option in enumerate(options):
                 op = ptr(ptr(bp, "options"), k)
-                fields(option, {"id", "label", "goto", "style", "requireText"}, op)
+                fields(option, {"id", "label", "goto", "style", "requireText", "description"}, op)
                 key = ident(option.get("id"), ptr(op, "id"))
                 if key in seen:
                     fail("E_COMPOSITION", ptr(op, "id"), "Outcome ids must be distinct")
@@ -552,7 +557,7 @@ def _expand_decision_outcomes(pages):
                         ]},
                     ]
                     form_plan = {field: plan[field] for field in ("look", "brand") if field in plan}
-                    form_plan.update(title=title, layout="task", blocks=body,
+                    form_plan.update(title=title, layout="decision" if plan.get("layout") == "decision" else "task", blocks=body,
                                      navigation={"id": "cancel", "label": cancel, "goto": owner})
                     generated = {"id": target, "name": title, "composition": form_plan}
                     if "canvas" in page:
@@ -569,8 +574,11 @@ def _expand_decision_outcomes(pages):
                         }]}}
                     pages.append(generated)
                     form_owners[target] = owner
-                lowered.append({"role": "action", "id": prefix+"_"+key, "label": caption,
-                                "style": style, "goto": target})
+                action = {"role": "action", "id": prefix+"_"+key, "label": caption,
+                          "style": style, "goto": target}
+                if "description" in option:
+                    action["description"] = _text(option["description"], ptr(op, "description"))
+                lowered.append(action)
             if styles.count("primary") != 1:
                 fail("E_COMPOSITION", ptr(bp, "options"), "Exactly one outcome must be primary")
         if found:
@@ -676,18 +684,24 @@ def expand_composition_pages(spec):
         for key, role in roles.items():
             if role in {"fact", "section", "input"} and ({key + "_label", key + "_group", key+"_hint"} & roles.keys()):
                 fail("E_COMPOSITION", ptr(p, "blocks"), "Block id collides with generated group or label for " + key)
+        for block, bp in entries:
+            key = block["id"]
+            if block["role"] == "action" and "description" in block and ({key+"_choice", key+"_description"} & roles.keys()):
+                fail("E_COMPOSITION", bp, "Action description id conflicts with another block")
         c = PALETTES[mood]
         wide = w >= 760
         margin = min(88, max(48, 8 * (w // 96))) if wide else 24
         total = w - 2 * margin
         left = [(b, bp) for b, bp in entries if b["role"] not in {"input", "feedback", "action"}]
         right = [(b, bp) for b, bp in entries if b["role"] in {"input", "feedback", "action"}]
-        split = wide and layout not in ("catalog", "receipt", "handoff") and len(left) >= 2 and len(right) >= 2
-        gap = 48
-        side = min(400, int(total * 0.42)) if split else 0
+        decision = layout == "decision"
+        split = wide and (bool(left and right) if decision
+                          else layout not in ("catalog", "receipt", "handoff") and len(left) >= 2 and len(right) >= 2)
+        gap = 28 if decision else 48
+        side = min(350, int(total * .36)) if split and decision else min(400, int(total * .42)) if split else 0
         main = total - side - gap if split else total if layout == "catalog" else min(total, 680)
         is_catalog = layout == "catalog"
-        full_header = layout == "task" and split
+        full_header = layout in ("task", "decision") and split
         heading_w = total if full_header else main
         hero = [
             _label("CompositionBrand", "品牌栏", brand, heading_w, 14, c["accent"], 700),
@@ -715,6 +729,13 @@ def expand_composition_pages(spec):
         workflow = _workflow_content(layout, entries, make, hero, c, main, total, split)
         if workflow is not None:
             content = workflow
+        elif split and decision:
+            reference = _box("CompositionStory", "决策所需资料", side, [make(e, side) for e in left], gap=16)
+            panel = _box("CompositionControls", "决策与操作", main, [make(e, main-40) for e in right],
+                         gap=12, padding=20, fill=c["surface"], stroke=c["rule"], radius=16)
+            content = [_box("CompositionHeadline","页眉与标题",total,hero,gap=8),
+                       _box("CompositionContent", "决策与资料两栏", total, [panel, reference],
+                            layout="row", align="start", gap=gap)]
         elif split:
             col = _box("CompositionStory", "页面内容", main, ([] if full_header else hero) + [make(e, main) for e in left], gap=20)
             panel = _box("CompositionControls", "操作区", side, [make(e, side - 48) for e in right],

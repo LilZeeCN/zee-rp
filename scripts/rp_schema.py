@@ -484,6 +484,7 @@ def language_schema():
         "decision-items": {**array({"oneOf": decision_items}), "maxItems": 24},
         "decision-options": {**array(obj({
             "id": ident, "label": nonempty, "goto": ident, "style": {"enum": ["primary", "secondary"]},
+            "description": nonempty,
             "requireText": obj({
                 "page": ident, "title": nonempty, "label": nonempty, "hint": nonempty,
                 "missing": nonempty, "submit": nonempty, "cancel": nonempty,

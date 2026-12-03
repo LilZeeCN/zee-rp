@@ -134,6 +134,11 @@ const loadedFiles = implementation();
 const loadedFingerprint = digest(JSON.stringify(loadedFiles));
 
 export const recipes = [
+  { id: 'podcast-quality-desk', name: '播客质检与稳定的交班视图', file: '../composition/podcast-quality-desk.json',
+    pages: ['home', 'review', 'audioForm', 'captionsForm', 'passDone', 'audioDone', 'captionsDone', 'coffee', 'shift'],
+    scenario: '找今日排期 → 根据结果进入单行时间点或多行字幕 → 交班保持跟进记录位置',
+    customize: ['优先事项与授权阻塞：decisionQueue.items', '决定前看清后果：decisionOutcomes.options[].description',
+      '决定之后右栏不变：composition.layout=decision', '交班引用同一队列：decisionHandoff'] },
   { id: 'decision-outcomes', name: '先选处理方式，再填写必要资料', file: '../composition/review-decisions.json',
     pages: ['home', 'review', 'returnReason', 'approved', 'returned', 'permit', 'empty'],
     scenario: '按优先级找申请 → 直接通过或选择退回 → 核对原生必填提示、取消及成功退回',

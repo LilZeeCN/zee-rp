@@ -90,7 +90,7 @@
         "title": "深夜修表质检",
         "look": "night",
         "brand": "片场电台 / 上线质检",
-        "layout": "task",
+        "layout": "decision",
         "blocks": [
           {
             "role": "decisionContext",
@@ -111,7 +111,8 @@
               {
                 "id": "pass",
                 "label": "通过质检",
-                "goto": "passDone"
+                "goto": "passDone",
+                "description": "交值班编辑复核排期。"
               },
               {
                 "id": "audio",
@@ -126,7 +127,8 @@
                   "submit": "保存质检结果",
                   "cancel": "取消，返回质检",
                   "focusOnDesktop": true
-                }
+                },
+                "description": "填写问题时间点，交给音频编辑检查。"
               },
               {
                 "id": "captions",
@@ -142,7 +144,8 @@
                   "cancel": "取消，返回质检",
                   "focusOnDesktop": true,
                   "multiline": true
-                }
+                },
+                "description": "写明哪一句需要修改，交给字幕编辑检查。"
               }
             ]
           }
