@@ -39,4 +39,4 @@ const reviewed={
 };
 writeFileSync(log,JSON.stringify(reviewed,null,2)+'\n');
 console.log(JSON.stringify(reviewed));
-if (proof.status!=='completed' || official.status!=='accepted' || counts.issues!==0) process.exitCode=1;
+if (proof.status!=='completed' || official.status!=='accepted' || counts.issues!==0 || handoff.status!=='passed') process.exitCode=1;

@@ -10,6 +10,12 @@ export function writeNativeScene(file, scene, { pageRecord, append = false, stag
   const record = records.find(r => r.className === 'Axure:Page' && (pageRecord === undefined || pageRecord === r.index));
   if (!record) throw new Error('Native scene page record not found');
   const graph = parsePayload(record), strings = [...record.strings];
+  const document = parsePayload(records.find(r => r.className === 'Axure:DesignDocument'));
+  writeNativeSceneGraph(graph, strings, scene, document, { append, stagePrefix, onSceneWritten });
+  return replaceRecord(file, record, encodeRecord(record, strings, encodePayload(graph.roots)));
+}
+
+export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append = false, stagePrefix, onSceneWritten } = {}) {
   const page = [...graph.objects.values()].find(o => o.className === 'Axure:Page');
   const diagram = graph.objects.get(field(page.body, 'diagram').value);
   if (!append && field(diagram.body, 'diagram-objects').items.length) throw new Error('Native scene requires a blank page');
@@ -32,12 +38,10 @@ export function writeNativeScene(file, scene, { pageRecord, append = false, stag
   const created = [];
   const obj = (id, className, body) => {
     const n = { tag: 9, id, className, classIndex: str(className).value, body: map(body) };
-    created.push(n); return n;
+    created.push(n); graph.objects.set(id, n); return n;
   };
 
   // Keep the complete unchecked defaults: sparse styles can render but break the editor.
-  const docRecord = records.find(r => r.className === 'Axure:DesignDocument');
-  const docGraph = parsePayload(docRecord);
   const doc = [...docGraph.objects.values()].find(o => o.className === 'Axure:DesignDocument');
   const sheet = docGraph.objects.get(field(doc.body, 'StyleSheet').value);
   const defaults = docGraph.objects.get(field(sheet.body, 'DefaultStyle').value);
@@ -201,5 +205,4 @@ export function writeNativeScene(file, scene, { pageRecord, append = false, stag
   for (const item of scene.scene?.items ?? []) emit(item);
   graph.roots.splice(graph.roots.length - 1, 0, ...created);
   onSceneWritten?.({ widgets: emittedWidgets });
-  return replaceRecord(file, record, encodeRecord(record, strings, encodePayload(graph.roots)));
 }

@@ -596,27 +596,22 @@ export function synthesizeNativeFormWidget(targetFile, outputFile, options) {
   return { ...details, outputFile };
 }
 
-export function synthesizeNativeFormWidgetBuffer(input, {
-  kind,
-  targetPageName = 'Page 1',
-  name,
-  x,
-  y,
-  width,
-  height,
-  inputStyle,
-  placeholder,
-  maxLength,
-  readOnly,
-}) {
-  if (!kind || !targetPageName || !name) {
-    throw new Error('kind, targetPageName, and name are required');
-  }
+export function synthesizeNativeFormWidgetBuffer(input, config) {
+  const targetPageName = config.targetPageName ?? 'Page 1';
+  if (!targetPageName) throw new Error('targetPageName is required');
   if (detectFileVersion(input) !== 9) throw new Error('Native form controls require RP 9');
-  const targetPage = resolvePageRecord(input, targetPageName);
+  const record = resolvePageRecord(input, targetPageName);
+  const graph = parsePayload(record), strings = [...record.strings];
+  const report = synthesizeNativeFormWidgetGraph(graph, strings, config);
+  return { ...report, record: record.index, targetPage: targetPageName,
+    file: replaceRecord(input, record, encodeRecord(record, strings, encodePayload(graph.roots))) };
+}
+
+export function synthesizeNativeFormWidgetGraph(targetGraph, targetStrings, {
+  kind, name, x, y, width, height, inputStyle, placeholder, maxLength, readOnly,
+}) {
+  if (!kind || !name) throw new Error('kind and name are required');
   const { sourceRecord, sourceGraph, widgetId, spec } = synthesizeFormTemplate(kind);
-  const targetGraph = parsePayload(targetPage);
-  const targetStrings = [...targetPage.strings];
   const targetPageObject = [...targetGraph.objects.values()].find(o => o.className === 'Axure:Page');
   const diagram = targetGraph.objects.get(field(targetPageObject.body, 'diagram').value);
 
@@ -711,12 +706,8 @@ export function synthesizeNativeFormWidgetBuffer(input, {
 
   field(diagram.body, 'diagram-objects').items.push({ tag: 3, value: widget.id });
   targetGraph.roots.splice(targetGraph.roots.length - 1, 0, ...clone.created);
-  const pageRaw = encodeRecord(targetPage, targetStrings, encodePayload(targetGraph.roots));
-  const file = replaceRecord(input, targetPage, pageRaw);
   return {
-    file, record: targetPage.index,
     sourcePage: spec.sourcePage,
-    targetPage: targetPageName,
     type: widget.className,
     name,
     id: widget.id,

@@ -165,6 +165,12 @@ export function replaceRecord(file, record, raw) {
 // unchanged packages keep their exact compressed bytes.
 export function replaceRecords(file, replacements) {
   if (!replacements.length) return file;
+  return writeRecordBatch(file, replacements);
+}
+
+// New packages are appended after the existing physical records. Build the
+// manifest once with offsets relative to its end, then concatenate once.
+export function writeRecordBatch(file, replacements, additions = []) {
   const manifest = readManifest(file);
   const edits = replacements.map(({ record, raw }) => {
     const compressed = gzipSync(raw), length = Buffer.alloc(4);
@@ -187,13 +193,24 @@ export function replaceRecords(file, replacements) {
   };
   update(manifest.value.root);
   if (edits.some(edit => edit.found !== 1)) throw new Error('Each replacement must have exactly one manifest reference');
+  const appended = [];
+  let offset = file.length - manifest.dataStart + prefix.at(-1);
+  for (const { key, raw } of additions) {
+    manifest.value.root.children ??= {};
+    if (Object.hasOwn(manifest.value.root.children, key)) throw new Error(`Package already exists: ${key}`);
+    const compressed = gzipSync(raw), prefixBytes = Buffer.alloc(8);
+    prefixBytes.writeUInt32LE(compressed.length, 4);
+    manifest.value.root.children[key] = { parts: { package: offset } };
+    offset += prefixBytes.length + compressed.length;
+    appended.push(prefixBytes, compressed);
+  }
   const chunks = [encodeManifest(file, manifest.value)];
   let cursor = manifest.dataStart;
   for (const { record, length, compressed } of edits) {
     chunks.push(file.subarray(cursor, record.offset - 4), length, compressed);
     cursor = record.offset + record.compressedSize;
   }
-  chunks.push(file.subarray(cursor));
+  chunks.push(file.subarray(cursor), ...appended);
   return Buffer.concat(chunks);
 }
 

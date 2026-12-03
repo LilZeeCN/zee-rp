@@ -30,3 +30,22 @@ Independent replay:
     node benchmarks/native-handoff/catalog-replay.mjs benchmarks/native-handoff/frozen-catalog-plan.json <prototype.rp> <report.json>
 
 See [measured evidence](recorded-fixed-catalog.json) for actual timings and the original blind reviews.
+
+## Shared native graph and the night-school holdout
+
+[The night-school plan](held-out-night-school.json) was committed and hashed before
+altering native assembly. It is a new domain, mid-width canvas, and dark theme
+in the same catalog/form/receipt family. The old candidate and new candidate
+both compile it from scratch. No output or page cache is used in the timings.
+
+- Cold median **1.335 s → 0.857 s** on the holdout, comparing the previous fast generator with the new graph path. Both passed 102/102 steps through the official Axure HTML exporter and browser. New output retains all 13 pages, 405 native widgets, 24 events and 36 named cases.
+- All 13 offline preview images had identical pixels before and after the performance change. This proves the layout renderer did not trade design away; it **does not** prove a visual improvement or independently confirm the editor.
+- On the earlier development plan, the new median was **0.793 s** against the same **51.523 s** AI-assisted old-version first draft, about **65×** for this functional/structural slice. Do not transfer that ratio to the new plan or report 100×. Neither timing includes a human visual review or a real editor edit/save/reopen. No human review or successful GUI interaction edit was obtained in this pass.
+- Uncached supported RP/1 pages are built as one native document: one shared page graph through widget creation, interaction binding and editable naming; then one package serialization before read-back. Complex package closures and explicitly cached builds retain the existing path, covered by parity and regression tests.
+
+See [measurements](recorded-shared-graph.json). To prove real editor handoff,
+select “核对并签到” on the “签到 · 水墨里的夜市” page in Axure RP 9,
+inspect its three cases, change the accepted value from `Ink213` to
+`Ink325`, save as a copy, reopen and rerun the unchanged plan with only that
+expected code changed. Also test the old code now fails, the empty field still
+has its own message, and the other 5 forms still accept their own codes.

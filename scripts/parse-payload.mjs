@@ -147,12 +147,36 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
 // Encode the parsed grammar without scanning byte patterns. Preserve NaN payload bits.
 export function encodePayload(roots) {
-  const chunks = [];
-  const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); chunks.push(b); };
+  // Reserve small scalar writes from fixed-size slabs. The previous array
+  // put every 4-byte tag and integer in its own allocated Buffer.
+  const chunks = [], slabSize = 16 * 1024;
+  let slab, used = 0;
+  const flush = () => { if (used) chunks.push(slab.subarray(0, used)); used = 0; };
+  const reserve = size => {
+    if (!slab || used + size > slab.length) {
+      flush();
+      slab = Buffer.allocUnsafe(slabSize);
+    }
+    const at = used;
+    used += size;
+    return at;
+  };
+  const u32 = n => { const at = reserve(4); slab.writeUInt32LE(n, at); };
+  const bytes = buf => {
+    if (!buf.length) return;
+    if (buf.length > slabSize / 2) {
+      flush();
+      slab = undefined; // A previously flushed slice remains borrowed.
+      chunks.push(buf);
+    } else {
+      const at = reserve(buf.length);
+      buf.copy(slab, at);
+    }
+  };
   const write = n => {
     u32(n.tag);
     // 未识别的 Tag：不透明载荷原样写回，透明容器按 dict / list 编码。
-    if (n.kind === 'opaque') { chunks.push(Buffer.from(n.raw, 'base64')); return; }
+    if (n.kind === 'opaque') { bytes(Buffer.from(n.raw, 'base64')); return; }
     if (n.kind === 'container') {
       if (n.layout === 'dict') { u32(n.entries.length); for (const [k, v] of n.entries) { write(k); write(v); } }
       else { u32(n.items.length); n.items.forEach(write); }
@@ -162,20 +186,24 @@ export function encodePayload(roots) {
       case 1: u32(n.entries.length); for (const [k, v] of n.entries) { write(k); write(v); } break;
       case 2: u32(n.items.length); n.items.forEach(write); break;
       case 3: case 5: case 8: case 0xf: case 0x11: case 0x12: case 0x14: case 0x16: u32(n.value); break;
-      case 4: { const b = Buffer.from(n.value, 'base64'); u32(b.length); chunks.push(b); break; }
-      case 6: { const b = Buffer.alloc(8); if (Number.isNaN(n.value) && n.rawNumber) Buffer.from(n.rawNumber, 'hex').copy(b); else b.writeDoubleLE(n.value); chunks.push(b); break; }
+      case 4: { const b = Buffer.from(n.value, 'base64'); u32(b.length); bytes(b); break; }
+      case 6: { if (Number.isNaN(n.value) && n.rawNumber) {
+        const at = reserve(8);
+        slab.fill(0, at, at + 8);
+        Buffer.from(n.rawNumber, 'hex').copy(slab, at, 0, 8);
+      } else { const at = reserve(8); slab.writeDoubleLE(n.value, at); } break; }
       case 9: u32(n.id); u32(n.classIndex); write(n.body); break;
       case 0x10: case 0x13: n.values.forEach(u32); break;
-      case 0x19: chunks.push(Buffer.from([n.value ? 1 : 0])); break;
+      case 0x19: { const at = reserve(1); slab[at] = n.value ? 1 : 0; }; break;
       // 26/28 是无载荷标记；0x1e(30) 是 GUID 列表、必须读数据。
       case 26: case 28: break;
       case 0x1a: case 0x1c: break;
-      case 0x1d: chunks.push(Buffer.from(n.value, 'hex')); break;
-      case 0x1e: { const gs = n.values ?? n.value; u32(gs.length); gs.forEach(v => chunks.push(Buffer.from(v, 'hex'))); break; }
+      case 0x1d: bytes(Buffer.from(n.value, 'hex')); break;
+      case 0x1e: { const gs = n.values ?? n.value; u32(gs.length); gs.forEach(v => bytes(Buffer.from(v, 'hex'))); break; }
       default: throw new Error(`Cannot encode tag ${n.tag}`);
     }
   };
-  roots.forEach(write); return Buffer.concat(chunks);
+  roots.forEach(write); flush(); return Buffer.concat(chunks);
 }
 export function field(map, name) { return map.entries?.find(([k]) => k.text === name)?.[1]; }
 export function walkNodes(roots, visit) {

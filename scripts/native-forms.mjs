@@ -3,10 +3,11 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { assertNotProtected } from './engine.mjs';
-import { synthesizeNativeFormWidgetBuffer } from './native-widget-synthesizer.mjs';
+import { synthesizeNativeFormWidgetGraph } from './native-widget-synthesizer.mjs';
 import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
 import { parsePayload, encodePayload, field, walkNodes } from './parse-payload.mjs';
 import { detectFileVersion } from './version.mjs';
+import { resolvePageRecord } from './ix-actions.mjs';
 
 const LIBRARY_PAGES = { input: 'Text Field', textarea: 'Text Area', radio: 'Radio Button', checkbox: 'Checkbox', combobox: 'Droplist', listbox: 'List Box' };
 const STATE_NAMES = { hover: 'MouseOver', selected: 'Selected', disabled: 'Disabled', focused: 'Focused' };
@@ -211,14 +212,19 @@ export function materializeNativeControl(sourceFile, outputFile, config) {
 }
 
 export function materializeNativeControlBuffer(source, config) {
-  if (!LIBRARY_PAGES[config.kind]) throw new Error(`Unsupported native form kind: ${config.kind}`);
   if (detectFileVersion(source) !== 9) throw new Error('Native form controls require RP 9');
-  const { file: output, record: recordIndex, ...report } = synthesizeNativeFormWidgetBuffer(source, {
-    kind: config.kind, targetPageName: config.pageName, name: config.name,
-    x: config.x, y: config.y, width: config.width, height: config.height, maxLength: config.maxLength, readOnly: config.readOnly,
-  });
-  const record = readRecords(output).find(r => r.index === recordIndex);
-  const graph = parsePayload(record), strings = [...record.strings], e = editor(graph, strings);
+  const targetPage = config.pageName ?? 'Page 1';
+  const record = resolvePageRecord(source, targetPage);
+  const graph = parsePayload(record), strings = [...record.strings];
+  const report = materializeNativeControlGraph(graph, strings, config, source);
+  return { ...report, record: record.index, targetPage,
+    file: replaceRecord(source, record, encodeRecord(record, strings, encodePayload(graph.roots))) };
+}
+
+export function materializeNativeControlGraph(graph, strings, config, styleDefaultsSource) {
+  if (!LIBRARY_PAGES[config.kind]) throw new Error(`Unsupported native form kind: ${config.kind}`);
+  const report = synthesizeNativeFormWidgetGraph(graph, strings, config);
+  const e = editor(graph, strings);
   const widget = graph.objects.get(report.id);
   const { kind, checked, group, options, selectedIndex = 0, multiple = false, selectedIndices = [selectedIndex], style } = config;
   if (['input', 'textarea', 'radio', 'checkbox'].includes(kind)) writeText(e, widget, config.text ?? config.value ?? '', style);
@@ -234,8 +240,7 @@ export function materializeNativeControlBuffer(source, config) {
     e.put(widget.body, 'multiple', e.bool(kind === 'listbox' && multiple));
     e.put(widget.body, 'list-options', e.list(options.map((label, index) => e.ref(e.object('Axure:SelectObject', { object: e.str(label), selected: e.bool(selected.has(index)) }).id))));
   }
-  writeWidget(e, widget, config, output);
+  writeWidget(e, widget, config, styleDefaultsSource);
   if (config.slotName) replaceNativeSlot(e, widget, config.slotName);
-  const file = replaceRecord(output, record, encodeRecord(record, strings, encodePayload(graph.roots)));
-  return { ...report, file, kind, id: widget.id };
+  return { ...report, kind, id: widget.id };
 }

@@ -30,6 +30,7 @@ import { fillPanelState } from './fill-panel-state.mjs';
 import { synthesizeNativeFormWidget } from './native-widget-synthesizer.mjs';
 import { createInteractionWriter } from './ix-actions.mjs';
 import { mergePages } from './merge-pages.mjs';
+import { openFlatNativeProject, supportsFlatNativeProject } from './native-project-build.mjs';
 import { placeMaster } from './place-master.mjs';
 import { resolvePageRecord } from './ix-actions.mjs';
 import { readRp } from './rp-read.mjs';
@@ -420,6 +421,8 @@ export function buildInteractiveRp(
   const reusedNativePages = [];
   const nativeCache = backend === 'native' && buildCacheRoot && Object.keys(pageCompileKeys).length
     ? cacheDirectory(buildCacheRoot, 'native') : null;
+  const flatProject = backend === 'native' && !nativeCache && supportsFlatNativeProject(plan, pagesList)
+    ? openFlatNativeProject() : null;
   let cacheSalt;
   if (nativeCache) {
     const template = readBlankTemplate(9);
@@ -489,6 +492,14 @@ export function buildInteractiveRp(
     const pageKey = pageCompileKeys[pageSlug];
     const cacheEntry = nativeCache && pageKey
       ? join(nativeCache, createHash('sha256').update(cacheSalt + pageKey).digest('hex')) : null;
+    if (flatProject) {
+      const output = flatProject.addPage(pPlan, targetPageName, pageSlug);
+      stageReport.push(output.stage);
+      inputReports.push(...output.inputs);
+      if (!pageStatic) for (const ix of pPlan.interactions ?? []) deferredInteractions.push({ pageName: targetPageName, ix });
+      reportPrototypeProgress('assemble-pages', pIdx + 1, pagesList.length);
+      continue;
+    }
     let pageBuf;
     if (cacheEntry) {
       try {
@@ -535,7 +546,7 @@ export function buildInteractiveRp(
   // Step 2: 合并全部单页为多页 .rp (或重命名单页)
   const mergeT0 = Date.now();
   reportPrototypeProgress('merge-pages', 0, 1);
-  let currentBuf = mergePages(builtPageInputs);
+  let currentBuf = flatProject?.template ?? mergePages(builtPageInputs);
   reportPrototypeProgress('merge-pages', 1, 1);
   logVerbose(verbose, 'merge-pages', `pages=${builtPageInputs.length}`, Date.now() - mergeT0);
 
@@ -693,14 +704,16 @@ export function buildInteractiveRp(
     }
   }
 
-  if (plan.language === 'rp/1') currentBuf = removeGlobalVariable(currentBuf, 'OnLoadVariable');
+  if (!flatProject && plan.language === 'rp/1') currentBuf = removeGlobalVariable(currentBuf, 'OnLoadVariable');
   for (const [name, variable] of Object.entries(plan.variables ?? {})) {
     currentBuf = createGlobalVariable(currentBuf, name, { defaultValue: String(variable.value) }).file;
   }
 
   // Every accepted event must be materialized, including panel-state owners.
   const ixT0 = Date.now();
-  const interactionWriter = createInteractionWriter(currentBuf);
+  const interactionWriter = createInteractionWriter(currentBuf, flatProject
+    ? { records: flatProject.records, graphs: flatProject.graphs, commit: () => flatProject.finish() }
+    : undefined);
   let boundInteractions = 0;
   reportPrototypeProgress('bind-interactions', 0, deferredInteractions.length);
   const pageIdByName = new Map(pagesList.map(p => [p.pageName, p.id]));
@@ -753,7 +766,7 @@ export function buildInteractiveRp(
       addedObjects: res.report.addedObjects, events: res.report.interactions.map(e => e.event) });
     if (++boundInteractions % 25 === 0) reportPrototypeProgress('bind-interactions', boundInteractions, deferredInteractions.length);
   }
-  currentBuf = interactionWriter.finish();
+  if (!flatProject) currentBuf = interactionWriter.finish();
   reportPrototypeProgress('bind-interactions', boundInteractions, deferredInteractions.length);
   logVerbose(verbose, 'interactions:all', `bound=${deferredInteractions.length}`, Date.now() - ixT0);
 
@@ -761,38 +774,49 @@ export function buildInteractiveRp(
   const auditT0 = Date.now();
   reportPrototypeProgress('validate-native', 0, 1);
   mkdirSync(dirname(absOut), { recursive: true });
-  const assembledSummary = readRp(currentBuf, { path: absOut, includeMasterWidgets: true });
-  const allPageWidgets = assembledSummary.pages.flatMap(p => (p.widgets ?? []).map(w => ({ ...w, record: p.record })));
-  // The reader also exposes row-template objects in the page record. Prefer
-  // their precise container path instead of reporting one native object twice.
-  const mappedWidgets = new Map([...allPageWidgets, ...(assembledSummary.containedWidgets ?? [])]
-    .map(w => [`${w.record}:${w.id}`, w]));
-  const nativeWidgets = [...mappedWidgets.values()];
+  const assembledSummary = flatProject ? null : readRp(currentBuf, { path: absOut, includeMasterWidgets: true });
+  const nativeWidgets = flatProject ? flatProject.widgets() : (() => {
+    const allPageWidgets = assembledSummary.pages.flatMap(p => (p.widgets ?? []).map(w => ({ ...w, record: p.record })));
+    // Prefer a precise row-template container path instead of reporting it twice.
+    return [...new Map([...allPageWidgets, ...(assembledSummary.containedWidgets ?? [])]
+      .map(w => [`${w.record}:${w.id}`, w])).values()];
+  })();
+  const widgetsByName = new Map();
+  for (const widget of nativeWidgets) {
+    if (!widgetsByName.has(widget.name)) widgetsByName.set(widget.name, []);
+    widgetsByName.get(widget.name).push(widget);
+  }
   // Resolve stable backend names after all events are bound, then rename by
   // object identity. Duplicate display labels cannot redirect interactions.
   const sourceMap = (plan.sourceMap ?? []).map(symbol => ({ ...symbol,
-    native: nativeWidgets.filter(w => w.name === (symbol.nativeName ?? symbol.name))
+    native: (widgetsByName.get(symbol.nativeName ?? symbol.name) ?? [])
       .map(w => ({ record: w.record, id: w.id, container: w.container ?? [] })),
   }));
-  const matchesWrapperName = (widgetName, symbol) => {
+  const wrapperMatchFor = symbol => {
     const backendName = symbol.nativeName ?? symbol.name;
-    if (!widgetName || !backendName) return false;
-    if (widgetName === backendName) return { kind: 'primary' };
     const esc = backendName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pagePrefix = symbol.pageId ? `${symbol.pageId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-` : '(?:[A-Za-z0-9_-]+-)?';
-    const mBgFrame = widgetName.match(new RegExp(`^${pagePrefix}bg-frame-(${esc}(?:_\\d+)?)$`));
-    if (mBgFrame) return { kind: 'bg-frame', suffix: mBgFrame[1].slice(backendName.length) };
-    const mFrame = widgetName.match(new RegExp(`^frame-(${esc}(?:_\\d+)?)$`));
-    if (mFrame) return { kind: 'frame', suffix: mFrame[1].slice(backendName.length) };
-    const mBgBox = widgetName.match(new RegExp(`^bg-(?:box-)?(${esc}(?:_\\d+)?)$`));
-    if (mBgBox) return { kind: 'bg', suffix: mBgBox[1].slice(backendName.length) };
-    const mGrpBox = widgetName.match(new RegExp(`^grp-box-(${esc}(?:_\\d+)?)$`));
-    if (mGrpBox) return { kind: 'grp', suffix: mGrpBox[1].slice(backendName.length) };
-    if (widgetName.startsWith(`__native-slot-${backendName}`)) return { kind: 'slot', suffix: widgetName.slice(`__native-slot-${backendName}`.length) };
-    if (widgetName.startsWith(backendName) && /^-(?:bg|x|cap|l\d+|s\d+)(?:_\d+)?$/.test(widgetName.slice(backendName.length))) {
-      return { kind: 'suffix', suffix: widgetName.slice(backendName.length) };
-    }
-    return false;
+    const mBgFramePattern = new RegExp(`^${pagePrefix}bg-frame-(${esc}(?:_\\d+)?)$`);
+    const mFramePattern = new RegExp(`^frame-(${esc}(?:_\\d+)?)$`);
+    const mBgBoxPattern = new RegExp(`^bg-(?:box-)?(${esc}(?:_\\d+)?)$`);
+    const mGrpBoxPattern = new RegExp(`^grp-box-(${esc}(?:_\\d+)?)$`);
+    return widgetName => {
+      if (!widgetName || !backendName) return false;
+      if (widgetName === backendName) return { kind: 'primary' };
+      const mBgFrame = widgetName.match(mBgFramePattern);
+      if (mBgFrame) return { kind: 'bg-frame', suffix: mBgFrame[1].slice(backendName.length) };
+      const mFrame = widgetName.match(mFramePattern);
+      if (mFrame) return { kind: 'frame', suffix: mFrame[1].slice(backendName.length) };
+      const mBgBox = widgetName.match(mBgBoxPattern);
+      if (mBgBox) return { kind: 'bg', suffix: mBgBox[1].slice(backendName.length) };
+      const mGrpBox = widgetName.match(mGrpBoxPattern);
+      if (mGrpBox) return { kind: 'grp', suffix: mGrpBox[1].slice(backendName.length) };
+      if (widgetName.startsWith(`__native-slot-${backendName}`)) return { kind: 'slot', suffix: widgetName.slice(`__native-slot-${backendName}`.length) };
+      if (widgetName.startsWith(backendName) && /^-(?:bg|x|cap|l\d+|s\d+)(?:_\d+)?$/.test(widgetName.slice(backendName.length))) {
+        return { kind: 'suffix', suffix: widgetName.slice(backendName.length) };
+      }
+      return false;
+    };
   };
   const renameSymbols = [...sourceMap]
     .filter(symbol => symbol.display && symbol.display !== symbol.name)
@@ -801,10 +825,11 @@ export function buildInteractiveRp(
   for (const symbol of renameSymbols) {
     const backendName = symbol.nativeName ?? symbol.name;
     const isInput = symbol.kind === 'input' || symbol.kind === 'textarea';
+    const matchesWrapperName = wrapperMatchFor(symbol);
     // Frames and generated backgrounds also appear in OUTLINE; humanize wrapper prefixes cleanly.
     for (const w of nativeWidgets) {
       const key = `${w.record}:${w.id}`;
-      const match = !renames.has(key) && matchesWrapperName(w.name, symbol);
+      const match = !renames.has(key) && matchesWrapperName(w.name);
       if (!match) continue;
       let nextName;
       if (match.kind === 'primary') nextName = symbol.display;
@@ -817,8 +842,11 @@ export function buildInteractiveRp(
       renames.set(key, { record: w.record, id: w.id, name: nextName });
     }
   }
-  if (renames.size) currentBuf = setWidgetNames(currentBuf, [...renames.values()]).file;
-  const finalSummary = (renames.size || includeNativeUsage)
+  if (flatProject) {
+    flatProject.applyNames(renames.values());
+    currentBuf = interactionWriter.finish();
+  } else if (renames.size) currentBuf = setWidgetNames(currentBuf, [...renames.values()]).file;
+  const finalSummary = (!assembledSummary || renames.size || includeNativeUsage)
     ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage })
     : assembledSummary;
   const finalWidgets = new Map([
@@ -887,6 +915,7 @@ export function buildInteractiveRp(
     baselinePath: skipBaseline ? null : baselinePath,
     rpSha256,
     backend,
+    nativeAssembly: flatProject ? 'shared-graph' : 'package-merge',
     interactionAssembly: interactionWriter.stats(),
     version: finalSummary.version,
     static: staticMode,

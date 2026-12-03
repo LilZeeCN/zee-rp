@@ -6,7 +6,7 @@ import { constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listCommands } from './registry.mjs';
+import { listCommands, registryData } from './registry.mjs';
 import { paginateDiffRp } from './diff-rp.mjs';
 import { acquireOutputLock } from './file-lock.mjs';
 import { cacheDirectory, pruneBuildCache } from './build-cache.mjs';
@@ -45,10 +45,9 @@ const resolveInWork = (p, explicitDir) => {
   return isAbsolute(p) ? p : resolve(resolveWorkDir(explicitDir), p);
 };
 
-const dump = spawnSync(process.execPath, [fileURLToPath(new URL('./registry.mjs', import.meta.url)), 'dump'], { encoding: 'utf8' });
-if (dump.status !== 0) throw new Error(dump.stderr || 'registry dump failed');
-const config = JSON.parse(dump.stdout).libScripts.find(row => row.script === 'mcp-tools.mjs');
-export const jobTools = JSON.parse(dump.stdout).libScripts.find(row => row.script === 'jobs.mjs')?.tools ?? [];
+const { libScripts } = registryData();
+const config = libScripts.find(row => row.script === 'mcp-tools.mjs');
+export const jobTools = libScripts.find(row => row.script === 'jobs.mjs')?.tools ?? [];
 if (!config) throw new Error('mcp-tools.mjs 未在注册表登记');
 export const toolName = command => command.replaceAll(/[ -]/g, '_');
 

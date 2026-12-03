@@ -1,0 +1,153 @@
+{
+  "frozenPlan": "held-out-night-school.json",
+  "planSha256": "b860d8e07e2ad64d09881ada2b80105f8f32e66a01076f2bfdd6fa52168e1d74",
+  "preOptimizationCommit": "42074c1",
+  "benchmark": "Separate cold Node and Python processes, unused output paths, empty build cache, generated editable .rp plus embedded native audit; no independent replay, GUI exercise, or screenshot generation in timer.",
+  "holdoutBefore": {
+    "coldMs": [
+      1392,
+      1329,
+      1335
+    ],
+    "medianMs": 1335,
+    "native": {
+      "native": "accepted",
+      "counts": {
+        "pages": 13,
+        "widgets": 405,
+        "interactions": 24,
+        "issues": 0
+      },
+      "handoff": {
+        "status": "passed",
+        "events": 24,
+        "cases": 36,
+        "findings": []
+      },
+      "officialBrowser": {
+        "status": "completed",
+        "passed": 102,
+        "total": 102,
+        "failedSteps": []
+      }
+    }
+  },
+  "holdoutAfter": {
+    "samples": [
+      {
+        "ms": 940.13,
+        "compileMs": 431,
+        "nativeAssemblyMs": 185,
+        "handoff": "passed"
+      },
+      {
+        "ms": 854.6,
+        "compileMs": 410,
+        "nativeAssemblyMs": 189,
+        "handoff": "passed"
+      },
+      {
+        "ms": 877,
+        "compileMs": 431,
+        "nativeAssemblyMs": 185,
+        "handoff": "passed"
+      },
+      {
+        "ms": 854.56,
+        "compileMs": 416,
+        "nativeAssemblyMs": 189,
+        "handoff": "passed"
+      },
+      {
+        "ms": 857.16,
+        "compileMs": 423,
+        "nativeAssemblyMs": 184,
+        "handoff": "passed"
+      }
+    ],
+    "medianMs": 857.16,
+    "native": {
+      "native": "accepted",
+      "counts": {
+        "pages": 13,
+        "widgets": 405,
+        "interactions": 24,
+        "issues": 0
+      },
+      "handoff": {
+        "status": "passed",
+        "events": 24,
+        "cases": 36,
+        "findings": []
+      },
+      "officialBrowser": {
+        "status": "completed",
+        "passed": 102,
+        "total": 102,
+        "failedSteps": []
+      }
+    },
+    "visualParity": {
+      "pages": 13,
+      "different": [],
+      "source": "offline renderer; not an Axure editor screenshot or blind design review"
+    }
+  },
+  "earlierCatalogAfter": {
+    "samples": [
+      {
+        "ms": 792.29,
+        "compileMs": 350,
+        "nativeAssemblyMs": 192,
+        "handoff": "passed"
+      },
+      {
+        "ms": 792.94,
+        "compileMs": 353,
+        "nativeAssemblyMs": 190,
+        "handoff": "passed"
+      },
+      {
+        "ms": 810.56,
+        "compileMs": 353,
+        "nativeAssemblyMs": 193,
+        "handoff": "passed"
+      },
+      {
+        "ms": 798.55,
+        "compileMs": 353,
+        "nativeAssemblyMs": 192,
+        "handoff": "passed"
+      },
+      {
+        "ms": 792.69,
+        "compileMs": 353,
+        "nativeAssemblyMs": 189,
+        "handoff": "passed"
+      }
+    ],
+    "medianMs": 792.94,
+    "controlFirstDraftMs": 51523,
+    "ratioForBehaviorAndStructuralHandoff": 65,
+    "qualification": "Prior AI-assisted control and this cold tool replay; tuned development case; not a full accepted or blind speed-and-design result."
+  },
+  "checks": [
+    "protocol",
+    "blank",
+    "composition",
+    "backend",
+    "forms",
+    "runtime",
+    "bound-native-flows",
+    "quality",
+    "mcp-budget",
+    "mcp",
+    "visual",
+    "polish"
+  ],
+  "limitations": [
+    "No 100x claim",
+    "The held-out case is a new domain, width and theme in the same flow family, not a new feature family",
+    "Offline preview parity is not design improvement or GUI editability proof"
+  ]
+}

@@ -366,12 +366,18 @@ def measure_paragraph_raggedness(lines, max_w, font_size=12, font_weight=400):
 
 def wrap_text(text_str, max_w, font_size=12, font_weight=400, mode="knuth-plass"):
     """按真实 PingFang.ttc 字宽执行 Knuth-Plass 动态规划全局最优断行 (O(m^2) 最小平方参差度 + 孤行消除 + CJK 避头尾)。"""
-    if mode == "greedy":
-        return wrap_text_greedy(text_str, max_w, font_size=font_size, font_weight=font_weight)
     raw = str(text_str or "")
+    if mode == "greedy":
+        return wrap_text_greedy(raw, max_w, font_size=font_size, font_weight=font_weight)
     if not raw:
         return [""]
-    max_w = max(24, int(round(max_w)))
+    return list(_wrap_shaped_text(raw, max(24, int(round(max_w))), font_size, font_weight))
+
+
+@lru_cache(maxsize=2048)
+def _wrap_shaped_text(raw, max_w, font_size, font_weight):
+    # Measure, layout and visual audit request the same line breaks. Keep one
+    # immutable exact result within the compiler, including punctuation rules.
     out_lines = []
     for para in raw.split("\n"):
         if not para or not para.strip():
@@ -442,7 +448,7 @@ def wrap_text(text_str, max_w, font_size=12, font_weight=400, mode="knuth-plass"
             if nxt <= idx:
                 break
             idx = nxt
-    return out_lines or [""]
+    return tuple(out_lines) or [""]
 
 
 

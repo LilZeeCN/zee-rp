@@ -1,10 +1,22 @@
 // Change only name-block text; object identities, content and events stay intact.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
+import { readRecords, encodeRecord, replaceRecords } from './rp-records.mjs';
 import { parsePayload, encodePayload, field } from './parse-payload.mjs';
 import { readRp } from './rp-read.mjs';
 import { assertNotProtected, assertWritable } from './engine.mjs';
+
+export function setWidgetNameInGraph(record, graph, id, name) {
+  const widget = graph.objects.get(id);
+  if (!widget?.className.startsWith('Axure:DiagramObject:') && widget?.className !== 'Axure:Repeater') throw new Error(`Widget #${id} not found in record #${record.index}`);
+  const text = field(field(widget.body, 'name-block') ?? {}, 'text');
+  if (text?.tag !== 8) throw new Error(`Widget #${id} has no name-block text`);
+  const before = text.text;
+  let pos = record.strings.indexOf(name);
+  if (pos < 0) { pos = record.strings.length; record.strings.push(name); }
+  text.value = pos + 1; text.text = name;
+  return { record: record.index, id, before, name };
+}
 
 export function setWidgetNames(file, edits) {
   const grouped = new Map(), applied = [];
@@ -14,27 +26,17 @@ export function setWidgetNames(file, edits) {
     if (!grouped.has(edit.record)) grouped.set(edit.record, []);
     grouped.get(edit.record).push(edit);
   }
-  let output = file;
+  if (!grouped.size) return { file, applied };
+  const records = readRecords(file), replacements = [];
   for (const [index, changes] of grouped) {
-    // Re-encoding the manifest can move even earlier record offsets.
-    const record = readRecords(output).find(r => r.index === index);
+    const record = records[index];
     if (!record || !['Axure:Page', 'Axure:PanelState', 'Axure:Master'].includes(record.className))
       throw new Error(`Editable record #${index} not found`);
-    const graph = parsePayload(record), strings = [...record.strings];
-    for (const { id, name } of changes) {
-      const widget = graph.objects.get(id);
-      if (!widget?.className.startsWith('Axure:DiagramObject:') && widget?.className !== 'Axure:Repeater') throw new Error(`Widget #${id} not found in record #${index}`);
-      const text = field(field(widget.body, 'name-block') ?? {}, 'text');
-      if (text?.tag !== 8) throw new Error(`Widget #${id} has no name-block text`);
-      const before = text.text;
-      let pos = strings.indexOf(name);
-      if (pos < 0) { pos = strings.length; strings.push(name); }
-      text.value = pos + 1; text.text = name;
-      applied.push({ record: index, id, before, name });
-    }
-    output = replaceRecord(output, record, encodeRecord(record, strings, encodePayload(graph.roots)));
+    const graph = parsePayload(record);
+    for (const { id, name } of changes) applied.push(setWidgetNameInGraph(record, graph, id, name));
+    replacements.push({ record, raw: encodeRecord(record, record.strings, encodePayload(graph.roots)) });
   }
-  return { file: output, applied };
+  return { file: replaceRecords(file, replacements), applied };
 }
 
 const usage = 'node name-widget.mjs <source.rp> <new.rp> --name <oldName> --to <newName> [--page <pageName>]\n'

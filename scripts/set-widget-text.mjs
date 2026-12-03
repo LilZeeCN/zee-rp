@@ -10,7 +10,7 @@ const textBlockOf = (graph, widget) => {
   return block;
 };
 
-const writeTextBlock = (record, graph, widget, widgetLabel, text, { runIndex } = {}) => {
+export const writeTextBlock = (record, graph, widget, widgetLabel, text, { runIndex } = {}) => {
   const textBlock = textBlockOf(graph, widget);
   if (!textBlock) throw new Error(`Widget ${widgetLabel} has no text block`);
   const textNodes = [];

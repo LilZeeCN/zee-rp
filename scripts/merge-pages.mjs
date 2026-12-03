@@ -42,6 +42,52 @@ function stringNode(strings, text) {
   return { tag: 8, value: index + 1, text };
 }
 
+// Append one sitemap node and its PackageInfo to an already-open document.
+export function registerPagePackage(curDoc, curStrings, baseInfo, extraName, newPackageGuid) {
+  const docGuids = guidTable(curDoc);
+  const alloc = hex => {
+    docGuids.push(hex ?? randomBytes(16).toString('hex'));
+    return docGuids.length;
+  };
+  const newNodeId = alloc();
+  const newInfoId = alloc();
+  const newPackageId = alloc(newPackageGuid);
+  const newInfo = structuredClone(baseInfo);
+  newInfo.id = newInfoId;
+  field(newInfo.body, 'package-id').values[1] = newPackageId;
+  Object.assign(field(newInfo.body, 'package-name'), stringNode(curStrings, extraName));
+
+  const docRoot = curDoc.objects.get(curDoc.roots.find(n => n.tag === 0x0f)?.value);
+  const site = curDoc.objects.get(field(docRoot?.body ?? {}, 'sitemap')?.value);
+  const tree = curDoc.objects.get(field(site?.body ?? {}, 'tree')?.value);
+  if (!docRoot || !site || !tree) throw new Error('Target .rp: sitemap structure not found');
+  const ref = value => ({ tag: 3, value });
+  field(docRoot.body, 'PackageInfos').items.push(ref(newInfoId));
+  field(site.body, 'node-table').entries.push([
+    ref(newNodeId),
+    { tag: 0x13, values: [stringNode(curStrings, 'Axure:PackageInfo').value, newPackageId] },
+  ]);
+  field(tree.body, 'children').items.push(ref(newNodeId));
+  const node = {
+    tag: 9,
+    id: newNodeId,
+    classIndex: stringNode(curStrings, 'Axure:Node').value,
+    className: 'Axure:Node',
+    body: {
+      tag: 1,
+      entries: [
+        [stringNode(curStrings, 'children'), { tag: 2, items: [] }],
+        [stringNode(curStrings, 'parent-node'), ref(tree.id)],
+        [stringNode(curStrings, 'tree'), ref(tree.id)],
+      ],
+    },
+  };
+  curDoc.roots.splice(curDoc.roots.length - 1, 0, newInfo, node);
+
+  curDoc.objects.set(newInfo.id, newInfo);
+  curDoc.objects.set(node.id, node);
+}
+
 function pagePackageName(info, strings) {
   const packageId = field(info.body, 'package-id');
   const type = strings[packageId?.values?.[0] - 1];
@@ -99,6 +145,18 @@ function planExternalPageCopy(srcBuf, srcRecords, pageGraph) {
     }
   }
   return { packages, identities };
+}
+
+export function freshenFlatPage(graph) {
+  const table = guidTable(graph);
+  const identities = new Map();
+  for (const guid of table) if (guid && !RESERVED_GUIDS.has(guid) && !identities.has(guid)) {
+    identities.set(guid, randomBytes(16).toString('hex'));
+  }
+  remapGuidsInPlace(graph, identities);
+  const guid = packageGuid(graph);
+  if (!guid || guid === NULL_GUID) throw new Error('Invalid blank page package GUID');
+  return guid;
 }
 
 function remapGuidsInPlace(graph, identities) {
@@ -215,7 +273,6 @@ export function mergePages(pageInputs) {
     const curRecs = readRecords(out);
     const curDocRec = curRecs.find(r => r.className === 'Axure:DesignDocument');
     const curDoc = parsePayload(curDocRec);
-    const docGuids = curDoc.roots[0]?.values;
     const curStrings = [...curDocRec.strings];
     const infos = [...curDoc.objects.values()].filter(o => o.className === 'Axure:PackageInfo');
     const baseInfo = infos.find(info => pagePackageName(info, curStrings));
@@ -226,44 +283,7 @@ export function mergePages(pageInputs) {
       );
     }
 
-    const alloc = hex => {
-      docGuids.push(hex ?? randomBytes(16).toString('hex'));
-      return docGuids.length;
-    };
-    const newNodeId = alloc();
-    const newInfoId = alloc();
-    const newPackageId = alloc(newPackageGuid);
-    const newInfo = structuredClone(baseInfo);
-    newInfo.id = newInfoId;
-    field(newInfo.body, 'package-id').values[1] = newPackageId;
-    Object.assign(field(newInfo.body, 'package-name'), stringNode(curStrings, extraName));
-
-    const docRoot = curDoc.objects.get(curDoc.roots.find(n => n.tag === 0x0f)?.value);
-    const site = curDoc.objects.get(field(docRoot?.body ?? {}, 'sitemap')?.value);
-    const tree = curDoc.objects.get(field(site?.body ?? {}, 'tree')?.value);
-    if (!docRoot || !site || !tree) throw new Error('Target .rp: sitemap structure not found');
-    const ref = value => ({ tag: 3, value });
-    field(docRoot.body, 'PackageInfos').items.push(ref(newInfoId));
-    field(site.body, 'node-table').entries.push([
-      ref(newNodeId),
-      { tag: 0x13, values: [stringNode(curStrings, 'Axure:PackageInfo').value, newPackageId] },
-    ]);
-    field(tree.body, 'children').items.push(ref(newNodeId));
-    const node = {
-      tag: 9,
-      id: newNodeId,
-      classIndex: stringNode(curStrings, 'Axure:Node').value,
-      className: 'Axure:Node',
-      body: {
-        tag: 1,
-        entries: [
-          [stringNode(curStrings, 'children'), { tag: 2, items: [] }],
-          [stringNode(curStrings, 'parent-node'), ref(tree.id)],
-          [stringNode(curStrings, 'tree'), ref(tree.id)],
-        ],
-      },
-    };
-    curDoc.roots.splice(curDoc.roots.length - 1, 0, newInfo, node);
+    registerPagePackage(curDoc, curStrings, baseInfo, extraName, newPackageGuid);
 
     out = replaceRecord(out, curDocRec, encodeRecord(curDocRec, curStrings, encodePayload(curDoc.roots)));
     out = appendPackage(

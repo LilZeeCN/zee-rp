@@ -2031,7 +2031,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
     if "language" in spec_data:
         spec_data, language_ir = compile_language(spec_data)
         with open(os.path.join(out_dir, "language-ir.json"), "w", encoding="utf-8") as f:
-            json.dump(language_ir, f, ensure_ascii=False, indent=2)
+            f.write(json.dumps(language_ir, ensure_ascii=False, indent=None if skip_previews else 2))
     states_dir = os.path.join(out_dir, "states")
     os.makedirs(states_dir, exist_ok=True)
 
@@ -2122,13 +2122,18 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         if dev_shell:
             em_main = compose_device_shell(em_main, p_slug, shell_name=dev_shell)
 
-        root_prev = expand_declarative_tree(copy.deepcopy(p_spec["root"]), prefix=p_slug)
-        ensure_unique_names(root_prev, scope_prefix=p_slug, skip_legacy_prefix=bool(language_ir))
-        measure_node(root_prev, base_dir=base_dir, available_w=cw)
-        layout_node(root_prev, 0, 0, cw, ch)
-        em_prev = emit_tree_to_axvg(root_prev, theme_dict, include_dynamic_panel_placeholders=True, base_dir=base_dir)
-        if dev_shell:
-            em_prev = compose_device_shell(em_prev, p_slug, shell_name=dev_shell)
+        # Geometry is independent of the native/preview emitter. Native form
+        # slots or package placeholders change painting, not layout. Clone
+        # only when the preview traversal needs to materialize them.
+        needs_preview_emit = (em_main["dynamicPanels"] or em_main["repeaters"] or em_main["masterInstances"]
+                              or any(inp.get("slotName") for inp in em_main["nativeInputs"]))
+        if needs_preview_emit:
+            root_prev = copy.deepcopy(root_main)
+            em_prev = emit_tree_to_axvg(root_prev, theme_dict, include_dynamic_panel_placeholders=True, base_dir=base_dir)
+            if dev_shell:
+                em_prev = compose_device_shell(em_prev, p_slug, shell_name=dev_shell)
+        else:
+            root_prev, em_prev = root_main, em_main
 
         master_node_names = set()
         adaptive_overrides = {}
@@ -2183,9 +2188,9 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         p_axvg_path = os.path.join(out_dir, f"{p_slug}.axvg.json")
         p_spec_path = os.path.join(out_dir, f"{p_slug}.spec.json")
         with open(p_axvg_path, "w", encoding="utf-8") as f:
-            json.dump(em_main["axvg"], f, ensure_ascii=False, indent=2)
+            f.write(json.dumps(em_main["axvg"], ensure_ascii=False, indent=None if skip_previews else 2))
         with open(p_spec_path, "w", encoding="utf-8") as f:
-            json.dump(em_main["spec"], f, ensure_ascii=False, indent=2)
+            f.write(json.dumps(em_main["spec"], ensure_ascii=False, indent=None if skip_previews else 2))
 
         page_scenes = []
 
@@ -2593,7 +2598,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
     plan_path = os.path.join(out_dir, "compile-plan.json")
     audit_path = os.path.join(out_dir, "audit-report.json")
     with open(plan_path, "w", encoding="utf-8") as f:
-        json.dump(compile_plan, f, ensure_ascii=False, indent=2)
+        f.write(json.dumps(compile_plan, ensure_ascii=False, indent=None if skip_previews else 2))
     with open(audit_path, "w", encoding="utf-8") as f:
         json.dump(combined_audit, f, ensure_ascii=False, indent=2)
     return {

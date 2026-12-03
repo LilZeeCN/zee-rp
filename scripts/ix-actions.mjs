@@ -1898,10 +1898,9 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
 
 
 // One transaction-scoped reader: no shared mutable cache across documents.
-export function createInteractionWriter(file) {
-  const graphs = new Map();
+export function createInteractionWriter(file, { records = readFileRecords(file), graphs = new Map(), commit = null } = {}) {
   const reader = {
-    records: readFileRecords(file), pages: new Map(), contexts: new Map(), dirty: new Map(),
+    records, pages: new Map(), contexts: new Map(), dirty: new Map(),
     parse(record) {
       if (!graphs.has(record.index)) graphs.set(record.index, parseRecordPayload(record));
       return graphs.get(record.index);
@@ -1918,6 +1917,7 @@ export function createInteractionWriter(file) {
     },
     finish() {
       if (failure) throw new Error('Cannot commit a failed interaction batch', { cause: failure });
+      if (commit) return commit();
       return replaceRecords(file, [...reader.dirty.values()].map(({ record, graph }) => ({
         record, raw: encodeRecord(record, record.strings, encodePayload(graph.roots)),
       })));

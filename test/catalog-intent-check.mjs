@@ -68,3 +68,26 @@ test('route conflicts, missing copy, unsupported semantics and ambiguous identif
     assert.throws(()=>catalogIntentToSpec(p),e=>e.code==='E_CATALOG_INTENT' && Boolean(e.path));
   }
 });
+
+test('a fresh native graph build matches the cached package path on the unseen night school plan',()=>{
+  const plan=JSON.parse(readFileSync(new URL('../benchmarks/native-handoff/held-out-night-school.json',import.meta.url)));
+  const spec=catalogIntentToSpec(plan);
+  const render=noCache=>{
+    const built=generatePrototype({spec,output:join(temp,`night-${noCache}.rp`),cwd:temp,
+      noCache,nativeHandoff:'strict',verifyMode:'fast',compact:false});
+    assert.equal(built.status,'completed',JSON.stringify(built.diagnostics ?? built));
+    const report=JSON.parse(readFileSync(`${temp}/night-${noCache}.assets/build-report.json`));
+    assert.equal(report.nativeAssembly,noCache?'shared-graph':'package-merge');
+    assert.equal(built.editorHandoff.cases,36);
+    assert.ok(report.sourceMap.every(s=>s.native.length===1&&s.native[0].guid));
+    const summary=readRp(readFileSync(built.output),{includeUsage:true});
+    assert.equal(summary.counts.danglingRefs,0);
+    assert.deepEqual(summary.problems,[]);
+    return summary.pages.map(p=>({ name:p.name, widgets:p.widgets.map(w=>({
+      name:w.name,type:w.type,x:w.x,y:w.y,w:w.w,h:w.h,text:w.text,
+      interactions:w.interactions?.map(e=>e.cases.map(c=>[c.description,
+        c.conditions?.map(c=>c.human),c.actions?.map(a=>a.human)])),
+    }))}));
+  };
+  assert.deepEqual(render(true),render(false));
+});
