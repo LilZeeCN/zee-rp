@@ -25,6 +25,11 @@ const call = async (name, args) => {
   assert(!result.isError, result.content[0].text);
   return result.structuredContent ?? JSON.parse(result.content[0].text);
 };
+const readRpViaMcp = async rpPath => {
+  const res = await call('rp_command', { action: 'run', command: 'rp-read', args: [rpPath, '--json'] });
+  const payload = res.truncated ? JSON.parse(readFileSync(res.fullReportPath, 'utf8')) : res;
+  return JSON.parse(payload.stdout);
+};
 const failure = async args => {
   const result = await client.callTool({ name: 'generate_prototype', arguments: args });
   assert(result.isError, 'expected a failed MCP result');
@@ -57,7 +62,7 @@ try {
     assert.equal(generated.sha256, createHash('sha256').update(readFileSync(generated.output)).digest('hex'));
     assert.deepEqual(generated.verification, { structure: true, axureOpened: false, guiEdited: false, saveReopened: false, preview: false });
     assert.equal(JSON.parse(readFileSync(generated.artifacts.source)).language, 'rp/1');
-    const rp = JSON.parse((await call('rp_command', { action: 'run', command: 'rp-read', args: [generated.output, '--json'] })).stdout);
+    const rp = await readRpViaMcp(generated.output);
     assert.equal(rp.pages.length, 3);
     const actions = rp.pages.flatMap(p => p.widgets.flatMap(w => (w.interactions ?? []).flatMap(e => e.cases.flatMap(c => c.actions))));
     assert(actions.some(a => JSON.stringify(a).includes('topic')));
@@ -68,7 +73,7 @@ try {
     await call('rp_patch', { target: { name: '列表标题' }, text: 'MCP 编辑后的复习列表' });
     await call('rp_patch', { target: { name: 'hint', page: '复习列表' }, text: '按逻辑 ID 命中编辑后的说明' });
     await call('axure_save', { as: join(work, 'mcp-edited.rp') });
-    const rp = JSON.parse((await call('rp_command', { action: 'run', command: 'rp-read', args: [join(work, 'mcp-edited.rp'), '--json'] })).stdout);
+    const rp = await readRpViaMcp(join(work, 'mcp-edited.rp'));
     assert(rp.pages[0].widgets.some(w => w.text === 'MCP 编辑后的复习列表'));
     assert(rp.pages[0].widgets.some(w => w.text === '按逻辑 ID 命中编辑后的说明'));
   });
@@ -80,7 +85,7 @@ try {
     const d = result.diagnostics.find(d => d.code === 'E_REFERENCE');
     assert.equal(d.pageId, 'detail'); assert.equal(d.widgetId, 'submit');
     assert(d.pointer.startsWith('/pages/1/root/children/3/'));
-    assert(!existsSync(output)); assert(existsSync(join(result.artifacts.directory, 'failure.json')));
+    assert(!existsSync(output)); assert(existsSync(join(result.artifacts.directory, 'last-failure.json')));
   });
   await check('unknown cross-page destination is rejected with source context', async () => {
     const broken = structuredClone(spec);
@@ -127,7 +132,7 @@ try {
     assert.equal(result.output, join(realpathSync.native(work), '从源码生成.rp'));
     assert.deepEqual(result.structure, { unparseable: 0, danglingRefs: 0, problems: 0 });
     assert.equal(result.eventCoverage.declared, result.eventCoverage.materialized);
-    const rp = JSON.parse((await call('rp_command', { action: 'run', command: 'rp-read', args: [result.output, '--json'] })).stdout);
+    const rp = await readRpViaMcp(result.output);
     assert.equal(rp.pages.length, result.pages.length);
     assert.ok(rp.counts.widgets > 0);
   });
@@ -138,7 +143,7 @@ try {
     });
     assert.deepEqual(generated.structure, { unparseable: 0, danglingRefs: 0, problems: 0 });
     assert.equal(generated.eventCoverage.declared, generated.eventCoverage.materialized);
-    const rp = JSON.parse((await call('rp_command', { action: 'run', command: 'rp-read', args: [generated.output, '--json'] })).stdout);
+    const rp = await readRpViaMcp(generated.output);
     const widgets = rp.pages[0].widgets;
     const events = widgets.flatMap(widget => widget.interactions ?? []);
     const actions = events.flatMap(event => event.cases.flatMap(kase => kase.actions));
@@ -195,7 +200,7 @@ try {
     await call('axure_open', { path: r2.output });
     await call('rp_patch', { target: { name: 'meaning', page: '今日' }, text: '整段应只剩下这一句。' });
     const saved = await call('axure_save', { as: join(work, 'round2-edited.rp') });
-    const rp = JSON.parse((await call('rp_command', { action: 'run', command: 'rp-read', args: [saved.physicalPath, '--json'] })).stdout);
+    const rp = await readRpViaMcp(saved.physicalPath);
     const leftover = rp.pages[0].widgets.filter(w => String(w.text ?? '').includes('旧段落'));
     assert.equal(leftover.length, 0);
     assert(rp.pages[0].widgets.some(w => w.text === '整段应只剩下这一句。'));

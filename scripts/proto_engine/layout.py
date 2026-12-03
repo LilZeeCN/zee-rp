@@ -10,7 +10,7 @@ import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, RADIUS_TOKENS, SPACING_TOKENS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from .fonts import ASSETS_SPEC_DIR, load_font, load_image_asset, measure_text, wrap_text
-from .tokens import hex_to_rgb_float, hex_to_rgba_tuple, parse_padding, resolve_color, snap_token
+from .tokens import blend_hex_over_rgb, contrast_ratio_hex, hex_to_rgb_float, hex_to_rgba_tuple, parse_padding, resolve_color, snap_token
 
 # -------------------- 3. TWO-PASS AUTO-LAYOUT ENGINE & DUAL EMITTER --------------------
 def expand_inline_primitives(node, base_dir=None, available_w=None):
@@ -1114,6 +1114,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
     emitted_names = set()
     master_instances = []
     root_bg_hex = resolve_color(root_node.get("fill", "$bg"), theme_dict) or "#F4F6F9"
+    active_bg = [root_bg_hex]
     backdrop_canvas = Image.new(
         "RGBA",
         (max(1, int(root_node.get("_w", 1440))), max(1, int(root_node.get("_h", 900)))),
@@ -1139,6 +1140,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
 
     def walk(node, in_modal=False):
         prev_when_ctx = active_when_ctx[0]
+        prev_bg = active_bg[0]
         explicit_hidden = isinstance(node, dict) and ((node.get("visible") is False) or (node.get("hidden") is True))
         if isinstance(node, dict) and (node.get("_when_group") is not None or "_when_default_visible" in node or explicit_hidden):
             wg_id = node.get("_when_group") or f"wg_single_{id(node)}"
@@ -1157,6 +1159,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             return res
         finally:
             active_when_ctx[0] = prev_when_ctx
+            active_bg[0] = prev_bg
 
     def _walk_inner(node, in_modal=False):
         ntype = node.get("type", "box")
@@ -1305,8 +1308,16 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             for key in ("fontFamily", "radius", "strokeWidth", "opacity", "textPaddingX"):
                 if key in node:
                     style[key] = node[key]
+            if node.get("_implicitFill") and style.get("fill") and kind in ("input", "textarea", "combobox", "listbox"):
+                if contrast_ratio_hex(style["color"], style["fill"]) < 3.0 and contrast_ratio_hex(style["color"], active_bg[0]) >= 3.0:
+                    style["fill"] = "transparent"
+                    if node.get("_implicitStroke"):
+                        style["stroke"] = "transparent"
+                        style["strokeWidth"] = 0
+            if style.get("strokeWidth") == 0:
+                style["stroke"] = "transparent"
             config = {"name": name, "kind": kind, "x": nx, "y": ny, "w": nw, "h": nh, "style": style,
-                      **{key: copy.deepcopy(node[key]) for key in ("text", "value", "placeholder", "maxLength", "checked", "group", "options", "selectedIndex", "multiple", "selectedIndices", "rotation") if key in node},
+                      **{key: copy.deepcopy(node[key]) for key in ("text", "value", "placeholder", "maxLength", "readOnly", "checked", "group", "options", "selectedIndex", "multiple", "selectedIndices", "rotation") if key in node},
                       **state_fields, **({"styles": state_styles} if state_styles else {})}
             if active_when_ctx[0] and any(not ctx[2] for ctx in active_when_ctx[0]):
                 config["visible"] = False
@@ -1335,6 +1346,14 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
         if ntype == "native-input":
             fill_h = resolve_color(node.get("fill", "$surface-2"), theme_dict)
             stroke_h = resolve_color(node.get("stroke", "$line-strong"), theme_dict)
+            fg_h = resolve_color(node.get("color", "$ink"), theme_dict)
+            if node.get("_implicitFill") and fill_h:
+                if contrast_ratio_hex(fg_h, fill_h) < 3.0 and contrast_ratio_hex(fg_h, active_bg[0]) >= 3.0:
+                    fill_h = None
+                    if node.get("_implicitStroke"):
+                        stroke_h = None
+            if node.get("strokeWidth") == 0:
+                stroke_h = None
             bg_name = unique_emit_name(f"bg-{name}")
             native_inputs.append({
                 "name": name,
@@ -1342,6 +1361,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 "placeholder": node.get("placeholder", ""),
                 "value": node.get("value", ""),
                 **({"maxLength": node["maxLength"]} if "maxLength" in node else {}),
+                **({"readOnly": bool(node["readOnly"])} if "readOnly" in node else {}),
                 "x": nx,
                 "y": ny,
                 "w": nw,
@@ -1350,7 +1370,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                     **({"fontFamily": node["fontFamily"]} if node.get("fontFamily") else {}),
                     "fontSize": node.get("fontSize", node.get("size", 13)),
                     "fontWeight": node.get("fontWeight", node.get("weight", 400)),
-                    "color": resolve_color(node.get("color", "$ink"), theme_dict),
+                    "color": fg_h,
                     "align": node.get("align", "left"),
                     "textPaddingX": node.get("textPaddingX", 10),
                     "rotation": node.get("rotation", 0),
@@ -1361,7 +1381,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             inp_val = str(node.get("value") or "")
             inp_ph = str(node.get("placeholder") or "")
             inp_txt = inp_val if inp_val else inp_ph
-            inp_col = resolve_color(node.get("color", "$ink") if inp_val else "$ink-3", theme_dict)
+            inp_col = fg_h if inp_val else resolve_color("$ink-3", theme_dict)
             flat_spec_children.append({
                 "kind": "rect",
                 "name": bg_name,
@@ -1380,6 +1400,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             return make_axvg_vector_shape(
                 next_id(), bg_name, nx, ny, nw, nh,
                 fill_hex=fill_h, stroke_hex=stroke_h, radius=node.get("radius", 6),
+                stroke_width=float(node.get("strokeWidth", 1)) if stroke_h else 0,
                 rotation=node.get("rotation"),
             )
         if ntype in ("label", "shape-text"):
@@ -1551,6 +1572,10 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
         # Box / Container
         fill_h = resolve_color(node.get("fill"), theme_dict)
         stroke_h = resolve_color(node.get("stroke"), theme_dict)
+        if fill_h and fill_h != "transparent":
+            base_rgb = blend_hex_over_rgb(active_bg[0], (255, 255, 255), 1.0)
+            merged_rgb = blend_hex_over_rgb(fill_h, base_rgb, float(node.get("opacity", 1.0)))
+            active_bg[0] = f"#{merged_rgb[0]:02X}{merged_rgb[1]:02X}{merged_rgb[2]:02X}"
         rad = node.get("radius", 0)
         bg_name = node.get("bgName", f"bg-{name}")
         child_items = []

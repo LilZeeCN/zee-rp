@@ -72,7 +72,11 @@ export function patchNativeProgram(file, document, input, base, baseline, compil
     canonicalPage.set(page.record, id);
     actualById.set(id, page);
     const byAlias = new Map();
-    const pageWidgets = existingWidgets.filter(w => w.page === page.name && w.guid !== previous?.driverGuid);
+    const priorManagedGuids = new Set([
+      ...(previous?.driverGuid ? [previous.driverGuid] : []),
+      ...Object.values(previous?.callbackGuids ?? {}),
+    ]);
+    const pageWidgets = existingWidgets.filter(w => w.page === page.name && !priorManagedGuids.has(w.guid));
     for (const w of pageWidgets) {
       if (sourceId.test(w.name) && pageWidgets.filter(other => other.name === w.name).length === 1) byAlias.set(w.name, w);
     }
@@ -120,20 +124,49 @@ export function patchNativeProgram(file, document, input, base, baseline, compil
     const page = actualById.get(report.page);
     const pageKey = pageKeyOf(document, page);
     const previous = managed[pageKey];
-    const driverId = Object.keys(report.callbacks)[0];
-    if (driverId) {
-      const symbol = compiled.symbols.find(s => s.id === `${report.page}/${driverId}`);
-      const oldDriver = previous && existingWidgets.find(w => w.guid === previous.driverGuid && w.page === page.name);
-      if (!oldDriver) {
-        if (existingWidgets.some(w => w.page === page.name && w.name === symbol.name)) {
-          throw problem('E_PROGRAM_TARGET', `页面「${page.name}」已存在同名调度元件，请保留上一版的基线。`);
+    const priorGuidMap = previous?.callbackGuids ?? (previous?.driverGuid ? { [Object.keys(report.callbacks)[0] ?? 'driver']: previous.driverGuid } : {});
+    const pageDriverMap = {};
+    const usedDisplayNames = new Set(existingWidgets.filter(w => w.page === page.name && !Object.values(priorGuidMap).includes(w.guid)).map(w => w.name));
+    const callbackSpecs = [
+      ...Object.entries(report.callbacks).map(([cbId, cbMeta]) => ({
+        cbId,
+        symbol: compiled.symbols.find(s => s.id === `${report.page}/${cbId}`),
+        desiredName: cbMeta.label,
+        strictName: true,
+      })),
+      ...compiled.symbols
+        .filter(s => s.pageId === report.page && s.id.startsWith(`${report.page}/root/__cont_`))
+        .map(s => ({
+          cbId: s.id.slice(report.page.length + 1),
+          symbol: s,
+          desiredName: s.display || s.name,
+          strictName: false,
+        })),
+    ];
+    for (const { cbId, symbol, desiredName: rawDesired, strictName } of callbackSpecs) {
+      if (!symbol) continue;
+      let desiredName = rawDesired || symbol.display || symbol.name || cbId;
+      const oldGuid = priorGuidMap[cbId] ?? null;
+      const oldWidget = oldGuid && existingWidgets.find(w => w.guid === oldGuid && w.page === page.name);
+      if (!oldWidget) {
+        if (strictName && existingWidgets.some(w => w.page === page.name && (w.name === symbol.name || w.name === desiredName))) {
+          throw problem('E_PROGRAM_TARGET', `页面「${page.name}」已存在同名子程序元件「${desiredName}」，请保留上一版的基线。`);
+        }
+        if (!strictName) {
+          let suffix = 2;
+          const baseName = desiredName;
+          while (usedDisplayNames.has(desiredName)) {
+            desiredName = `${baseName}_${suffix++}`;
+          }
         }
         bytes = writeNativeScene(bytes, { scene: { items: [{ itemType: 1, type: 0, name: symbol.name,
           visible: false, rect: { location: { x: 0, y: 0 }, size: { width: 1, height: 1 } } }] } },
         { pageRecord: page.record, append: true });
       }
-      driverNames.set(report.page, { id: driverId, name: symbol.name, guid: oldDriver?.guid });
+      usedDisplayNames.add(desiredName);
+      pageDriverMap[cbId] = { id: cbId, name: symbol.name, displayName: desiredName, guid: oldWidget?.guid ?? null };
     }
+    driverNames.set(report.page, pageDriverMap);
   }
   const updated = readRp(bytes);
   const widgets = nativeWidgetIdentities(updated);
@@ -148,17 +181,21 @@ export function patchNativeProgram(file, document, input, base, baseline, compil
     const installedResets = previous?.resetSlots ?? (legacyReset ? [legacyReset] : []);
     let resetSlots = installedResets;
     const aliases = anchors.get(id);
-    const driver = driverNames.get(id);
-    if (driver) {
+    const bindings = new Map(), ownerWidgets = new Map();
+    const pageDrivers = driverNames.get(id) ?? new Map();
+    const nextCallbackGuids = {};
+    const driverGuidsSet = new Set();
+    for (const driver of Object.values(pageDrivers)) {
       const found = widgets.find(w => w.page === page.name && (driver.guid ? w.guid === driver.guid : w.name === driver.name));
-      if (!found) throw problem('E_PROGRAM_DRIVER', `页面「${page.name}」缺少程序调度元件。`);
+      if (!found) throw problem('E_PROGRAM_DRIVER', `页面「${page.name}」缺少子程序处理元件 ${driver.displayName}。`);
       driver.guid = found.guid;
+      nextCallbackGuids[driver.id] = found.guid;
+      driverGuidsSet.add(found.guid);
       aliases.set(driver.id, found);
-      if (found.name === driver.name || /^txt-rp1flow_[a-f0-9]+_dispatch-/.test(found.name ?? '')) {
-        renames.push({ record: found.record, id: found.id, name: '交互调度' });
+      if (driver.displayName && found.name !== driver.displayName) {
+        renames.push({ record: found.record, id: found.id, name: driver.displayName });
       }
     }
-    const bindings = new Map(), ownerWidgets = new Map();
     for (const symbol of compiled.symbols.filter(s => s.pageId === id)) {
       const alias = symbol.id.slice(id.length + 1);
       const widget = aliases.get(alias);
@@ -166,7 +203,7 @@ export function patchNativeProgram(file, document, input, base, baseline, compil
       bindings.set(symbol.name, target(widget));
       ownerWidgets.set(symbol.name, widget);
       const prior = mappedSymbols.get(symbol.id) ?? {};
-      const programCase = alias === driver?.id ? pageProgram.callbacks[alias] : null;
+      const programCase = pageDrivers[alias] ? (pageProgram.callbacks[alias] ?? null) : null;
       mappedSymbols.set(symbol.id, { ...prior, ...symbol, id: symbol.id, logicalId: symbol.id, pageId: id, pageName: page.name,
         native: [{ record: widget.record, id: widget.id, guid: widget.guid }],
         ...(programCase ? { programPointer: programCase.sourcePointer, programCasePointers: programCase.casePointers } : {}) });
@@ -176,12 +213,13 @@ export function patchNativeProgram(file, document, input, base, baseline, compil
       const w = ownerWidgets.get(interaction.trigger);
       const owner = interaction.trigger === 'page' ? { page: page.name } : bindings.get(interaction.trigger);
       if (!owner) throw problem('E_PROGRAM_TARGET', `无法映射触发对象 ${interaction.trigger}。`);
-      const generated = w?.guid === driver?.guid && Boolean(driver);
+      const generated = Boolean(w?.guid && driverGuidsSet.has(w.guid));
       const priorEvents = w ? w.interactions ?? [] : page.interactions ?? [];
       for (const ix of interaction.events) {
         // The appended native shape already starts hidden, so the source builder's hide case is redundant.
-        const cases = ix.cases.filter(kase => !(driver && kase.description === 'RP/1 initial hidden' &&
-          kase.actions.length === 1 && kase.actions[0].target === driver.name));
+        const cases = ix.cases.filter(kase => !(Object.values(pageDrivers).length &&
+          (kase.description === 'RP/1 initial hidden' || kase.description === '载入时隐藏辅助元件') &&
+          kase.actions.length === 1 && Object.values(pageDrivers).some(d => kase.actions[0].target === d.name)));
         if (!cases.length) continue;
         const key = `${w?.guid ?? 'page'}:${ix.event}`;
         const resetOnly = !w && pageProgram.triggers.some(t => t.event === ix.event && t.resetOnly);
@@ -198,7 +236,8 @@ export function patchNativeProgram(file, document, input, base, baseline, compil
     if (previous?.keys.some(key => !keys.includes(key))) {
       throw problem('E_PROGRAM_PARTIAL_REPLACE', `页面「${page.name}」重新编译时需包含已安装的事件入口。`);
     }
-    managed[pageKey] = { keys, pageId: id, driverGuid: driver?.guid ?? previous?.driverGuid ?? null,
+    const firstDriverGuid = Object.values(nextCallbackGuids)[0] ?? previous?.driverGuid ?? null;
+    managed[pageKey] = { keys, pageId: id, driverGuid: firstDriverGuid, callbackGuids: nextCallbackGuids,
       variableNames: [...new Set([...(previous?.variableNames ?? []), ...pageProgram.generatedVariables])],
       resetSlots };
   }

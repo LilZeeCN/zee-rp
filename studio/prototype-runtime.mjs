@@ -73,13 +73,22 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
   const explicitTextVariable = body.match(/^text\(\s*(?:(\d+)\s*\+\s*)?(?:var\.|\$)([a-zA-Z0-9_]+)\s*\)$/);
   if (explicitTextVariable) return textVariable(explicitTextVariable);
 
+  const nowClockMs = () => (typeof window !== 'undefined' && window.__zeeClock?.timestamp ? window.__zeeClock.timestamp : Date.now());
+  const AXURE_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const AXURE_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const functions = {
     text: value => String(value ?? ''),
     number: value => Number(value) || 0,
     fixed: (value, digits = 0) => (Number(value) || 0).toFixed(Math.max(0, Math.min(12, Math.trunc(Number(digits) || 0)))),
-    nowMs: () => (typeof window !== 'undefined' && window.__zeeClock?.timestamp ? window.__zeeClock.timestamp : Date.now()),
+    nowMs: () => nowClockMs(),
     concat: (...values) => values.map(value => String(value ?? '')).join(''),
     contains: (value, part) => String(value ?? '').includes(String(part ?? '')),
+    indexOf: (value, sub, start = 0) => String(value ?? '').indexOf(String(sub ?? ''), Math.max(0, Math.trunc(Number(start) || 0))),
+    lastIndexOf: (value, sub, start) => start === undefined ? String(value ?? '').lastIndexOf(String(sub ?? '')) : String(value ?? '').lastIndexOf(String(sub ?? ''), Number(start) || 0),
+    charAt: (value, idx = 0) => String(value ?? '').charAt(Math.trunc(Number(idx) || 0)),
+    charCodeAt: (value, idx = 0) => { const c = String(value ?? '').charCodeAt(Math.trunc(Number(idx) || 0)); return Number.isNaN(c) ? 0 : c; },
+    startsWith: (value, pre) => String(value ?? '').startsWith(String(pre ?? '')),
+    endsWith: (value, suf) => String(value ?? '').endsWith(String(suf ?? '')),
     length: value => String(value ?? '').length,
     lower: value => String(value ?? '').toLowerCase(),
     upper: value => String(value ?? '').toUpperCase(),
@@ -97,6 +106,41 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
     round: value => Math.round(Number(value) || 0),
     floor: value => Math.floor(Number(value) || 0),
     ceil: value => Math.ceil(Number(value) || 0),
+    random: () => Math.random(),
+    pow: (a, b) => Math.pow(Number(a) || 0, Number(b) || 0),
+    sqrt: a => Math.sqrt(Number(a) || 0),
+    log: a => Math.log(Number(a) || 0),
+    exp: a => Math.exp(Number(a) || 0),
+    sin: a => Math.sin(Number(a) || 0),
+    cos: a => Math.cos(Number(a) || 0),
+    tan: a => Math.tan(Number(a) || 0),
+    asin: a => Math.asin(Number(a) || 0),
+    acos: a => Math.acos(Number(a) || 0),
+    atan: a => Math.atan(Number(a) || 0),
+    atan2: (y, x) => Math.atan2(Number(y) || 0, Number(x) || 0),
+    dateParse: s => Date.parse(String(s ?? '')) || 0,
+    dateUTC: (...parts) => Date.UTC(...parts.map(v => Math.trunc(Number(v) || 0))),
+    nowYear: () => new Date(nowClockMs()).getFullYear(),
+    nowMonth: () => new Date(nowClockMs()).getMonth() + 1,
+    nowDay: () => new Date(nowClockMs()).getDate(),
+    nowWeekday: () => new Date(nowClockMs()).getDay(),
+    nowDayOfWeek: () => AXURE_WEEKDAYS[new Date(nowClockMs()).getDay()],
+    nowMonthName: () => AXURE_MONTHS[new Date(nowClockMs()).getMonth()],
+    nowHours: () => new Date(nowClockMs()).getHours(),
+    nowMinutes: () => new Date(nowClockMs()).getMinutes(),
+    nowSeconds: () => new Date(nowClockMs()).getSeconds(),
+    nowMilliseconds: () => new Date(nowClockMs()).getMilliseconds(),
+    nowTimezoneOffset: () => new Date(nowClockMs()).getTimezoneOffset(),
+    nowISOString: () => new Date(nowClockMs()).toISOString(),
+    nowLocaleDate: () => new Date(nowClockMs()).toLocaleDateString(),
+    nowLocaleTime: () => new Date(nowClockMs()).toLocaleTimeString(),
+    nowAddYears: n => { const d = new Date(nowClockMs()); d.setFullYear(d.getFullYear() + Number(n || 0)); return d.getTime(); },
+    nowAddMonths: n => { const d = new Date(nowClockMs()); d.setMonth(d.getMonth() + Number(n || 0)); return d.getTime(); },
+    nowAddDays: n => { const d = new Date(nowClockMs()); d.setDate(d.getDate() + Number(n || 0)); return d.getTime(); },
+    nowAddHours: n => { const d = new Date(nowClockMs()); d.setHours(d.getHours() + Number(n || 0)); return d.getTime(); },
+    nowAddMinutes: n => { const d = new Date(nowClockMs()); d.setMinutes(d.getMinutes() + Number(n || 0)); return d.getTime(); },
+    nowAddSeconds: n => { const d = new Date(nowClockMs()); d.setSeconds(d.getSeconds() + Number(n || 0)); return d.getTime(); },
+    nowAddMs: n => { const d = new Date(nowClockMs()); d.setMilliseconds(d.getMilliseconds() + Number(n || 0)); return d.getTime(); },
     isOver: (a, b) => {
       const ra = typeof a === 'string' && getWidgetRect ? getWidgetRect(a) : a;
       const rb = typeof b === 'string' && getWidgetRect ? getWidgetRect(b) : b;
@@ -217,7 +261,7 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
           continue;
         }
       }
-      const opMatch = rest.match(/^(?:===|!==|==|!=|<=|>=|&&|\|\||\?\?|[+\-*/%<>!?:(),])/);
+      const opMatch = rest.match(/^(?:===|!==|==|!=|<=|>=|&&|\|\||\?\?|[+\-*/%<>!?:(),.])/);
       if (opMatch) {
         const opVal = opMatch[0];
         if (opVal === '(') {
@@ -364,7 +408,125 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
         if (t.value === '-') return -arg;
         return +arg;
       }
-      return parsePrimary();
+      return parsePostfix();
+    }
+
+    const resolveNamespace = (ns, prop, isCall, callArgs) => {
+      if (ns === 'Math' && isCall) {
+        if (!Object.hasOwn(functions, prop)) throw new Error('Unsupported Math.' + prop);
+        return functions[prop](...callArgs);
+      }
+      if (ns === 'Date' && isCall) {
+        if (prop === 'now') return functions.nowMs();
+        if (prop === 'parse') return functions.dateParse(...callArgs);
+        if (prop === 'UTC') return functions.dateUTC(...callArgs);
+        throw new Error('Unsupported Date.' + prop);
+      }
+      if (ns === 'Now' && isCall) {
+        const nowMap = {
+          getTime: 'nowMs', valueOf: 'nowMs', getFullYear: 'nowYear', getMonth: 'nowMonth',
+          getDate: 'nowDay', getDay: 'nowWeekday', getDayOfWeek: 'nowDayOfWeek', getMonthName: 'nowMonthName',
+          getHours: 'nowHours', getMinutes: 'nowMinutes', getSeconds: 'nowSeconds', getMilliseconds: 'nowMilliseconds',
+          getTimezoneOffset: 'nowTimezoneOffset', toISOString: 'nowISOString',
+          toLocaleDateString: 'nowLocaleDate', toLocaleTimeString: 'nowLocaleTime',
+          addYears: 'nowAddYears', addMonths: 'nowAddMonths', addDays: 'nowAddDays',
+          addHours: 'nowAddHours', addMinutes: 'nowAddMinutes', addSeconds: 'nowAddSeconds', addMilliseconds: 'nowAddMs',
+        };
+        if (!Object.hasOwn(nowMap, prop)) throw new Error('Unsupported Now.' + prop);
+        return functions[nowMap[prop]](...callArgs);
+      }
+      if (ns === 'Window' && !isCall) {
+        if (prop === 'width') return typeof window !== 'undefined' ? (window.innerWidth || 390) : 390;
+        if (prop === 'height') return typeof window !== 'undefined' ? (window.innerHeight || 844) : 844;
+        return 0;
+      }
+      if ((ns === 'Cursor' || ns === 'This') && !isCall) return 0;
+      throw new Error(`Unsupported ${ns}.${prop}`);
+    };
+
+    const applyMethodCall = (recv, mName, mArgs) => {
+      switch (mName) {
+        case 'toFixed': return functions.fixed(recv, ...mArgs);
+        case 'toString': return functions.text(recv);
+        case 'toLowerCase': return functions.lower(recv);
+        case 'toUpperCase': return functions.upper(recv);
+        case 'trim': return functions.trim(recv);
+        case 'concat': return functions.concat(recv, ...mArgs);
+        case 'replace': return mArgs[1] === '' ? functions.remove(recv, mArgs[0]) : functions.replace(recv, mArgs[0], mArgs[1]);
+        case 'replaceAll': return functions.replace(recv, mArgs[0], mArgs[1]);
+        case 'slice': case 'substring': return functions.slice(recv, ...mArgs);
+        case 'substr': return functions.substr(recv, ...mArgs);
+        case 'includes': return functions.contains(recv, mArgs[0]);
+        case 'indexOf': return functions.indexOf(recv, ...mArgs);
+        case 'lastIndexOf': return functions.lastIndexOf(recv, ...mArgs);
+        case 'charAt': return functions.charAt(recv, mArgs[0]);
+        case 'charCodeAt': return functions.charCodeAt(recv, mArgs[0]);
+        case 'startsWith': return functions.startsWith(recv, mArgs[0]);
+        case 'endsWith': return functions.endsWith(recv, mArgs[0]);
+        default: throw new Error('Unsupported method .' + mName);
+      }
+    };
+
+    function parsePostfix() {
+      const NAMESPACES = new Set(['Math', 'Date', 'Now', 'Window', 'Cursor', 'This']);
+      if (peek()?.type === 'id' && NAMESPACES.has(peek().value) && toks[pos + 1]?.type === 'op' && toks[pos + 1].value === '.') {
+        const ns = toks[pos++].value;
+        pos++;
+        const memberTok = toks[pos++];
+        if (!memberTok || memberTok.type !== 'id') throw new Error('Expected member after ' + ns + '.');
+        let node;
+        if (peek()?.type === 'op' && peek().value === '(') {
+          pos++;
+          const mArgs = [];
+          if (!(peek()?.type === 'op' && peek().value === ')')) {
+            mArgs.push(parseExpr());
+            while (peek()?.type === 'op' && peek().value === ',') { pos++; mArgs.push(parseExpr()); }
+          }
+          consume(')');
+          node = resolveNamespace(ns, memberTok.value, true, mArgs);
+        } else {
+          node = resolveNamespace(ns, memberTok.value, false, []);
+        }
+        while (peek()?.type === 'op' && peek().value === '.') {
+          pos++;
+          const mTok = toks[pos++];
+          if (!mTok || mTok.type !== 'id') throw new Error('Expected member after dot');
+          if (peek()?.type === 'op' && peek().value === '(') {
+            pos++;
+            const cArgs = [];
+            if (!(peek()?.type === 'op' && peek().value === ')')) {
+              cArgs.push(parseExpr());
+              while (peek()?.type === 'op' && peek().value === ',') { pos++; cArgs.push(parseExpr()); }
+            }
+            consume(')');
+            node = applyMethodCall(node, mTok.value, cArgs);
+          } else if (mTok.value === 'length') {
+            node = functions.length(node);
+          } else throw new Error('Unsupported property .' + mTok.value);
+        }
+        return node;
+      }
+      let node = parsePrimary();
+      while (peek()?.type === 'op' && peek().value === '.') {
+        pos++;
+        const mTok = toks[pos++];
+        if (!mTok || mTok.type !== 'id') throw new Error('Expected member after dot');
+        if (peek()?.type === 'op' && peek().value === '(') {
+          pos++;
+          const cArgs = [];
+          if (!(peek()?.type === 'op' && peek().value === ')')) {
+            cArgs.push(parseExpr());
+            while (peek()?.type === 'op' && peek().value === ',') { pos++; cArgs.push(parseExpr()); }
+          }
+          consume(')');
+          node = applyMethodCall(node, mTok.value, cArgs);
+        } else if (mTok.value === 'length') {
+          node = functions.length(node);
+        } else {
+          throw new Error('Unsupported property .' + mTok.value);
+        }
+      }
+      return node;
     }
 
     function parsePrimary() {
@@ -402,10 +564,22 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
         if (name === 'null') return null;
         if (name === 'undefined') return undefined;
         if (Object.hasOwn(vars, name)) return vars[name];
+        const lowerName = name.toLowerCase();
+        const ciVarKey = Object.keys(vars).find(k => k.toLowerCase() === lowerName);
+        if (ciVarKey !== undefined) return vars[ciVarKey];
+        const globalMap = {
+          Year: 'nowYear', Month: 'nowMonth', MonthName: 'nowMonthName',
+          Day: 'nowDay', DayOfWeek: 'nowDayOfWeek', Hours: 'nowHours',
+          Minutes: 'nowMinutes', Seconds: 'nowSeconds', Time: 'nowLocaleTime',
+        };
+        if (Object.hasOwn(globalMap, name)) return functions[globalMap[name]]();
+        if (name === 'PageName') return runtimePageNameFallback();
+        if (['DragX', 'DragY', 'TotalDragX', 'TotalDragY', 'DragTime'].includes(name)) return 0;
         throw new Error('Unknown identifier: ' + name);
       }
       throw new Error('Unexpected token: ' + t.value);
     }
+    const runtimePageNameFallback = () => '';
 
     const result = parseExpr();
     if (pos < toks.length) throw new Error('Trailing tokens');
@@ -646,6 +820,9 @@ export function executePrototypeInteraction(runtime, spec, executed, { declaredV
 
     if (type === 'move' && typeof runtime.moveWidget === 'function') {
       runtime.moveWidget(action.target, action, executed, { evaluate, rowContext });
+    }
+    if (['rotate', 'set-opacity', 'bring-to-front', 'send-to-back', 'set-image', 'close-current'].includes(type)) {
+      executed.push({ action: type, ...(action.target ? { target: runtime.targetKey(action.target) } : {}) });
     }
     if (type?.startsWith('data-')) executeRp1DataAction(runtime, action, executed, rowContext);
     if (action.datasetAction || type?.startsWith('dataset-') || type?.startsWith('repeater-')) {

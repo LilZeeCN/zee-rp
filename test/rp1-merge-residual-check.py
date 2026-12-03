@@ -393,7 +393,7 @@ writeFileSync(dst,buf);
         props = D.extract_rp_visual_props(rp)
         # Label text has its own inset; the generated outer background must stay
         # at the declared stack position, and the structural gate must pass.
-        backgrounds = [v for k,v in props.items() if k.startswith('bg-box-')]
+        backgrounds = [v for k,v in props.items() if k.startswith('bg-box-') or k.endswith('_底板')]
         self.assertTrue(backgrounds)
         self.assertTrue(all(p['x']==30 and p['y']==30 for p in backgrounds))
 

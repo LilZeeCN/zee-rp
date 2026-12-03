@@ -817,9 +817,12 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
           { Disabled: bool(false), wait_time: int(num(spec.ms ?? spec.wait ?? 1000)) });
       case 'rotate': {
         const { path } = paths();
+        const rotDeg = spec.degree && typeof spec.degree === 'object' && typeof spec.degree.kind === 'string'
+          ? runtimeValue(spec.degree)
+          : literal(spec.degree ?? spec.degrees ?? 90);
         const rot = info('Axure:RotateWidgetInfo', {
           Clockwise: bool(!(spec.clockwise === false || spec.clockwise === 'false')),
-          Duration: f64(spec.duration ?? 1000), Degree: ref(literal(spec.degree ?? spec.degrees ?? 90).id),
+          Duration: f64(spec.duration ?? 1000), Degree: ref(rotDeg.id),
           // RP9 RotateType uses MoveBehavior: Location=0, Delta=1 (REA + oracle).
           RotateType: int(pick({ location: 0, delta: 1 }, spec.rotateType ?? 'delta', 'rotateType')), Easing: int(pick(EASE, spec.easing ?? 'linear', 'easing')),
           OffsetX: ref(literal(0).id), OffsetY: ref(literal(0).id), Anchor: str(spec.anchor ?? 'center')
@@ -1386,10 +1389,13 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
         // Axure:InteractionSetOpacityAction + Axure:SetOpacityInfo
         // 对齐官方样本 gt-opacity.rp：Paths 代替 WidgetPaths，Duration(double)+Easing(int)+Opacity(Expr:StringLiteral)
         const { path } = paths();
+        const opExpr = spec.opacity && typeof spec.opacity === 'object' && typeof spec.opacity.kind === 'string'
+          ? runtimeValue(spec.opacity)
+          : literal(String(spec.opacity ?? 50));
         const opInfo = info('Axure:SetOpacityInfo', {
           Duration: f64(num(spec.duration ?? 500)),
           Easing: int(pick(EASE, spec.easing ?? 'none', 'easing')),
-          Opacity: ref(literal(String(spec.opacity ?? 50)).id)
+          Opacity: ref(opExpr.id)
         });
         return obj(newGuid(), 'Axure:InteractionSetOpacityAction', {
           Disabled: bool(false), panelobjectpaths: list([ref(path.id)]),
@@ -1721,7 +1727,7 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
   const isProgramReset = (node, description) => {
     const kase = interactionObject(node.id);
     const title = field(kase?.body ?? {}, 'Description')?.text;
-    if (title !== description && title !== 'RP/1 load') return false;
+    if (title !== description && title !== 'RP/1 load' && title !== '页面载入') return false;
     const children = field(node.body, 'children')?.items ?? [];
     return children.length > 0 && children.every(child => {
       const action = interactionObject(child.value);

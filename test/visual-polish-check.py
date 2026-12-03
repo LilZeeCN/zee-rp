@@ -103,7 +103,7 @@ page #detail name="详情" device=iphone-17
             emitted = emit_tree_to_axvg(node, THEMES['mobile-hifi'])
             buttons = []
             def collect(item):
-                if item.get('name', '').startswith('btn-tab_'):
+                if item.get('name', '').startswith('btn-') and 'tab_' in item.get('name', ''):
                     buttons.append(item)
                 for child in item.get('scene', {}).get('items', []): collect(child)
             for item in emitted['axvg']['scene']['items']: collect(item)

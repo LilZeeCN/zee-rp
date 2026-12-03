@@ -175,6 +175,8 @@ export function lintNativeInteractions(owners, variables, version) {
     map.get(key).push(location);
   };
   const names = variables.map(v => v.name);
+  const globalVarsByLower = new Map(variables.map(v => [v.name.toLowerCase(), v.name]));
+  const exprChunkRe = /\[\[((?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^"'\]]|\](?!\]))*)\]\]/g;
   for (const owner of owners) {
     const { interactions, ...target } = owner;
     for (const ix of interactions) {
@@ -192,6 +194,17 @@ export function lintNativeInteractions(owners, variables, version) {
           for (const name of usage.reads) mark(reads, name, place);
           for (const name of usage.writes) mark(writes, name, place);
           for (const item of usage.expressions) {
+            const bindingAliases = new Set(Object.keys(item.bindings ?? {}).map(k => k.toLowerCase()));
+            for (const { 1: body } of String(item.expression ?? '').matchAll(exprChunkRe)) {
+              const tokens = tokensOf(body);
+              tokens.forEach((token, idx) => {
+                const lower = token.toLowerCase();
+                if (!identifier.test(token) || tokens[idx - 1] === '.' || tokens[idx + 1] === '(') return;
+                if (!bindingAliases.has(lower) && !builtins.has(lower) && globalVarsByLower.has(lower)) {
+                  mark(reads, globalVarsByLower.get(lower), place);
+                }
+              });
+            }
             const found = lintExpression(item.expression, { variables: names, bindings: item.bindings, checkIdentifiers: true, version });
             diagnostics.push(...found.map(d => ({ ...place, ...d })));
           }

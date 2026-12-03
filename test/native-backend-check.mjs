@@ -342,13 +342,13 @@ test('native backend contracts: zero subprocesses, interactions, forms, and batc
     // Verify rp-read decodes BoundaryCondition + location/delta moves into structured rp1
     const captchaSummary = readRp(readFileSync(outRp));
     const widgets = captchaSummary.pages[0].widgets;
-    const byPrefix = p => widgets.find(w => w.name.startsWith(p));
-    const thumbDragAction = byPrefix('panel-thumb-').interactions.find(i => i.event === 'OnDrag').cases[0].actions[0];
+    const byPrefix = p => widgets.find(w => w.name === p || w.name.startsWith(p + '-'));
+    const thumbDragAction = byPrefix('panel-thumb').interactions.find(i => i.event === 'OnDrag').cases[0].actions[0];
     assert.equal(thumbDragAction.rp1?.type, 'move');
     assert.equal(thumbDragAction.rp1?.mode, 'drag-x');
     assert.ok(thumbDragAction.rp1?.bounds?.left, 'rp-read must decode BoundaryCondition left bound');
     assert.ok(thumbDragAction.rp1?.bounds?.right, 'rp-read must decode BoundaryCondition right bound');
-    const resetMove = byPrefix('panel-thumb-').interactions.find(i => i.event === 'OnDragDrop').cases.find(c => !c.conditionHash || c.actions.some(a => a.rp1?.mode === 'location'));
+    const resetMove = byPrefix('panel-thumb').interactions.find(i => i.event === 'OnDragDrop').cases.find(c => !c.conditionHash || c.actions.some(a => a.rp1?.mode === 'location'));
     assert.ok(resetMove, 'rp-read should decode location move rp1');
   });
   check('addInteractionsBatch + .baseline.json resolves logical widget IDs and keeps three zeros', () => {
@@ -372,8 +372,8 @@ test('native backend contracts: zero subprocesses, interactions, forms, and batc
       targets: { 'home/extra_btn': 'extra_btn-deadbeef', 'home/msg': 'msg-deadbeef' },
     }));
     const actualNames = readRp(readFileSync(outRp)).pages[0].widgets.map(w => w.name);
-    const realBtn = actualNames.find(n => n.startsWith('btn-extra_btn-'));
-    const realMsg = actualNames.find(n => n.startsWith('txt-msg-'));
+    const realBtn = actualNames.find(n => n === 'btn-extra_btn' || n.startsWith('btn-extra_btn-'));
+    const realMsg = actualNames.find(n => n === 'txt-msg' || n.startsWith('txt-msg-'));
     writeFileSync(`${outRp}.baseline.json`, JSON.stringify({
       targets: { 'home/extra_btn': realBtn, 'home/msg': realMsg },
     }));

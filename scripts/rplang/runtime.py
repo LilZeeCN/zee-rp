@@ -1,7 +1,7 @@
 import copy
 import math
 import re
-from .core import CHECK_KINDS, EVENTS, FORM_KINDS, OPTION_KINDS, TEXT_INPUT_KINDS, WIDGET_GEOM_ACCESSORS, eval_builtin_function, fail, fixed_decimal
+from .core import CHECK_KINDS, EVENTS, FORM_KINDS, OPTION_KINDS, TEXT_INPUT_KINDS, WIDGET_GEOM_ACCESSORS, _js_mod, _now_dt, eval_builtin_function, fail, fixed_decimal
 from .frontend import compile_language
 
 class ReferenceRuntime:
@@ -25,6 +25,7 @@ class ReferenceRuntime:
         self.execution_trace = []
         self.event_depth = 0
         self.time_ms = 0
+        self.closed = False
         self.panel_repeats = {}
         self.offsets = {}
         self.drag_origins = {}
@@ -58,6 +59,8 @@ class ReferenceRuntime:
                 "options": copy.deepcopy(node.get("options", [])),
                 "selectedIndices": copy.deepcopy(node.get("selectedIndices", [node.get("selectedIndex", 0)] if kind in OPTION_KINDS else [])),
             }
+        if name and kind in TEXT_INPUT_KINDS and "readOnly" in node:
+            self.widgets[name]["readOnly"] = bool(node["readOnly"])
         if name and kind == "input" and "maxLength" in node:
             self.widgets[name]["maxLength"] = node["maxLength"]
         if name and kind in OPTION_KINDS:
@@ -144,6 +147,40 @@ class ReferenceRuntime:
         kind = ast.get("kind")
         if kind == "literal":
             return ast["value"]
+        if kind == "global":
+            gname = ast["name"]
+            if gname == "PageName":
+                return self.pages_by_slug.get(self.current_page, {}).get("name", self.current_page)
+            if gname in ("DragX", "TotalDragX"):
+                return self.drag_delta[0]
+            if gname in ("DragY", "TotalDragY"):
+                return self.drag_delta[1]
+            if gname in ("Window.width", "Window.height"):
+                pg = self.pages_by_slug.get(self.current_page, {})
+                return pg.get("canvas", {}).get("w" if gname.endswith("width") else "h", 390 if gname.endswith("width") else 844)
+            dt = _now_dt(self.time_ms)
+            gmap = {
+                "Year": dt.year, "GenYear": dt.year, "Month": dt.month, "GenMonth": dt.month,
+                "Day": dt.day, "GenDay": dt.day, "Hours": dt.hour, "GenHours": dt.hour,
+                "Minutes": dt.minute, "GenMinutes": dt.minute, "Seconds": dt.second, "GenSeconds": dt.second,
+                "Time": f"{dt.hour:02d}:{dt.minute:02d}:{dt.second:02d}", "GenTime": f"{dt.hour:02d}:{dt.minute:02d}:{dt.second:02d}",
+            }
+            if gname in gmap:
+                return gmap[gname]
+            if gname.startswith("This.") and self.current_trigger in self.widgets:
+                prop = gname.split(".", 1)[1]
+                rx, ry, rw, rh = self._widget_rect(self.current_trigger)
+                if prop in ("x", "left"): return rx
+                if prop in ("y", "top"): return ry
+                if prop == "width": return rw
+                if prop == "height": return rh
+                if prop == "right": return rx + rw
+                if prop == "bottom": return ry + rh
+                if prop == "text": return self.widgets[self.current_trigger].get("text", "")
+                if prop == "name": return self.current_trigger
+                if prop == "rotation": return self.widgets[self.current_trigger].get("rotation", 0)
+                if prop == "opacity": return self.widgets[self.current_trigger].get("opacity", 100)
+            return 0 if ast.get("valueType") == "number" else ""
         if kind == "variable" or "variable" in ast:
             return self.variables.get(ast.get("name", ast.get("variable")), "")
         if kind == "widget":
@@ -188,6 +225,7 @@ class ReferenceRuntime:
             if op == "-": return l - r
             if op == "*": return l * r
             if op == "/": return (l / r) if r != 0 else 0
+            if op == "%": return _js_mod(l, r) if r != 0 else 0
             if op == "==": return l == r
             if op == "!=": return l != r
             if op == ">": return l > r
@@ -468,8 +506,24 @@ class ReferenceRuntime:
             self.focused_widget = target
         elif kind == "rotate" and target in self.widgets:
             widget = self.widgets[target]
-            angle = act.get("degree", 90)
+            raw_deg = act.get("degree", 90)
+            angle = self.eval_expr(raw_deg, row=row) if isinstance(raw_deg, dict) else raw_deg
             widget["rotation"] = angle if act.get("rotateType") == "location" else widget["rotation"] + angle
+        elif kind == "set-opacity" and target in self.widgets:
+            raw_op = act.get("opacity", 50)
+            op_val = self.eval_expr(raw_op, row=row) if isinstance(raw_op, dict) else raw_op
+            self.widgets[target]["opacity"] = max(0, min(100, float(op_val)))
+        elif kind in ("bring-to-front", "send-to-back") and target in self.widgets:
+            self.widgets[target]["zOrder"] = "front" if kind == "bring-to-front" else "back"
+        elif kind == "set-image" and target in self.widgets:
+            self.widgets[target]["image"] = act.get("image", "")
+        elif kind == "close-current":
+            self.closed = True
+        elif kind == "set-size" and target in self.widgets:
+            bx, by, bw, bh = self.base_rects.get(target, (0, 0, 0, 0))
+            nw = self.eval_expr(act["width"], row=row) if isinstance(act.get("width"), dict) else act.get("width", bw)
+            nh = self.eval_expr(act["height"], row=row) if isinstance(act.get("height"), dict) else act.get("height", bh)
+            self.base_rects[target] = (bx, by, nw, nh)
         elif kind == "link":
             dest_slug = self.pages_by_name.get(act.get("page"), act.get("page"))
             if dest_slug in self.pages_by_slug:

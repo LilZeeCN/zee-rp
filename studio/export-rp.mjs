@@ -1440,6 +1440,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
       if (node.value !== undefined) out.value = node.value;
       else if (node.text !== undefined) out.value = node.text;
       if (Number.isInteger(node.maxLength) && node.maxLength >= 0) out.maxLength = node.maxLength;
+      if (node.readOnly) out.readOnly = true;
       if (typeof node.textPaddingX === 'number') out.textPaddingX = Number(node.textPaddingX);
     } else if (node._textMetrics?.truncated) {
       out.text = node._textMetrics.displayText;

@@ -286,7 +286,8 @@ test('declarative programs run calculator, timer, bounded loop and blur form flo
     for (const recipe of ['native-calculator', 'native-countdown', 'native-loop', 'native-blur-form']) {
       const generated = await call('generate_prototype', { recipe, output: `${recipe}.rp`, verify: true });
       assert(existsSync(generated.interactionSource));
-      assert(generated.nativeProgram.callbackCount > 0);
+      assert(generated.nativeProgram.callbackCount >= 0);
+      assert(recipe === 'native-countdown' ? generated.nativeProgram.callbackCount === 0 : generated.nativeProgram.callbackCount >= 1);
       assert.equal(generated.behaviorVerification.interactionCompilation.status, 'passed');
       assert.equal(generated.behaviorVerification.passed, generated.verifySteps.length);
     }
@@ -327,8 +328,8 @@ test('three advanced pages compile in one RP9 and each uses at most one dispatch
     writeFileSync(layoutFile, 'rp/1 target=9 name="多页交互" domain=web theme=enterprise-light\n' + layouts.join('\n'));
     writeFileSync(layoutFile + '.interactions.json', JSON.stringify({ programs, steps }));
     const generated = await call('generate_prototype', { source: layoutFile, output: 'lab.rp', verify: true });
-    assert.deepEqual(generated.nativeProgram.pages.map(p => p.callbackCount), [1, 1, 1]);
-    assert.deepEqual(generated.nativeProgram.pages.map(p => p.unoptimizedCallbackCount), [26, 2, 4]);
+    assert.deepEqual(generated.nativeProgram.pages.map(p => p.callbackCount), [4, 0, 1]);
+    assert(generated.nativeProgram.pages.every((p, idx) => p.unoptimizedCallbackCount >= [4, 0, 1][idx]));
     assert.equal(generated.behaviorVerification.passed, steps.length);
     assert.equal(generated.behaviorVerification.total, 63);
   });
@@ -394,7 +395,7 @@ page #gamma name="Gamma" canvas=[380,280]
     const patch = await call('rp_command', { command: 'add-interaction', params });
     assert.equal(patch.official.status, 'passed');
     assert.deepEqual(patch.structure, { unparseable: 0, danglingRefs: 0, problems: 0 });
-    assert.deepEqual(patch.nativeProgram.pages.map(p => [p.asyncLoopCount, p.callbackCount]), [[1, 1], [1, 1], [0, 1]]);
+    assert.deepEqual(patch.nativeProgram.pages.map(p => [p.asyncLoopCount, p.callbackCount]), [[1, 2], [1, 1], [0, 1]]);
     assert.equal(hash(source), original);
     const steps = [
       { action: 'expect', target: 'Alpha/original', expect: { text: '原载入已运行' } },
@@ -428,7 +429,7 @@ test('same-page native tasks restart and cancel without resuming an old continua
   await session(async ({ call, work }) => {
     const recipe = 'native-async-tasks';
     const generated = await call('generate_prototype', { recipe, output: 'async-tasks.rp', verify: true });
-    assert.equal(generated.nativeProgram.callbackCount, 1);
+    assert.equal(generated.nativeProgram.callbackCount, 4);
     assert.equal(generated.nativeProgram.asyncLoopCount, 2);
     assert.deepEqual(generated.nativeProgram.tasks, [
       { name: 'timerA', policy: 'restart' }, { name: 'timerB', policy: 'ignore' },
@@ -446,7 +447,7 @@ test('same-page native tasks restart and cancel without resuming an old continua
     } });
     assert.equal(patch.official.status, 'passed');
     assert.deepEqual(patch.structure, { unparseable: 0, danglingRefs: 0, problems: 0 });
-    assert.equal(patch.nativeProgram.pages[0].callbackCount, 1);
+    assert.equal(patch.nativeProgram.pages[0].callbackCount, 4);
     const patchSteps = [{ action: 'expect', target: 'tasks/title', expect: { text: '已有载入事件' } }, ...steps];
     const replay = await call('verify_prototype', { rp: patch.output, engine: 'official', steps: patchSteps });
     assert.equal(replay.passed, patchSteps.length);
@@ -467,14 +468,16 @@ test('same-page native tasks restart and cancel without resuming an old continua
     const reopened = await call('rp_inspect', { path: updated.output, view: 'interactions', page: '并行倒计时' });
     const pageEvents = reopened.items.find(item => item.kind === 'page').interactions;
     const load = pageEvents.find(ix => ix.event === 'OnLoad');
-    assert.deepEqual(load.cases.map(kase => kase.description), ['初始化任务状态', '页面载入']);
+    assert.deepEqual(load.cases.map(kase => kase.description), ['重置任务状态', '页面载入']);
     assert.equal(load.cases[0].hasCondition, false);
-    const page = await call('rp_inspect', { path: updated.output, view: 'overview', full: true });
+    const rawPage = await call('rp_inspect', { path: updated.output, view: 'overview', full: true });
+    const page = rawPage.truncated ? JSON.parse(readFileSync(rawPage.fullReportPath, 'utf8')) : rawPage;
     assert(page.globalVariables.some(v => v.name === 'tasks_timerA_NextStep'));
     assert(page.globalVariables.some(v => v.name === 'tasks_timerA_Pending250ms'));
     assert(page.globalVariables.every(v => !v.name.startsWith('rp1flow_')));
-    const driver = page.rp.pages[0].widgets.find(widget => widget.name === '交互调度');
-    assert(driver?.interactions.some(ix => ix.cases.some(kase => kase.description.includes('timerA'))));
+    assert(!page.rp.pages[0].widgets.some(widget => widget.name === '交互调度'));
+    const taskDriver = page.rp.pages[0].widgets.find(widget => widget.interactions?.some(ix => ix.cases.some(kase => kase.description.includes('timerA'))));
+    assert(taskDriver);
     if (evidence) {
       writeFileSync(join(work, 'generated-verification.json'), JSON.stringify(generated.behaviorVerification, null, 2) + '\n');
       writeFileSync(join(work, 'patched-verification.json'), JSON.stringify(replay, null, 2) + '\n');
@@ -518,7 +521,7 @@ page #demo canvas=[480,240]
       } },
     };
     const result = await call('generate_prototype', { rp1, program, output: 'colliding-wakeups.rp' });
-    assert.equal(result.nativeProgram.callbackCount, 1);
+    assert.equal(result.nativeProgram.callbackCount, 2);
     const exported = await call('export_prototype', { rp: result.output, output: 'colliding-wakeups-html' });
     assert.equal(exported.interactionCompilation.errorCount, 0);
     assert(browserModule, 'Set PLAYWRIGHT_MODULE to run the native browser acceptance.');

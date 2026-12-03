@@ -155,8 +155,8 @@ test('rp/1 textarea, input multiline=true, and nested if/elif/else work end-to-e
     assert.equal(gen.status, 'completed', JSON.stringify(gen.diagnostics));
 
     const summary = readRp(readFileSync(rpOut));
-    const bioWidget = summary.pages[0].widgets.find(w => w.name?.includes('bio-'));
-    const notesWidget = summary.pages[0].widgets.find(w => w.name?.includes('notes-'));
+    const bioWidget = summary.pages[0].widgets.find(w => w.name?.includes('bio'));
+    const notesWidget = summary.pages[0].widgets.find(w => w.name?.includes('notes'));
     assert.equal(bioWidget?.type, 'TextArea');
     assert.equal(notesWidget?.type, 'TextArea');
 

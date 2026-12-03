@@ -121,7 +121,7 @@ def language_schema():
             return numeric
         if name in {"visible", "hidden", "showValue", "darkIsland", "showHomeIndicator"}:
             return {"type": "boolean"}
-        if name in {"checked", "selected", "disabled", "multiple", "multiline"}:
+        if name in {"checked", "selected", "disabled", "multiple", "multiline", "readOnly"}:
             return {"type": "boolean"}
         if name == "options":
             return array(nonempty, 1)
@@ -326,6 +326,26 @@ def language_schema():
             optional = {"window"}
         if kind == "raise-event":
             optional = {"event"}
+        if kind == "scroll-to":
+            props["direction"] = {"enum": ["horizontal", "vertical", "both"]}
+            props["duration"] = {"type": "number", "minimum": 0}
+            props["easing"] = {"enum": list(MOVE_EASINGS)}
+            optional = {"direction", "duration", "easing"}
+        if kind == "rotate":
+            props["degree"] = ref("value")
+            props["rotateType"] = {"enum": ["delta", "location"]}
+            props["clockwise"] = {"type": "boolean"}
+            props["duration"] = {"type": "number", "minimum": 0}
+            props["easing"] = {"enum": list(MOVE_EASINGS)}
+            props["anchor"] = text
+            optional = {"degree", "rotateType", "clockwise", "duration", "easing", "anchor"}
+        if kind == "set-opacity":
+            props["opacity"] = ref("value")
+            props["duration"] = {"type": "number", "minimum": 0}
+            props["easing"] = {"enum": list(MOVE_EASINGS)}
+            optional = {"duration", "easing"}
+        if kind == "set-image":
+            optional = {"mouseover", "mousedown", "selected", "disabled"}
         if kind == "set-size":
             props["width"] = ref("value")
             props["height"] = ref("value")

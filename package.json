@@ -1,6 +1,6 @@
 {
   "name": "zee-rp",
-  "version": "0.4.8",
+  "version": "0.4.9-rc.1",
   "private": false,
   "type": "module",
   "description": "AI-native engine and MCP server to read, surgically edit, and generate editable Axure (.rp) prototypes",
@@ -51,6 +51,8 @@
     "test:visual": "node --test test/native-visual-check.mjs",
     "test:acceptance": "node scripts/py.mjs test/rp-acceptance-check.py && node --test test/native-acceptance-check.mjs",
     "test:architecture": "node scripts/py.mjs test/rp-architecture-upgrades-check.py && node scripts/py.mjs test/rp-audit-gaps-check.py && node --test test/rp-audit-native-check.mjs",
+    "release:candidate": "node scripts/release-candidate.mjs",
+    "test:native-idiomatic": "node scripts/py.mjs -B test/native-idiomatic-capabilities-check.py",
     "pack:source": "node scripts/pack-release.mjs",
     "test:scopes": "node --test test/scoped-interactions-check.mjs",
     "test:mcp-export": "node --test test/mcp-export-check.mjs",
@@ -253,6 +255,7 @@
     "references/mcp-prototype.md",
     "references/mobile-layout.md",
     "references/native-acceptance.md",
+    "references/native-capability-matrix.md",
     "references/official-serialization.md",
     "references/proto-spec.md",
     "references/repeaters.md",
@@ -313,6 +316,7 @@
     "scripts/native-repeater.mjs",
     "scripts/native-scene.mjs",
     "scripts/pack-release.mjs",
+    "scripts/release-candidate.mjs",
     "scripts/parse-payload.mjs",
     "scripts/patch-link-window.mjs",
     "scripts/patch-string.mjs",
@@ -762,7 +766,8 @@
     "test/verify-observability-check.mjs",
     "scripts/rplang/functions.json",
     "scripts/rplang/capabilities.py",
-    "test/discoverability-gate-f-check.mjs"
+    "test/discoverability-gate-f-check.mjs",
+    "test/native-idiomatic-capabilities-check.py"
   ],
   "repository": {
     "type": "git",

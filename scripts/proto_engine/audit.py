@@ -6,7 +6,7 @@ import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, RADIUS_TOKENS, SPACING_TOKENS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from .fonts import KINSOKU_HEAD, KINSOKU_TAIL, _measure_line_with_fallbacks, describe_unrenderable_glyphs, is_glyph_renderable_in_pingfang, load_fallback_font, load_font, resolve_glyph_font_path, wrap_text
-from .tokens import hex_to_rgba_tuple, parse_padding
+from .tokens import blend_hex_over_rgb, contrast_ratio_rgb, hex_to_rgba_tuple, parse_padding
 
 # -------------------- 4. MULTI-VIEW RENDERER & QUANTITATIVE AUDITOR --------------------
 def render_flat_children_png(w, h, bg_hex, flat_children, include_modal=False, scale=1):
@@ -329,14 +329,14 @@ def count_axvg_group_coverage(axvg_doc):
     }
 
 
-def ensure_unique_names(root_node, scope_prefix=""):
+def ensure_unique_names(root_node, scope_prefix="", skip_legacy_prefix=False):
     """递归检查并自动修复节点树中的重名元件，确保单页/单状态内 0 重名。"""
     seen = {}
 
     def visit(n):
         nm = str(n.get("name") or "").strip()
         if nm:
-            if scope_prefix and not nm.startswith(scope_prefix) and nm in ("view-time", "status-time", "nav-title", "btn-back"):
+            if not skip_legacy_prefix and scope_prefix and not nm.startswith(scope_prefix) and nm in ("view-time", "status-time", "nav-title", "btn-back"):
                 nm = f"{scope_prefix}-{nm}"
                 n["name"] = nm
             cnt = seen.get(nm, 0) + 1
@@ -396,6 +396,63 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
             if _x1 > _x0 and _y1 > _y0 and ((_x1 - _x0) * (_y1 - _y0)) / _area > 0.5:
                 _occluded.append(f"{_ch.get('name') or _ch.get('id')} 被后声明的 {_other.get('name') or _other.get('id')} 遮挡 {int(round(((_x1-_x0)*(_y1-_y0))/_area*100))}%")
                 break
+
+    # 对比度审计：检查实际文本与输入框回显文本在合成底色上的 WCAG 2.1 可读性，拦截隐形文字
+    invisible_text_count = 0
+    low_contrast_warnings = []
+    contrast_failures = []
+    for _idx, _ch in enumerate(flat):
+        if _ch.get("_whenHiddenPreview") or _ch.get("_explicitHidden") or _ch.get("visible") is False or _ch.get("disabled"):
+            continue
+        _vis_txt = _ch.get("text") if _ch.get("text") is not None else _ch.get("previewText")
+        if _vis_txt is None or not str(_vis_txt).strip():
+            continue
+        if str(_ch.get("name", "")).endswith("-x") and str(_vis_txt).strip() == "×":
+            continue
+        _fg_hex = _ch.get("color")
+        if not _fg_hex or not isinstance(_fg_hex, str) or not _fg_hex.strip().startswith("#"):
+            continue
+        _cx = float(_ch.get("x", 0)) + float(_ch.get("w", 0)) * 0.5
+        _cy = float(_ch.get("y", 0)) + float(_ch.get("h", 0)) * 0.5
+        _bg_rgb = (255, 255, 255)
+        for _prev in flat[:_idx]:
+            if _prev.get("_whenHiddenPreview") or _prev.get("_explicitHidden") or _prev.get("visible") is False:
+                continue
+            _pf = _prev.get("fill")
+            if not _pf or not isinstance(_pf, str) or not _pf.strip().startswith("#"):
+                continue
+            _px, _py, _pw, _ph = float(_prev.get("x", 0)), float(_prev.get("y", 0)), float(_prev.get("w", 0)), float(_prev.get("h", 0))
+            if _px <= _cx <= _px + _pw and _py <= _cy <= _py + _ph:
+                _bg_rgb = blend_hex_over_rgb(_pf, _bg_rgb, float(_prev.get("opacity", 1.0)))
+        _own_fill = _ch.get("fill")
+        if _own_fill and isinstance(_own_fill, str) and _own_fill.strip().startswith("#"):
+            _bg_rgb = blend_hex_over_rgb(_own_fill, _bg_rgb, float(_ch.get("opacity", 1.0)))
+        _fg_rgb = blend_hex_over_rgb(_fg_hex, _bg_rgb, float(_ch.get("opacity", 1.0)))
+        _ratio = contrast_ratio_rgb(_fg_rgb, _bg_rgb)
+        _bg_eff = f"#{_bg_rgb[0]:02X}{_bg_rgb[1]:02X}{_bg_rgb[2]:02X}"
+        _min_visible = 1.4 if (_ch.get("isNativeInputBg") and _ch.get("text") is None and _ratio >= 1.4) else (2.0 if _ch.get("isNativeInputBg") else 1.5)
+        _enforce_contrast = (compile_plan.get("language") == "rp/1") or bool(_ch.get("isNativeInputBg"))
+        if _ratio < _min_visible and _enforce_contrast:
+            invisible_text_count += 1
+            contrast_failures.append({
+                "gate": "no_invisible_text",
+                "code": "E_INVISIBLE_TEXT_CONTRAST",
+                "severity": "structural",
+                "widget": _ch.get("name", ""),
+                "text": str(_vis_txt)[:60],
+                "fgHex": _fg_hex,
+                "bgHex": _bg_eff,
+                "contrastRatio": round(_ratio, 2),
+                "detail": f"控件「{_ch.get('name', '')}」文字色 {_fg_hex} 与合成底色 {_bg_eff} 对比度仅 {_ratio:.2f}:1（< {_min_visible}:1，几乎不可见）",
+                "suggestion": "请显式调整控件 text color 或 fill（若位于深色卡片内的输入框，请设置 fill 为深色/transparent）",
+            })
+        elif _ratio < 3.0 and not (_ch.get("isNativeInputBg") and _ch.get("text") is None):
+            low_contrast_warnings.append({
+                "widget": _ch.get("name", ""),
+                "fgHex": _fg_hex,
+                "bgHex": _bg_eff,
+                "contrastRatio": round(_ratio, 2),
+            })
     dev_info = emitted_preview.get("device")
     canvas_w = dev_info["w"] if dev_info else root_node["_w"]
     canvas_h = dev_info["h"] if dev_info else root_node["_h"]
@@ -944,6 +1001,8 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
         "group_coverage_pct": struct_stats["groupCoveragePct"] if group_applicable else None,
         "four_state_coverage_pct": four_state_coverage_pct,
         "interaction_dangling_targets": dangling_targets,
+        "invisible_text_count": invisible_text_count,
+        "low_contrast_count": len(low_contrast_warnings),
     }
     raw_weights = {
         "canvas_area": canvas_area,
@@ -969,6 +1028,7 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
                          "widget": child.get("name"), "expected": child["_expectedTextAlignment"],
                          "actual": native_alignment.get(child.get("name")),
                          "detail": "按钮原生文字必须垂直居中，与填充色及激活状态无关"})
+    failures.extend(contrast_failures)
     # 给每条明细补 pageName（由调用方注入或留空）
     for _f in failures:
         if not _f.get("page"):
@@ -986,6 +1046,7 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
         "semantic_naming_ok": not struct_stats["totalNodes"] or struct_stats["semanticNamingPct"] >= 90.0,
         "group_coverage_ok": not group_applicable or struct_stats["groupCoveragePct"] >= 80.0,
         "interaction_targets_ok": dangling_targets == 0,
+        "no_invisible_text": invisible_text_count == 0,
     }
     whitespace_applicable = compile_plan.get("auditScope") != "container-local" and bool(detected_layouts & flow_layouts)
     aesthetic_gates = {
@@ -1070,7 +1131,7 @@ def summarize_scene_audits(scenes, strict_audit=False):
         warnings.extend(f"[{scene['id']}] {warning}" for warning in audit.get("warnings", []))
     sum_keys = ("text_overlap_count", "text_clip_count", "missing_glyph_count", "kinsoku_violation_count",
                 "container_overflow_count", "box_overlap_count", "declared_position_mismatch_count",
-                "duplicate_name_count", "interaction_dangling_targets")
+                "duplicate_name_count", "interaction_dangling_targets", "invisible_text_count")
     metrics = {key: sum(int(a["metrics"].get(key, 0) or 0) for a in audits) for key in sum_keys}
     weights = {key: sum((a.get("_weights") or {}).get(key, 0) for a in audits)
                for key in ("canvas_area", "fg_pixels", "spacing_passed", "spacing_total", "font_passed", "font_total",

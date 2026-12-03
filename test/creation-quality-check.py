@@ -70,7 +70,7 @@ def runtime_strings():
     spec["variables"]["ids"] = {"type": "text", "value": "|aa||a||中文|"}
     result = simulate_spec(spec, [{"target": "home/remove"}])
     assert result["final"]["variables"]["ids"] == "|aa||中文|"
-    status = next(v for k, v in result["final"]["widgets"].items() if k.startswith("txt-status-"))
+    status = next(v for k, v in result["final"]["widgets"].items() if k == "txt-status" or k.startswith("txt-status-"))
     assert status["text"] == "false"
     bad = copy.deepcopy(spec)
     bad["pages"][0]["root"]["children"][0]["text"] = {"fn": "contains", "args": [1, "a"]}

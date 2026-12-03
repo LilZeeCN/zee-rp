@@ -23,7 +23,7 @@ test('native master references and adaptive style widths survive proto generate'
       for (const o of g.objects.values()) {
         if (o.className === 'Axure:DiagramObject:ReferenceDiagramObject') refs++;
         const name = field(field(o.body ?? {}, 'name-block') ?? {}, 'text')?.text;
-        if (name?.startsWith('txt-p1_title-')) {
+        if (name === 'txt-p1_title' || name?.startsWith('txt-p1_title-')) {
           for (const a of field(o.body, 'AdaptiveStyles')?.items ?? []) {
             if (a.tag !== 3) continue;
             const st = g.objects.get(a.value);

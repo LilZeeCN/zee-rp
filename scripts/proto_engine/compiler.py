@@ -809,7 +809,7 @@ KNOWN_NODE_PROPS = {
     "columnGap", "rowGap", "align", "justify", "equalHeight", "fill", "stroke", "color",
     "radius", "isGroup", "bgName", "isModal", "children", "text", "content", "fontSize", "fontFamily",
     "size", "fontWeight", "weight", "lineHeight", "lineGap", "maxLines", "variant",
-    "placeholder", "value", "native", "maxLength", "textPaddingX", "caption", "src", "image", "file",
+    "placeholder", "value", "native", "maxLength", "readOnly", "textPaddingX", "caption", "src", "image", "file",
     "states", "root", "tree", "title", "titleAlign", "subtitle", "leftIcon", "leftText",
     "backName", "rightText", "rightName", "buttonText", "headerTitle", "headerRight",
     "emptyHint", "shareText", "claimText", "items", "activeIndex", "cards", "cardHeight",
@@ -971,6 +971,8 @@ def _expand_declarative_tree_core(node, prefix="p1"):
         out_form.setdefault("h", 120 if ntype == "listbox" else (96 if ntype == "textarea" else 36))
         out_form.setdefault("w", 240 if ntype in ("input", "textarea", "combobox", "listbox") else 160)
         if ntype in ("input", "textarea", "combobox", "listbox"):
+            out_form["_implicitFill"] = "fill" not in node
+            out_form["_implicitStroke"] = "stroke" not in node
             out_form.setdefault("fill", "$surface")
             out_form.setdefault("stroke", "$line")
             out_form.setdefault("strokeWidth", 1)
@@ -994,8 +996,10 @@ def _expand_declarative_tree_core(node, prefix="p1"):
                 "fill": node.get("fill", "$surface-2"),
                 "stroke": node.get("stroke", "$line-strong"),
                 "radius": snap_token(node.get("radius", 6), RADIUS_TOKENS),
+                "_implicitFill": "fill" not in node,
+                "_implicitStroke": "stroke" not in node,
             }
-            for key in ("fontFamily", "fontSize", "size", "fontWeight", "weight", "color", "align", "textPaddingX", "rotation", "x", "y", "right", "bottom", "anchor", "maxLength"):
+            for key in ("fontFamily", "fontSize", "size", "fontWeight", "weight", "color", "align", "textPaddingX", "strokeWidth", "rotation", "x", "y", "right", "bottom", "anchor", "maxLength", "readOnly"):
                 if key in node:
                     out_ni[key] = node[key]
             if "flex" in node:
@@ -2111,7 +2115,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                                      _heal_property_changes(before_heal, p_spec["root"], f"/pages/{idx}/root"))
 
         root_main = expand_declarative_tree(copy.deepcopy(p_spec["root"]), prefix=p_slug)
-        ensure_unique_names(root_main, scope_prefix=p_slug)
+        ensure_unique_names(root_main, scope_prefix=p_slug, skip_legacy_prefix=bool(language_ir))
         measure_node(root_main, base_dir=base_dir, available_w=cw)
         layout_node(root_main, 0, 0, cw, ch)
         em_main = emit_tree_to_axvg(root_main, theme_dict, include_dynamic_panel_placeholders=False, base_dir=base_dir)
@@ -2119,7 +2123,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             em_main = compose_device_shell(em_main, p_slug, shell_name=dev_shell)
 
         root_prev = expand_declarative_tree(copy.deepcopy(p_spec["root"]), prefix=p_slug)
-        ensure_unique_names(root_prev, scope_prefix=p_slug)
+        ensure_unique_names(root_prev, scope_prefix=p_slug, skip_legacy_prefix=bool(language_ir))
         measure_node(root_prev, base_dir=base_dir, available_w=cw)
         layout_node(root_prev, 0, 0, cw, ch)
         em_prev = emit_tree_to_axvg(root_prev, theme_dict, include_dynamic_panel_placeholders=True, base_dir=base_dir)
@@ -2212,7 +2216,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                 stage_tree.pop("isModal", None)
                 stage_tree.pop("x", None)
                 stage_tree.pop("y", None)
-            ensure_unique_names(stage_tree, scope_prefix=tag)
+            ensure_unique_names(stage_tree, scope_prefix=tag, skip_legacy_prefix=bool(language_ir))
             sw, sh = int(stage_canvas["w"]), int(stage_canvas["h"])
             measure_node(stage_tree, base_dir=base_dir, available_w=sw)
             layout_node(stage_tree, 0, 0, sw, sh)
@@ -2489,7 +2493,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         "text_overlap_count", "text_clip_count", "missing_glyph_count",
         "kinsoku_violation_count", "container_overflow_count", "box_overlap_count",
         "declared_position_mismatch_count",
-        "duplicate_name_count", "interaction_dangling_targets",
+        "duplicate_name_count", "interaction_dangling_targets", "invisible_text_count",
     )
     agg_metrics = {}
     for _k in _SUM_KEYS:

@@ -15,8 +15,26 @@ from rp_dsl import spec_to_dsl, preserve_rp1_comments
 SCRIPT_DIR = Path(__file__).resolve().parent
 RP_READ_MJS = SCRIPT_DIR / "rp-read.mjs"
 
-INTERNAL_VAR_RE = re.compile(r"^(OnLoadVariable|rp1_agg_.+|rp1_caller_\d+|rp1_bop_.+|__rp_.+|.+_filter_idx)$", re.IGNORECASE)
+INTERNAL_VAR_RE = re.compile(r"^(OnLoadVariable|rp1_agg_.+|rp1_caller_\d+|rp1_bop_.+|__rp_.+|.+_filter_idx|branch_flag_\d+)$", re.IGNORECASE)
 HASH_SUFFIX_RE = re.compile(r"^(?:txt|btn|badge|inp|radio|check|combo|list|chk|rad|sel|cmb|lst|txa|cb|rb|grp|card|panel|rep|div|line|img)-(.+)-[0-9a-f]{12}$")
+
+
+def _is_structural_wrapper_name(name):
+    if not name:
+        return True
+    if name.startswith(("frame-", "bg-", "rep-")):
+        return True
+    return bool(re.search(r"(?:（画板层）|_画板底板|_底板|_外框|_容器|_槽位)(?:_\d+)?$", name))
+
+
+def _wrapper_name_candidates(base):
+    return (
+        f"bg-{base}",
+        f"bg-box-{base}",
+        f"{base}_底板",
+        f"{base}_外框",
+        f"{base}_画板底板",
+    )
 
 SUPPORTED_EVENT_MAP = {
     "OnClick": "click",
@@ -202,19 +220,30 @@ def _lift_human_action_ex(act, name_to_logical, page_name_to_slug=None):
         return None, f"Unrecognized set-variable syntax: {human}"
 
     if atype in ("set-rich-text", "set-rich-text-from-variable", "setText", "set-text"):
-        m_var = re.search(r"设置富文本\s+(.+?)\s*=\s*全局变量\s+([A-Za-z_][A-Za-z0-9_-]*)$", human)
+        m_var = re.search(r"(?:设置文本|设置富文本)\s+(.+?)\s*=\s*全局变量\s+([A-Za-z_][A-Za-z0-9_-]*)$", human)
         if m_var:
             target_native, var_name = m_var.group(1).strip(), m_var.group(2).strip()
             if INTERNAL_VAR_RE.match(var_name):
                 return None, None
             target_id = name_to_logical.get(target_native, _logical_id_from_native_name(target_native))
             return {"type": "set-text", "target": target_id, "text": f"${{{var_name}}}"}, None
+        scope_note = ""
+        human_main = human
+        m_scope = re.search(r"^(.*?\")（([^）]+)）$", human, re.DOTALL)
+        if m_scope:
+            human_main, scope_note = m_scope.group(1), m_scope.group(2)
         m = (
-            re.search(r"设置富文本\s+(.+?)\s*=\s*\"(.*)\"$", human, re.DOTALL)
-            or re.search(r"Set text on\s+(\S+)\s+equal to\s+\"(.*)\"$", human, re.IGNORECASE | re.DOTALL)
+            re.search(r"(?:设置文本|设置富文本)\s+(.+?)\s*=\s*\"(.*)\"$", human_main, re.DOTALL)
+            or re.search(r"Set text on\s+(\S+)\s+equal to\s+\"(.*)\"$", human_main, re.IGNORECASE | re.DOTALL)
         )
         if m:
             target_native, raw_txt = m.group(1).strip(), _unescape_lifted_string(m.group(2))
+            if scope_note and isinstance(raw_txt, str):
+                for binding in scope_note.split("，"):
+                    if "=" in binding:
+                        al, src = [p.strip() for p in binding.split("=", 1)]
+                        if al and src:
+                            raw_txt = re.sub(rf"\b{re.escape(al)}\b", src, raw_txt)
             if isinstance(raw_txt, str) and raw_txt.strip().startswith("[[") and raw_txt.strip().endswith("]]"):
                 norm_expr, err_reason = _normalize_lifted_expr(raw_txt, name_to_logical)
                 if err_reason:
@@ -455,7 +484,7 @@ def decompile_rp(rp_path_or_dict):
             entries = []
             for w_idx, widget in enumerate(widgets):
                 name = str(widget.get("name") or "")
-                if not name or name.startswith(("frame-", "bg-", "rep-")) or widget.get("type") in ("Layer", "Repeater"):
+                if _is_structural_wrapper_name(name) or widget.get("type") in ("Layer", "Repeater"):
                     continue
                 if widget.get("type") == "DynamicPanel" and not widget.get("panel"):
                     unsupported.append({"kind": "unsupported-panel", "widgetName": name,
@@ -536,6 +565,8 @@ def decompile_rp(rp_path_or_dict):
                 node["value"] = str(w.get("text") or "")
                 if kind == "input" and type(w.get("maxLength")) is int and w["maxLength"] < 2147483647:
                     node["maxLength"] = w["maxLength"]
+                if w.get("readOnly") is True:
+                    node["readOnly"] = True
             elif kind in ("checkbox", "radio"):
                 node["text"] = str(w.get("text") or lid)
                 node["checked"] = bool(vp.get("checked", w.get("checked", False)))
@@ -777,6 +808,7 @@ def _collect_rp_widgets(rp_data, visual_props=None, rec_remap=None):
                 "className": w.get("className") or "",
                 "text": w.get("text"),
                 "maxLength": w.get("maxLength"),
+                "readOnly": w.get("readOnly"),
                 "x": vp.get("x", w.get("x")),
                 "y": vp.get("y", w.get("y")),
                 "w": vp.get("w", w.get("w")),
@@ -824,6 +856,7 @@ def _collect_rp_widgets(rp_data, visual_props=None, rec_remap=None):
             "className": cw.get("className") or "",
             "text": cw.get("text"),
             "maxLength": cw.get("maxLength"),
+            "readOnly": cw.get("readOnly"),
             "x": vp.get("x", cw.get("x")),
             "y": vp.get("y", cw.get("y")),
             "w": vp.get("w", cw.get("w")),
@@ -906,7 +939,7 @@ def _map_base_widgets_to_symbols(base_widgets, base_ir, lowered_spec, baseline_m
                 if bw["name"] == ename and bw["key"] not in wkey_to_sym:
                     wkey_to_sym[bw["key"]] = s
                     matched_sym_ids.add(s["id"])
-                elif bw["name"] in (f"bg-{ename}", f"bg-box-{ename}") and bw["key"] not in wkey_to_bg_sym:
+                elif bw["name"] in _wrapper_name_candidates(ename) and bw["key"] not in wkey_to_bg_sym:
                     wkey_to_bg_sym[bw["key"]] = s
         # 2. Display name match in preorder per page (handles duplicate display names on same/different pages)
         unmatched_syms = [s for s in page_syms if s["id"] not in matched_sym_ids]
@@ -919,7 +952,7 @@ def _map_base_widgets_to_symbols(base_widgets, base_ir, lowered_spec, baseline_m
             for s, bw in zip(s_list, cand_bws):
                 wkey_to_sym[bw["key"]] = s
                 matched_sym_ids.add(s["id"])
-            bg_bws = [bw for bw in page_bws if bw["name"] in (f"bg-{dname}", f"bg-box-{dname}") and bw["key"] not in wkey_to_bg_sym]
+            bg_bws = [bw for bw in page_bws if bw["name"] in _wrapper_name_candidates(dname) and bw["key"] not in wkey_to_bg_sym]
             for s, bw in zip(s_list, bg_bws):
                 wkey_to_bg_sym[bw["key"]] = s
 
@@ -1226,7 +1259,7 @@ def _apply_prop_to_target(target, sym, prop, new_val, old_val=None, coordinate_s
             computed_coord = int(round(float(new_val) - offset))
         ast_node[prop] = computed_coord
         return {"id": sym["id"], "property": prop, "oldValue": old_val, "newValue": computed_coord}
-    if prop in ("w", "h", "fill", "stroke", "color", "radius", "rotation", "checked", "group", "options", "selectedIndex", "selectedIndices", "multiple", "maxLength"):
+    if prop in ("w", "h", "fill", "stroke", "color", "radius", "rotation", "checked", "group", "options", "selectedIndex", "selectedIndices", "multiple", "maxLength", "readOnly"):
         if prop in ("w", "h", "radius") and isinstance(new_val, (int, float)):
             val_norm = int(round(float(new_val)))
         elif prop == "rotation" and isinstance(new_val, (int, float)):
@@ -1281,7 +1314,7 @@ def _lift_rp_into_trace_spec(base_spec, base_rp, gui_rp, base_vis, gui_vis, gui_
         wname = gw.get("name") or ""
         bw = base_widgets.get(wkey)
         if bw is None:
-            if wname == frame.get("name") or wname.startswith(("frame-", "bg-")):
+            if wname == frame.get("name") or _is_structural_wrapper_name(wname):
                 continue
             gx = int(round(float(gw.get("x") or 0)))
             gy = int(round(float(gw.get("y") or 0)))
@@ -1594,7 +1627,7 @@ def lift_rp_into_spec(base_spec, base_rp_path_or_dict, gui_rp_path_or_dict=None,
         page_nmap = per_page_name_to_logical.get(p_idx, {})
 
         if bw is None:
-            if wname.startswith(("frame-", "bg-", "rep-")) or gw.get("type") == "Layer":
+            if _is_structural_wrapper_name(wname) or gw.get("type") == "Layer":
                 continue
             if gw.get("type") in ("DynamicPanel", "Repeater", "ImageBox"):
                 unsupported_native_changes.append({
@@ -1672,6 +1705,8 @@ def lift_rp_into_spec(base_spec, base_rp_path_or_dict, gui_rp_path_or_dict=None,
                 new_item["value"] = str(gw.get("text") or "")
                 if kind == "input" and type(gw.get("maxLength")) is int and gw["maxLength"] < 2147483647:
                     new_item["maxLength"] = gw["maxLength"]
+                if gw.get("readOnly") is True:
+                    new_item["readOnly"] = True
             elif kind in ("checkbox", "radio"):
                 new_item["text"] = str(gw.get("text") if gw.get("text") is not None else lid)
                 new_item["checked"] = bool(gw.get("checked", False))
@@ -1778,7 +1813,7 @@ def lift_rp_into_spec(base_spec, base_rp_path_or_dict, gui_rp_path_or_dict=None,
                         if isinstance(res, dict) and res.get("isComponentInstance"):
                             lifted_component_instances.append(res)
 
-        for vprop in ("fill", "stroke", "color", "radius", "rotation", "checked", "group", "options", "selectedIndex", "selectedIndices", "multiple", "maxLength"):
+        for vprop in ("fill", "stroke", "color", "radius", "rotation", "checked", "group", "options", "selectedIndex", "selectedIndices", "multiple", "maxLength", "readOnly"):
             g_val = gw.get(vprop)
             b_val = bw.get(vprop)
             if vprop == "rotation":
@@ -1910,7 +1945,7 @@ def _compute_source_prop_deltas(base_spec, new_spec):
         nt = _resolve_ast_target(new_spec, new_syms[sid], new_uses)
         bn = base_nodes.get(base_syms[sid]["name"], {})
         nn = new_nodes.get(new_syms[sid]["name"], {})
-        for prop in ("text", "value", "name", "x", "y", "w", "h", "fill", "stroke", "color", "radius", "rotation", "checked", "group", "options", "selectedIndex", "selectedIndices", "multiple", "maxLength", "on"):
+        for prop in ("text", "value", "name", "x", "y", "w", "h", "fill", "stroke", "color", "radius", "rotation", "checked", "group", "options", "selectedIndex", "selectedIndices", "multiple", "maxLength", "readOnly", "on"):
             bval = _extract_node_prop(bt, prop) if bt else None
             nval = _extract_node_prop(nt, prop) if nt else None
             # Source pointers address the original AST, not the lowered tree.

@@ -47,7 +47,7 @@ try {
   const text = value => frame.getByText(value, { exact: true }).filter({ visible: true });
   if (scenario === 'task-wakeup-order') {
     await page.goto(target('start.html'));
-    const status = frame.locator('[data-label^="txt-status-"]').filter({ visible: true });
+    const status = frame.locator('[data-label="txt-status"], [data-label^="txt-status-"]').filter({ visible: true });
     await status.waitFor();
     await frame.locator('body').evaluate(() => {
       const NativeDate = window.Date;
@@ -188,7 +188,7 @@ try {
     assert.ok(expectedLength === 'x' || expectedLength === 'y');
     await page.goto(target('start.html'));
     await text('英语长难句训练').waitFor();
-    const panel = frame.locator('[data-label^="panel-resourcesPanel-"]');
+    const panel = frame.locator('[data-label="panel-resourcesPanel"], [data-label^="panel-resourcesPanel-"]');
     const before = await panel.boundingBox();
     const x = before.x + before.width * 0.5;
     const y = before.y + 30;
@@ -207,7 +207,7 @@ try {
   } else if (scenario === 'swipe') {
     await page.goto(target('start.html'));
     await text('英语长难句训练').waitFor();
-    const panel = frame.locator('[data-label^="panel-resourcesPanel-"]');
+    const panel = frame.locator('[data-label="panel-resourcesPanel"], [data-label^="panel-resourcesPanel-"]');
     const session = await page.context().newCDPSession(page);
     const swipe = async direction => {
       const rect = await panel.boundingBox();
@@ -262,7 +262,7 @@ try {
     assertions.push('restart resumes from the stopped state');
 
     for (const [name, axis] of [['horizontal', 'x'], ['vertical', 'y']]) {
-      const panel = frame.locator(`[data-label^="panel-${name}-"]`);
+      const panel = frame.locator(`[data-label="panel-${name}"], [data-label^="panel-${name}-"]`);
       const before = await panel.boundingBox();
       const x = before.x + before.width * 0.5, y = before.y + 28;
       await page.mouse.move(x, y);
@@ -278,7 +278,7 @@ try {
       assertions.push(`${name} drag is constrained and returns on release`);
     }
     for (const [name, limit] of [['limited', 7], ['styled', 3]]) {
-      const input = frame.locator(`[data-label^="inp-${name}-"] input`);
+      const input = frame.locator(`[data-label="inp-${name}"] input, [data-label^="inp-${name}-"] input`);
       assert.equal(await input.getAttribute('maxlength'), String(limit));
       await input.pressSequentially('0123456789');
       assert.equal(await input.inputValue(), '0123456789'.slice(0, limit));
@@ -291,7 +291,7 @@ try {
     const card = value => touchFrame.getByText(value, { exact: true }).filter({ visible: true });
     await touchPage.goto(target('start.html'));
     await card(cards[0]).waitFor();
-    const carousel = touchFrame.locator('[data-label^="panel-carousel-"]');
+    const carousel = touchFrame.locator('[data-label="panel-carousel"], [data-label^="panel-carousel-"]');
     const touch = await touchPage.context().newCDPSession(touchPage);
     for (const direction of [-1, 1]) {
       const rect = await carousel.boundingBox();

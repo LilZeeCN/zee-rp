@@ -239,17 +239,17 @@ test('RP9 native forms serialization & gesture fixture roundtrip', { skip: nativ
       assert.equal(native.counts.danglingRefs, 0);
       assert.equal(native.records.unparseable, 0);
       const widgets = native.pages[0].widgets;
-      const widgetByPrefix = prefix => widgets.find(item => item.name.startsWith(prefix));
+      const widgetByPrefix = prefix => widgets.find(item => item.name === prefix || item.name.startsWith(prefix + '-'));
       const gesture = (prefix, event) =>
         widgetByPrefix(prefix).interactions.find(ix => ix.event === event).cases[0].actions[0].rp1;
-      assert.equal(gesture('panel-carousel-', 'OnSwipeLeft').mode, 'next');
-      assert.equal(gesture('panel-carousel-', 'OnSwipeRight').enterAnimation, 'slideRight');
-      assert.equal(gesture('btn-start-', 'OnClick').repeatInterval, 450);
-      assert.equal(gesture('btn-stop-', 'OnClick').mode, 'current');
-      assert.equal(gesture('panel-horizontal-', 'OnDrag').mode, 'drag-x');
-      assert.equal(gesture('panel-vertical-', 'OnDragDrop').mode, 'locationBeforeDrag');
-      assert.equal(widgetByPrefix('inp-limited-').maxLength, 7);
-      assert.equal(widgetByPrefix('inp-styled-').maxLength, 3);
+      assert.equal(gesture('panel-carousel', 'OnSwipeLeft').mode, 'next');
+      assert.equal(gesture('panel-carousel', 'OnSwipeRight').enterAnimation, 'slideRight');
+      assert.equal(gesture('btn-start', 'OnClick').repeatInterval, 450);
+      assert.equal(gesture('btn-stop', 'OnClick').mode, 'current');
+      assert.equal(gesture('panel-horizontal', 'OnDrag').mode, 'drag-x');
+      assert.equal(gesture('panel-vertical', 'OnDragDrop').mode, 'locationBeforeDrag');
+      assert.equal(widgetByPrefix('inp-limited').maxLength, 7);
+      assert.equal(widgetByPrefix('inp-styled').maxLength, 3);
       const lifted = join(work, 'gestures-lifted.rp1');
       run('node', ['scripts/proto.mjs', 'decompile', '--rp', nativePath, '--out', lifted]);
       const sourceText = readFileSync(lifted, 'utf8');

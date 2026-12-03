@@ -82,16 +82,16 @@ reject('cross-record data action',cross_record,'E_DATA_SCOPE')
 
 def values():
     source=fixture();lowered,ir=compile_language(source)
-    counter=next(n for n in lowered['pages'][0]['root']['children'] if n.get('name','').startswith('txt-counter-'))
+    counter=next(n for n in lowered['pages'][0]['root']['children'] if n.get('name')=='txt-counter' or n.get('name','').startswith('txt-counter-'))
     assert counter['text']=='操作计数：0' and counter['w']=='fill'
-    assert any(ix['trigger'].startswith('inp-newTitle-') for ix in lowered['pages'][0]['interactions'])
+    assert any(ix['trigger']=='inp-newTitle' or ix['trigger'].startswith('inp-newTitle-') for ix in lowered['pages'][0]['interactions'])
 check('initial bound geometry and input refresh',values)
 
 def conversions():
     for value, expected in [(12,'12'), ('12','12'), ('abc','0'), ('NaN','0'), ('0x10','16')]:
         source=fixture();node(source,'counter')['text']={'fn':'text','args':[{'fn':'number','args':[value]}]}
         lowered,_=compile_language(source)
-        counter=next(n for n in lowered['pages'][0]['root']['children'] if n.get('name','').startswith('txt-counter-'))
+        counter=next(n for n in lowered['pages'][0]['root']['children'] if n.get('name')=='txt-counter' or n.get('name','').startswith('txt-counter-'))
         assert counter['text']==expected,(value,counter['text'])
 check('initial number conversion accepts number and text',conversions)
 
@@ -112,7 +112,7 @@ check('component parameters inside runtime calls and arithmetic',component_runti
 def topology():
     source=fixture();node(source,'status')['text']={'widget':{'ref':'counter'}}
     lowered,_=compile_language(source)
-    status=next(n for n in lowered['pages'][0]['root']['children'] if n.get('name','').startswith('txt-status-'))
+    status=next(n for n in lowered['pages'][0]['root']['children'] if n.get('name')=='txt-status' or n.get('name','').startswith('txt-status-'))
     assert status['text']=='操作计数：0'
 check('forward binding topology',topology)
 

@@ -1,8 +1,10 @@
 import copy
+from datetime import datetime, timedelta, timezone
 import difflib
 import json
 import math
 from pathlib import Path
+import random as _py_random
 import re
 
 _FUNCTIONS_DATA = json.loads(Path(__file__).with_name("functions.json").read_text(encoding="utf-8"))
@@ -72,6 +74,75 @@ def _js_substr(text, start, length=None):
     return s[st:st + ln]
 
 
+_AXURE_WEEKDAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+_AXURE_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def _js_num(v):
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+def _js_mod(left, right):
+    rem = left - math.trunc(left / right) * right
+    return int(rem) if isinstance(left, int) and isinstance(right, int) else rem
+
+
+def _js_date_parse(text):
+    s = str(text or "").strip()
+    if not s:
+        return 0
+    m_date = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m_date:
+        dt = datetime(int(m_date.group(1)), int(m_date.group(2)), int(m_date.group(3)), tzinfo=timezone.utc)
+        return int(dt.timestamp() * 1000)
+    iso = s[:-1] + "+00:00" if s.endswith("Z") else s.replace("/", "-")
+    for fmt in (None, "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            dt = datetime.fromisoformat(iso) if fmt is None else datetime.strptime(iso, fmt)
+            if dt.tzinfo is None:
+                dt = dt.astimezone()
+            return int(dt.timestamp() * 1000)
+        except ValueError:
+            continue
+    return 0
+
+
+def _js_date_utc(args):
+    yr = int(args[0])
+    if 0 <= yr <= 99:
+        yr += 1900
+    mon0 = int(args[1])
+    yr += mon0 // 12
+    mon = (mon0 % 12) + 1
+    day = int(args[2]) if len(args) > 2 else 1
+    hr = int(args[3]) if len(args) > 3 else 0
+    mi = int(args[4]) if len(args) > 4 else 0
+    sec = int(args[5]) if len(args) > 5 else 0
+    ms = int(args[6]) if len(args) > 6 else 0
+    dt = datetime(yr, mon, 1, tzinfo=timezone.utc) + timedelta(days=day - 1, hours=hr, minutes=mi, seconds=sec, milliseconds=ms)
+    return int(dt.timestamp() * 1000)
+
+
+def _now_dt(time_ms):
+    if time_ms and time_ms > 100_000_000_000:
+        return datetime.fromtimestamp(time_ms / 1000.0).astimezone()
+    if time_ms:
+        return datetime.fromtimestamp(time_ms / 1000.0, tz=timezone.utc)
+    return datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+
+def _add_months(dt, months):
+    m0 = dt.month - 1 + int(months)
+    yr = dt.year + m0 // 12
+    mon = (m0 % 12) + 1
+    for d in range(dt.day, 0, -1):
+        try:
+            return dt.replace(year=yr, month=mon, day=d)
+        except ValueError:
+            continue
+    return dt
+
+
 def eval_builtin_function(fn, args, *, time_ms=0):
     if fn == "text":
         v = args[0]
@@ -95,6 +166,26 @@ def eval_builtin_function(fn, args, *, time_ms=0):
         return time_ms
     if fn == "contains":
         return str(args[1]) in str(args[0])
+    if fn == "indexOf":
+        s, sub = str(args[0]), str(args[1])
+        st = max(0, int(args[2])) if len(args) > 2 else 0
+        return s.find(sub, st)
+    if fn == "lastIndexOf":
+        s, sub = str(args[0]), str(args[1])
+        if len(args) > 2:
+            end_pos = max(0, int(args[2]) + len(sub))
+            return s.rfind(sub, 0, end_pos)
+        return s.rfind(sub)
+    if fn == "charAt":
+        s, idx = str(args[0]), int(args[1])
+        return s[idx] if 0 <= idx < len(s) else ""
+    if fn == "charCodeAt":
+        s, idx = str(args[0]), int(args[1])
+        return ord(s[idx]) if 0 <= idx < len(s) else 0
+    if fn == "startsWith":
+        return str(args[0]).startswith(str(args[1]))
+    if fn == "endsWith":
+        return str(args[0]).endswith(str(args[1]))
     if fn == "remove":
         return str(args[0]).replace(str(args[1]), "", 1)
     if fn == "replace":
@@ -110,8 +201,7 @@ def eval_builtin_function(fn, args, *, time_ms=0):
         cnt = int(args[1])
         return "" if cnt <= 0 else str(args[0])[-cnt:]
     if fn == "abs":
-        v = abs(args[0])
-        return int(v) if isinstance(v, float) and v.is_integer() else v
+        return _js_num(abs(args[0]))
     if fn == "round":
         return _js_round(args[0])
     if fn == "floor":
@@ -119,11 +209,72 @@ def eval_builtin_function(fn, args, *, time_ms=0):
     if fn == "ceil":
         return int(math.ceil(args[0]))
     if fn == "min":
-        v = min(args)
-        return int(v) if isinstance(v, float) and v.is_integer() else v
+        return _js_num(min(args))
     if fn == "max":
-        v = max(args)
-        return int(v) if isinstance(v, float) and v.is_integer() else v
+        return _js_num(max(args))
+    if fn == "random":
+        return _py_random.random()
+    if fn == "pow":
+        return _js_num(math.pow(args[0], args[1]))
+    if fn == "sqrt":
+        return _js_num(math.sqrt(args[0]))
+    if fn == "log":
+        return _js_num(math.log(args[0]))
+    if fn == "exp":
+        return _js_num(math.exp(args[0]))
+    if fn == "sin":
+        return _js_num(math.sin(args[0]))
+    if fn == "cos":
+        return _js_num(math.cos(args[0]))
+    if fn == "tan":
+        return _js_num(math.tan(args[0]))
+    if fn == "asin":
+        return _js_num(math.asin(args[0]))
+    if fn == "acos":
+        return _js_num(math.acos(args[0]))
+    if fn == "atan":
+        return _js_num(math.atan(args[0]))
+    if fn == "atan2":
+        return _js_num(math.atan2(args[0], args[1]))
+    if fn == "dateParse":
+        return _js_date_parse(args[0])
+    if fn == "dateUTC":
+        return _js_date_utc(args)
+    if fn.startswith("now"):
+        dt = _now_dt(time_ms)
+        if fn == "nowYear": return dt.year
+        if fn == "nowMonth": return dt.month
+        if fn == "nowDay": return dt.day
+        if fn == "nowWeekday": return (dt.weekday() + 1) % 7
+        if fn == "nowDayOfWeek": return _AXURE_WEEKDAYS[(dt.weekday() + 1) % 7]
+        if fn == "nowMonthName": return _AXURE_MONTHS[dt.month - 1]
+        if fn == "nowHours": return dt.hour
+        if fn == "nowMinutes": return dt.minute
+        if fn == "nowSeconds": return dt.second
+        if fn == "nowMilliseconds": return dt.microsecond // 1000
+        if fn == "nowTimezoneOffset":
+            off = dt.utcoffset()
+            return int(-off.total_seconds() // 60) if off is not None else 0
+        if fn == "nowISOString":
+            return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+        if fn == "nowLocaleDate":
+            return f"{dt.year}/{dt.month}/{dt.day}"
+        if fn == "nowLocaleTime":
+            return f"{dt.hour:02d}:{dt.minute:02d}:{dt.second:02d}"
+        if fn == "nowAddYears":
+            return int(_add_months(dt, int(args[0]) * 12).timestamp() * 1000)
+        if fn == "nowAddMonths":
+            return int(_add_months(dt, int(args[0])).timestamp() * 1000)
+        if fn == "nowAddDays":
+            return int((dt + timedelta(days=float(args[0]))).timestamp() * 1000)
+        if fn == "nowAddHours":
+            return int((dt + timedelta(hours=float(args[0]))).timestamp() * 1000)
+        if fn == "nowAddMinutes":
+            return int((dt + timedelta(minutes=float(args[0]))).timestamp() * 1000)
+        if fn == "nowAddSeconds":
+            return int((dt + timedelta(seconds=float(args[0]))).timestamp() * 1000)
+        if fn == "nowAddMs":
+            return int((dt + timedelta(milliseconds=float(args[0]))).timestamp() * 1000)
     if fn == "not":
         return not bool(args[0])
     if fn == "number":
@@ -424,8 +575,8 @@ NODE_PROPS = {
     "paragraph": TEXT | {"lineGap", "lineHeight", "maxLines", "padding", "fill", "stroke", "radius", "textPaddingX"} | STYLE_EXTRAS,
     "button": TEXT | {"variant", "fill", "stroke", "radius", "icon"} | STYLE_EXTRAS,
     "badge": TEXT | {"variant", "fill", "stroke", "radius", "icon"} | STYLE_EXTRAS,
-    "input": {"value", "placeholder", "maxLength", "multiline", "native", "fill", "stroke", "radius", "fontSize", "fontFamily", "size", "fontWeight", "weight", "color", "align", "textPaddingX"} | STYLE_EXTRAS,
-    "textarea": {"value", "placeholder", "native", "fill", "stroke", "radius", "fontSize", "fontFamily", "size", "fontWeight", "weight", "color", "align", "textPaddingX"} | STYLE_EXTRAS,
+    "input": {"value", "placeholder", "maxLength", "multiline", "readOnly", "native", "fill", "stroke", "radius", "fontSize", "fontFamily", "size", "fontWeight", "weight", "color", "align", "textPaddingX"} | STYLE_EXTRAS,
+    "textarea": {"value", "placeholder", "readOnly", "native", "fill", "stroke", "radius", "fontSize", "fontFamily", "size", "fontWeight", "weight", "color", "align", "textPaddingX"} | STYLE_EXTRAS,
     "divider": {"direction", "color", "fill", "opacity"},
     "image": {"src", "radius", "opacity", "shadow", "rotation"},
     "icon": {"icon", "color", "fill", "stroke", "radius", "strokeWidth"} | STYLE_EXTRAS,
@@ -436,6 +587,7 @@ NODE_PROPS = {
 }
 PANEL_GESTURES = {
     "swipeleft": "OnSwipeLeft", "swiperight": "OnSwipeRight",
+    "swipeup": "OnSwipeUp", "swipedown": "OnSwipeDown",
     "dragstart": "OnDragStart", "drag": "OnDrag", "dragdrop": "OnDragDrop",
 }
 PANEL_MODES = ("next", "previous", "current")
@@ -447,20 +599,70 @@ WIDGET_GEOM_ACCESSORS = ("x", "y", "left", "right", "top", "bottom", "width", "h
 BOUND_SIDES = ("left", "right", "top", "bottom")
 BOUND_OPS = (">", "<", ">=", "<=")
 
-EVENTS = {**PANEL_GESTURES,"click": "OnClick", "change": "OnTextChange", "load": "OnLoad",
-          "mouseover": "OnMouseOver", "mouseout": "OnMouseOut",
-          "focus": "OnFocus", "blur": "OnLostFocus",
-          "statechange": "OnPanelStateChange", "selectedchange": "OnSelectedChange", "selectionchange": "OnSelectionChange"}
+AXURE_GLOBALS = {
+    "year": ("Year", "number"), "month": ("Month", "number"), "monthname": ("MonthName", "text"),
+    "day": ("Day", "number"), "dayofweek": ("DayOfWeek", "text"),
+    "hours": ("Hours", "number"), "minutes": ("Minutes", "number"), "seconds": ("Seconds", "number"),
+    "time": ("Time", "text"),
+    "genyear": ("GenYear", "number"), "genmonth": ("GenMonth", "number"), "genmonthname": ("GenMonthName", "text"),
+    "genday": ("GenDay", "number"), "gendayofweek": ("GenDayOfWeek", "text"),
+    "genhours": ("GenHours", "number"), "genminutes": ("GenMinutes", "number"), "genseconds": ("GenSeconds", "number"),
+    "gentime": ("GenTime", "text"),
+    "pagename": ("PageName", "text"),
+    "window.width": ("Window.width", "number"), "window.height": ("Window.height", "number"),
+    "window.scrollx": ("Window.scrollX", "number"), "window.scrolly": ("Window.scrollY", "number"),
+    "cursor.x": ("Cursor.x", "number"), "cursor.y": ("Cursor.y", "number"),
+    "this.width": ("This.width", "number"), "this.height": ("This.height", "number"),
+    "this.x": ("This.x", "number"), "this.y": ("This.y", "number"),
+    "this.left": ("This.left", "number"), "this.top": ("This.top", "number"),
+    "this.right": ("This.right", "number"), "this.bottom": ("This.bottom", "number"),
+    "this.opacity": ("This.opacity", "number"), "this.rotation": ("This.rotation", "number"),
+    "this.name": ("This.name", "text"), "this.text": ("This.text", "text"),
+    "this.scrollx": ("This.scrollX", "number"), "this.scrolly": ("This.scrollY", "number"),
+    "dragx": ("DragX", "number"), "dragy": ("DragY", "number"),
+    "totaldragx": ("TotalDragX", "number"), "totaldragy": ("TotalDragY", "number"),
+    "dragtime": ("DragTime", "number"),
+}
+
+PAGE_EVENTS = {
+    "load": "OnLoad", "pageload": "OnPageLoad",
+    "resize": "OnResize", "scroll": "OnScroll", "scrolldown": "OnScrollDown", "scrollup": "OnScrollUp",
+    "keydown": "OnKeyDown", "keyup": "OnKeyUp",
+    "click": "OnClick", "dblclick": "OnDoubleClick", "doubleclick": "OnDoubleClick",
+    "adaptiveviewchange": "OnAdaptiveViewChange",
+}
+
+EVENTS = {
+    **PANEL_GESTURES,
+    "click": "OnClick", "dblclick": "OnDoubleClick", "doubleclick": "OnDoubleClick",
+    "change": "OnTextChange", "load": "OnLoad", "pageload": "OnPageLoad",
+    "mouseover": "OnMouseOver", "mouseout": "OnMouseOut", "mousemove": "OnMouseMove",
+    "mousedown": "OnMouseDown", "mouseup": "OnMouseUp", "mousehover": "OnMouseHover",
+    "longclick": "OnLongClick", "contextmenu": "OnContextMenu",
+    "keydown": "OnKeyDown", "keyup": "OnKeyUp",
+    "focus": "OnFocus", "blur": "OnLostFocus",
+    "statechange": "OnPanelStateChange", "selectedchange": "OnSelectedChange",
+    "selectionchange": "OnSelectionChange", "select": "OnSelect", "unselect": "OnUnselect",
+    "move": "OnMove", "show": "OnShow", "hide": "OnHide", "rotate": "OnRotate",
+    "scroll": "OnScroll", "scrolldown": "OnScrollDown", "scrollup": "OnScrollUp",
+    "resize": "OnResize", "adaptiveviewchange": "OnAdaptiveViewChange",
+}
 ACTION_PROPS = {
     "set-text": {"target", "text"},
     "set-variable": {"variable", "value"},
     "set-panel-state": {"target", "state", "mode", "loop", "repeatInterval", "repeatSkipFirst",
                         "enterAnimation", "enterDuration", "exitAnimation", "exitDuration"},
     "move": {"target", "mode", "x", "y", "duration", "easing", "bounds"},
+    "rotate": {"target", "degree", "rotateType", "clockwise", "duration", "easing", "anchor"},
+    "set-opacity": {"target", "opacity", "duration", "easing"},
+    "bring-to-front": {"target"},
+    "send-to-back": {"target"},
+    "set-image": {"target", "image", "mouseover", "mousedown", "selected", "disabled"},
+    "close-current": set(),
     "show": {"target"}, "hide": {"target"}, "toggle": {"target"},
     "enable": {"target"}, "disable": {"target"}, "focus": {"target"},
     "link": {"page"}, "open-link": {"url", "window"}, "wait": {"ms"},
-    "raise-event": {"target", "event"}, "scroll-to": {"target"},
+    "raise-event": {"target", "event"}, "scroll-to": {"target", "direction", "duration", "easing"},
     "set-size": {"target", "width", "height", "duration", "easing", "anchor"},
     "data-add": {"target", "rows"}, "data-delete": {"target", "where"},
     "data-update": {"target", "where", "set"}, "data-filter": {"target", "where", "name"},
@@ -476,6 +678,7 @@ BOX_TEXT_CONTAINER_KEYS = ("layout", "padding", "gap", "justify", "columns")
 NODE_SOURCE_ALIASES = {
     "bg": "fill", "background": "fill", "textColor": "color", "fg": "color",
     "borderColor": "stroke", "borderWidth": "strokeWidth", "rounded": "radius", "borderRadius": "radius",
+    "readonly": "readOnly",
 }
 
 SHORTHAND_NODE_KINDS = {
@@ -503,11 +706,20 @@ SHORTHAND_NODE_KINDS |= FORM_KINDS | {"droplist"}
 ACTION_PROPS.update({"set-check": {"target", "checked"}, "set-selected": {"target", "selected"}, "set-option": {"target", "value"}})
 
 EVENT_SHORTHANDS = {
-    "onClick": "click", "onChange": "change", "onLoad": "load",
-    "onMouseOver": "mouseover", "onMouseOut": "mouseout",
+    "onClick": "click", "onDblClick": "dblclick", "onDoubleClick": "doubleclick",
+    "onChange": "change", "onLoad": "load", "onPageLoad": "pageload",
+    "onMouseOver": "mouseover", "onMouseOut": "mouseout", "onMouseMove": "mousemove",
+    "onMouseDown": "mousedown", "onMouseUp": "mouseup", "onMouseHover": "mousehover",
+    "onLongClick": "longclick", "onContextMenu": "contextmenu",
+    "onKeyDown": "keydown", "onKeyUp": "keyup",
     "onFocus": "focus", "onBlur": "blur", "onStateChange": "statechange",
-    "onSwipeLeft": "swipeleft", "onSwipeRight": "swiperight",
+    "onSelectedChange": "selectedchange", "onSelectionChange": "selectionchange",
+    "onSelect": "select", "onUnselect": "unselect",
+    "onMove": "move", "onShow": "show", "onHide": "hide", "onRotate": "rotate",
+    "onSwipeLeft": "swipeleft", "onSwipeRight": "swiperight", "onSwipeUp": "swipeup", "onSwipeDown": "swipedown",
     "onDragStart": "dragstart", "onDrag": "drag", "onDragDrop": "dragdrop",
+    "onScroll": "scroll", "onScrollUp": "scrollup", "onScrollDown": "scrolldown",
+    "onResize": "resize", "onAdaptiveViewChange": "adaptiveviewchange",
 }
 # Source contracts are shared with the editor schema; expansion must not erase input.
 MACRO_COMMON_PROPS = {"type", "id", "name", "on", "size", "slots", "when", "visible", "hidden"} | GEOMETRY | set(EVENT_SHORTHANDS)
@@ -581,9 +793,9 @@ DINGBAT_SAFE_MAP = str.maketrans({
     "\u26a1": "▲", "\u2728": "★", "\u2b50": "★", "\U0001f525": "●", "\U0001f680": "▲",
 })
 INLINE_EXPR_HINT_RE = re.compile(
-    r"(\$[A-Za-z_]|@[A-Za-z_]|(?<![A-Za-z0-9_])(item|row|caller|var|widget|param)\.[A-Za-z_]"
-    r"|==|!=|>=|<=|&&|\|\||[><+\-*/!]"
-    r"|\b(not|number|length|text|lower|upper|concat|fixed|nowMs|isOver|isNotOver)\s*\()"
+    r"(\$[A-Za-z_]|@[A-Za-z_]|(?<![A-Za-z0-9_])(item|row|caller|var|widget|param|Math|Date|Now|Window|Cursor|This)\.[A-Za-z_]"
+    r"|==|!=|>=|<=|&&|\|\||[><+\-*/%!]"
+    r"|\b(not|number|length|text|lower|upper|concat|fixed|nowMs|dateParse|dateUTC|random|pow|sqrt|log|exp|sin|cos|tan|asin|acos|atan|atan2|indexOf|lastIndexOf|charAt|charCodeAt|startsWith|endsWith|isOver|isNotOver)\s*\()"
 )
 TOKEN_RE = re.compile(
     r"""\s*(?:"""
@@ -592,7 +804,7 @@ TOKEN_RE = re.compile(
     r"""(?P<STRING>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|"""
     r"""(?P<SIGIL>@[A-Za-z_][A-Za-z0-9_-]*(?:[./][A-Za-z_][A-Za-z0-9_-]*)*|\$[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)|"""
     r"""(?P<IDENT>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)|"""
-    r"""(?P<OP1>[+\-*/><!(),.])"""
+    r"""(?P<OP1>[+\-*/%><!(),.\[\]])"""
     r""")"""
 )
 
@@ -677,7 +889,41 @@ def parse_inline_expr(expr_text, path, prefer_condition=False):
             return {"_auto_path": tok_val}
         return {"_auto_ident": tok_val}
 
+    _MATH_METHODS = {"random", "floor", "ceil", "abs", "min", "max", "round", "pow", "sqrt", "log", "exp", "sin", "cos", "tan", "asin", "acos", "atan", "atan2"}
+    _NOW_METHODS = {
+        "getTime": "nowMs", "valueOf": "nowMs",
+        "getFullYear": "nowYear", "getMonth": "nowMonth", "getDate": "nowDay",
+        "getDay": "nowWeekday", "getDayOfWeek": "nowDayOfWeek", "getMonthName": "nowMonthName",
+        "getHours": "nowHours", "getMinutes": "nowMinutes", "getSeconds": "nowSeconds",
+        "getMilliseconds": "nowMilliseconds", "getTimezoneOffset": "nowTimezoneOffset",
+        "toISOString": "nowISOString", "toLocaleDateString": "nowLocaleDate",
+        "toLocaleTimeString": "nowLocaleTime",
+        "addYears": "nowAddYears", "addMonths": "nowAddMonths", "addDays": "nowAddDays",
+        "addHours": "nowAddHours", "addMinutes": "nowAddMinutes",
+        "addSeconds": "nowAddSeconds", "addMilliseconds": "nowAddMs",
+    }
+
     def _apply_method(recv, m_name, args):
+        if recv == {"_auto_ident": "Math"}:
+            if m_name in _MATH_METHODS:
+                return {"fn": m_name, "args": args}
+            fail("E_EXPRESSION", path, f"Axure STO does not support Math.{m_name}(); supported Math methods: {', '.join(sorted(_MATH_METHODS))}")
+        if recv == {"_auto_ident": "Date"}:
+            if m_name == "now" and not args:
+                return {"fn": "nowMs", "args": []}
+            if m_name == "parse" and len(args) == 1:
+                return {"fn": "dateParse", "args": args}
+            if m_name == "UTC" and 2 <= len(args) <= 7:
+                return {"fn": "dateUTC", "args": args}
+            fail("E_EXPRESSION", path, f"Unsupported Date.{m_name}(); use Date.parse(str), Date.UTC(...), or Date.now()")
+        if recv == {"_auto_ident": "Now"}:
+            if m_name in _NOW_METHODS:
+                return {"fn": _NOW_METHODS[m_name], "args": args}
+            fail("E_EXPRESSION", path, f"Unsupported Now.{m_name}(); supported Now methods: {', '.join(sorted(_NOW_METHODS))}")
+        if recv == {"_auto_ident": "String"} and m_name == "fromCharCode":
+            fail("E_EXPRESSION", path, "Axure STO does not allow String.fromCharCode(); index into a constant character pool with .charAt(idx) or .slice(idx, idx + 1) instead")
+        if m_name in ("split", "padStart", "padEnd", "repeat", "localeCompare", "toLocaleLowerCase", "toLocaleUpperCase", "match", "search"):
+            fail("E_EXPRESSION", path, f"Axure STO does not support '.{m_name}()' (split arrays coerce back to strings via castSto); use .indexOf(), .lastIndexOf(), .slice(), .substr(), or .charAt() instead")
         if m_name == "toFixed" and len(args) == 1:
             return {"fn": "fixed", "args": [recv, args[0]]}
         if m_name == "toString" and len(args) == 0:
@@ -700,8 +946,18 @@ def parse_inline_expr(expr_text, path, prefer_condition=False):
             return {"fn": "substr", "args": [recv, *args]}
         if m_name == "includes" and len(args) == 1:
             return {"fn": "contains", "args": [recv, args[0]]}
-        if m_name == "indexOf" and len(args) == 1:
-            return {"_index_of": (recv, args[0])}
+        if m_name == "indexOf" and len(args) in (1, 2):
+            return {"fn": "indexOf", "args": [recv, *args]}
+        if m_name == "lastIndexOf" and len(args) in (1, 2):
+            return {"fn": "lastIndexOf", "args": [recv, *args]}
+        if m_name == "charAt" and len(args) == 1:
+            return {"fn": "charAt", "args": [recv, args[0]]}
+        if m_name == "charCodeAt" and len(args) == 1:
+            return {"fn": "charCodeAt", "args": [recv, args[0]]}
+        if m_name == "startsWith" and len(args) == 1:
+            return {"fn": "startsWith", "args": [recv, args[0]]}
+        if m_name == "endsWith" and len(args) == 1:
+            return {"fn": "endsWith", "args": [recv, args[0]]}
         fail("E_EXPRESSION", path, f"Unsupported method '.{m_name}()' in expression")
 
     def parse_or():
@@ -758,7 +1014,7 @@ def parse_inline_expr(expr_text, path, prefer_condition=False):
 
     def parse_mul():
         left = parse_unary()
-        while peek_op() in ("*", "/"):
+        while peek_op() in ("*", "/", "%"):
             op = consume()[1]
             right = parse_unary()
             if op == "*" and right == 1 and isinstance(left, dict) and (
@@ -787,7 +1043,9 @@ def parse_inline_expr(expr_text, path, prefer_condition=False):
 
     def parse_postfix():
         node = parse_primary()
-        while peek_op() == ".":
+        while peek_op() in (".", "["):
+            if peek_op() == "[":
+                fail("E_EXPRESSION", path, "Axure STO does not support bracket indexing '[...]'; use .charAt(i) or .slice(i, i + 1) instead")
             consume(".")
             m_kind, m_raw = consume()
             if m_kind != "IDENT":
@@ -849,6 +1107,9 @@ def parse_inline_expr(expr_text, path, prefer_condition=False):
             return {"_sigil_var": name}
         if tok_kind == "IDENT":
             consume()
+            if tok_val == "new" and peek()[0] == "IDENT":
+                ctor = peek()[1]
+                fail("E_EXPRESSION", path, f"Axure STO does not allow 'new {ctor}()' constructors; use Date.parse(...), Date.UTC(...), nowMs(), or Now.* methods instead")
             if peek_op() == "(":
                 consume("(")
                 args = []

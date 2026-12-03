@@ -261,11 +261,11 @@ def test_decompile_and_merge_native_forms_and_rotation():
 
         # 1. Verify extract_rp_visual_props extracts rotation, checked, and options/selectedIndex
         vprops = extract_rp_visual_props(base_rp_path)
-        hdr_vp = next(v for k, v in vprops.items() if k.startswith("txt-hdr-"))
+        hdr_vp = next(v for k, v in vprops.items() if k == "txt-hdr" or k.startswith("txt-hdr-"))
         assert hdr_vp.get("rotation") == -10, f"Expected rotation -10, got {hdr_vp}"
-        cb_vp = next(v for k, v in vprops.items() if k.startswith("check-agree-"))
+        cb_vp = next(v for k, v in vprops.items() if k == "check-agree" or k.startswith("check-agree-"))
         assert cb_vp.get("checked") is True, f"Expected checked True, got {cb_vp}"
-        cmb_vp = next(v for k, v in vprops.items() if k.startswith("combo-role_sel-"))
+        cmb_vp = next(v for k, v in vprops.items() if k == "combo-role_sel" or k.startswith("combo-role_sel-"))
         assert cmb_vp.get("options") == ["Admin", "Editor", "Viewer"] and cmb_vp.get("selectedIndex") == 1, f"Unexpected combobox props: {cmb_vp}"
 
         # 2. Verify decompile_rp produces a valid RP/1 spec with checkbox, combobox (no illegal 'text'), and rotation
@@ -279,7 +279,7 @@ def test_decompile_and_merge_native_forms_and_rotation():
 
         # 3. Mutate combobox options in edited.rp and label text in new.spec.json, then run 3-way merge with relative assets/logo.png
         edited_rp_path = td_path / "edited.rp"
-        combo_native_name = next(k for k in vprops if k.startswith("combo-role_sel-"))
+        combo_native_name = next(k for k in vprops if k == "combo-role_sel" or k.startswith("combo-role_sel-"))
         subprocess.run(
             [
                 "node",

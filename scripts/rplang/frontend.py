@@ -1,13 +1,14 @@
 from rp_icons import ICON_NAMES
 import copy
 import difflib
-from rp_product import expand_product_spec, compute_product_impact
 import hashlib
+import json
 import math
 import re
 import string
+from rp_product import expand_product_spec, compute_product_impact
 from .core import fixed_decimal
-from .core import BOUND_OPS, BOUND_SIDES, DRAG_MODES, MOVE_EASINGS, MOVE_MODES, PANEL_ANIMATIONS, PANEL_GESTURES, PANEL_MODES, WIDGET_GEOM_ACCESSORS
+from .core import AXURE_GLOBALS, BOUND_OPS, BOUND_SIDES, DRAG_MODES, MOVE_EASINGS, MOVE_MODES, PAGE_EVENTS, PANEL_ANIMATIONS, PANEL_GESTURES, PANEL_MODES, WIDGET_GEOM_ACCESSORS, _js_mod
 from .core import ACTION_PROPS, BOX_ALIGN_ALIASES, BOX_TEXT_CONTAINER_KEYS, BOX_TEXT_STYLE_KEYS, CARD_CONTENT_KEYS, CHECK_KINDS, COLOR_TOKENS, DEVICE_CANVAS_PRESETS, EVENTS, EVENT_SHORTHANDS, FORM_KINDS, FUNCTION_REGISTRY, GEOMETRY, INLINE_EXPR_HINT_RE, JUSTIFY_ALIASES, LanguageError, MACRO_ITEM_PROPS, MACRO_PROPS, MACRO_SLOTS, NODE_PROPS, NODE_SOURCE_ALIASES, OPTION_KINDS, SCALARS, SHORTHAND_NODE_KINDS, STATE_STYLE_KEYS, TEXT_ALIGN_ALIASES, TEXT_INPUT_KINDS, THEMES, _estimate_visual_px, _resolve_pointer, are_when_asts_mutually_exclusive, eval_builtin_function, expand_carousel_macro, expand_data_table_macro, expand_detail_card_macro, expand_form_card_macro, expand_kv_list_macro, expand_list_item_macro, expand_master_detail_macro, expand_nav_bar_macro, expand_phone_shell_macro, expand_progress_bar_macro, expand_searchable_list_macro, expand_slider_captcha_macro, expand_stat_row_macro, expand_tab_bar_macro, expand_wizard_card_macro, fail, fields, ident, is_inline_expr_text, normalize_color_token, normalize_font_weight, normalize_panel_state_dict, normalize_panel_states_in_tree, parse_domain_type, parse_font_shorthand, parse_inline_expr, parse_template_string, ptr, sanitize_dingbats, suggest_function_names, unescape_literal_text, validate_device, validate_font_size, validate_source_tree, validate_statecharts
 
 class Frontend:
@@ -40,6 +41,7 @@ class Frontend:
         self.when_group_counter = 0
         self._branch_var_counter = 0
         self._cont_counter = 0
+        self._used_native_names = set()
         self._pending_cont_widgets = []
         self.current_trigger_name = None
         self.product_provenance = None
@@ -1591,6 +1593,10 @@ class Frontend:
                 return {"variable": parts[1]}
             if parts[0] == "widget" and len(parts) == 3 and parts[1] and parts[2] in ("text", "checked", "selected", "value", "state", *WIDGET_GEOM_ACCESSORS):
                 return {"widget": {"ref": f"{parts[1]}.{parts[2]}"}}
+            if expr.lower() in AXURE_GLOBALS:
+                return {"_auto_path": expr}
+            if expr in ("Math.PI", "Math.E", "Math.LN2", "Math.LN10", "Math.SQRT2", "Math.SQRT1_2"):
+                fail("E_EXPRESSION", path, f"Axure STO does not support Math constant '{expr}'; write the numeric literal directly")
             avail_env = sorted(k for k in env.keys() if not k.startswith("_"))
             hint = difflib.get_close_matches(parts[0], avail_env, n=3)
             fail("E_DATA_NAME", path, f"Unknown data name '{parts[0]}'", suggestions=hint)
@@ -1771,7 +1777,7 @@ class Frontend:
         if "visible" in source and "hidden" in source and bool(source["visible"]) == bool(source["hidden"]):
             fail("E_PROPERTY", ptr(path, "hidden"), "Conflicting 'visible' and 'hidden' values on node")
         init_hidden = (source.get("hidden") is True) or (source.get("visible") is False)
-        if init_hidden and "when" not in source and kind != "when":
+        if init_hidden and "when" not in source and kind != "when" and not source.get("_hidden_lookup"):
             self.initial_hidden_nodes.append((scope, logical, ptr(path, "hidden" if "hidden" in source else "visible")))
         node_when_meta = None
         if "when" in source and kind != "when":
@@ -1909,24 +1915,26 @@ class Frontend:
                 repeat_box["hidden"] = True
                 repeat_box["_when_default_visible"] = False
             return repeat_box
-        raw_src_text = source.get("text")
+        text_prop = "value" if kind in TEXT_INPUT_KINDS else "text"
+        raw_src_text = source.get(text_prop)
         is_shorthand_text = isinstance(raw_src_text, str) or (isinstance(raw_src_text, dict) and "_sigil_var" in raw_src_text)
-        eval_text = self.expression(raw_src_text, env, ptr(path, "text")) if "text" in source else None
+        eval_text = self.expression(raw_src_text, env, ptr(path, text_prop)) if text_prop in source else None
         runtime_text = ({"_coerce_text": eval_text} if (is_shorthand_text and "_coerce_text" not in eval_text) else eval_text) if isinstance(eval_text, dict) else None
         if runtime_text is not None:
-            if kind not in {"label", "paragraph", "button", "badge"}:
-                fail("E_TARGET_TYPE", ptr(path, "text"), "Runtime text bindings need label/paragraph/button/badge")
-            self.value_bindings.append((logical, scope, runtime_text, ptr(path, "text")))
+            if kind not in ({"label", "paragraph", "button", "badge"} | TEXT_INPUT_KINDS):
+                fail("E_TARGET_TYPE", ptr(path, text_prop), "Runtime text bindings need label/paragraph/button/badge/input/textarea")
+            self.value_bindings.append((logical, scope, runtime_text, ptr(path, text_prop)))
         if self.row_context(scope)[1] is not None and kind in FORM_KINDS | {"dynamic-panel"}:
             fail("E_ROW_CONTAINER", path, "Row templates currently support visual nodes and events")
         if "size" in source and "fontSize" not in source:
             source = {**source, "fontSize": source["size"]}
         if "weight" in source and "fontWeight" not in source:
             source = {**source, "fontWeight": source["weight"]}
+        skip_expr_keys = {"children", "states", "on", "id", "name", "when", "size", "weight", text_prop}
         values = self.expression({k: v for k, v in source.items()
-                                  if k not in {"children", "states", "on", "id", "name", "when", "size", "weight", "text"}}, env, path)
-        if "text" in source:
-            values["text"] = "" if runtime_text is not None else eval_text
+                                  if k not in skip_expr_keys}, env, path)
+        if text_prop in source:
+            values[text_prop] = "" if runtime_text is not None else eval_text
         if kind == "icon" and isinstance(values.get("icon"), str) and values["icon"].strip().lower() not in ICON_NAMES:
             fail("E_ICON_NAME", ptr(path, "icon"), f"Unknown built-in icon '{values['icon']}'",
                  suggestions=sorted(ICON_NAMES))
@@ -1998,7 +2006,7 @@ class Frontend:
                     valid_rgba = bool(re.fullmatch(r"rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)", value))
                     if not (valid_token or valid_hex or valid_rgba or value == "transparent"):
                         fail("E_COLOR", pp, "Expected a known $color-token, #RGB, #RRGGBB, #RRGGBBAA, or rgba(...)")
-            elif key in {"native", "multiline", "equalHeight", "wrap", "italic", "underline", "strikethrough", "smooth", "borderTop", "borderBottom", "borderLeft", "borderRight", "visible", "hidden", "checked", "selected", "disabled", "multiple"}:
+            elif key in {"native", "multiline", "readOnly", "equalHeight", "wrap", "italic", "underline", "strikethrough", "smooth", "borderTop", "borderBottom", "borderLeft", "borderRight", "visible", "hidden", "checked", "selected", "disabled", "multiple"}:
                 self.typecheck(value, "boolean", pp)
             elif key == "maxLength":
                 if type(value) is not int or not 0 <= value <= 2147483647:
@@ -2178,7 +2186,37 @@ class Frontend:
                   "button": "btn", "badge": "badge", "input": "inp", "textarea": "ta", "radio": "radio", "checkbox": "check", "combobox": "combo", "listbox": "list", "image": "img",
                   "icon": "img", "sparkline": "img",
                   "dynamic-panel": "panel", "repeater": "rep", "divider": "line"}[kind]
-        name = prefix + "-" + re.sub(r"[^A-Za-z0-9_-]", "-", logical.rsplit("/", 1)[-1]) + "-" + hashlib.sha256(logical.encode()).hexdigest()[:12]
+        clean_id = re.sub(r"[^A-Za-z0-9_-]", "-", logical.rsplit("/", 1)[-1])
+        raw_parts = [p for p in logical.split("/") if p != "root"]
+        path_parts = [re.sub(r"[^A-Za-z0-9_-]", "-", p) for p in raw_parts]
+        if not hasattr(self, "_used_native_names"):
+            self._used_native_names = set()
+        if "[" in logical:
+            # Repeat-expanded rows must keep deterministic, row-order-independent native names.
+            repeat_parts = [
+                re.sub(r"[^A-Za-z0-9_-]", "-", p.split("[", 1)[0]) + "-" + p.split("[", 1)[1].rstrip("]")[:8]
+                if "[" in p else re.sub(r"[^A-Za-z0-9_-]", "-", p)
+                for p in raw_parts
+            ]
+            rep_idx = max((i for i, p in enumerate(raw_parts) if "[" in p), default=0)
+            candidates = [
+                f"{prefix}-{'-'.join(repeat_parts[rep_idx:])}",
+                f"{prefix}-{'-'.join(repeat_parts)}",
+            ]
+        else:
+            candidates = [f"{prefix}-{clean_id}"]
+            if len(path_parts) >= 2:
+                candidates.append(f"{prefix}-{'-'.join(path_parts[-2:])}")
+            if len(path_parts) >= 3:
+                candidates.append(f"{prefix}-{'-'.join(path_parts)}")
+        name = next((c for c in candidates if c not in self._used_native_names), None)
+        if name is None:
+            base = candidates[-1]
+            n_idx = 2
+            while f"{base}-{n_idx}" in self._used_native_names:
+                n_idx += 1
+            name = f"{base}-{n_idx}"
+        self._used_native_names.add(name)
         if "name" in source:
             self.typecheck(source["name"], "text", ptr(path, "name"))
         display = re.sub(r"[\r\n]+", " ", source.get("name", "")).strip() or name
@@ -2241,7 +2279,8 @@ class Frontend:
         for binding in ordered:
             symbol, row = binding["symbol"], binding["row"]
             node = native_nodes[symbol["name"]]
-            node["text"] = self._eval_static_ast(binding["ast"])
+            static_val = self._eval_static_ast(binding["ast"])
+            node["value" if node["type"] in TEXT_INPUT_KINDS else "text"] = static_val
             if row and row.get("rows"):
                 fsz = node.get("fontSize", 12 if node.get("type") == "badge" else 13)
                 fwt = node.get("fontWeight", 600 if node.get("type") == "badge" else 400)
@@ -2332,12 +2371,13 @@ class Frontend:
                                 },
                                 candidate_patches=cands,
                             )
-            key = (symbol["pageId"], row["name"] if row else "page", "OnItemLoad" if row else "OnLoad")
-            grouped_bindings.setdefault(key, {
-                "sourceId": symbol["id"],
-                "sourcePointer": binding["path"],
-                "actions": [],
-            })["actions"].append({"type": "set-text", "target": symbol["name"], "runtime": binding["ast"]})
+            if row:
+                key = (symbol["pageId"], row["name"], "OnItemLoad")
+                grouped_bindings.setdefault(key, {
+                    "sourceId": symbol["id"],
+                    "sourcePointer": binding["path"],
+                    "actions": [],
+                })["actions"].append({"type": "set-text", "target": symbol["name"], "runtime": binding["ast"]})
         for (page_id, trigger_name, ev_name), ginfo in grouped_bindings.items():
             by_id[page_id]["interactions"].append({
                 "trigger": trigger_name,
@@ -2346,7 +2386,7 @@ class Frontend:
                 "events": [{
                     "event": ev_name,
                     "cases": [{
-                        "description": "RP/1 value binding",
+                        "description": "按当前行同步显示",
                         "isNewIfGroup": False,
                         "actions": ginfo["actions"],
                     }],
@@ -2357,6 +2397,7 @@ class Frontend:
     def _eval_static_ast(self, ast, row_override=None):
         kind = ast["kind"]
         if kind == "literal": return ast["value"]
+        if kind == "global": return 0 if ast.get("valueType") == "number" else ""
         if kind == "variable": return self.variables[ast["name"]]["value"]
         if kind == "widget":
             node = self._native_nodes[ast["name"]]
@@ -2387,7 +2428,7 @@ class Frontend:
             return context["rows"][0][ast["field"]] if context["rows"] else {"text":"", "number":0, "boolean":False}[ast["valueType"]]
         if kind == "binary":
             left, right = self._eval_static_ast(ast["left"], row_override), self._eval_static_ast(ast["right"], row_override)
-            operations = {"+":lambda: left+right,"-":lambda:left-right,"*":lambda:left*right,"/":lambda:left/right,
+            operations = {"+":lambda: left+right,"-":lambda:left-right,"*":lambda:left*right,"/":lambda:left/right,"%":lambda:_js_mod(left,right),
                           "==":lambda:left==right,"!=":lambda:left!=right,">":lambda:left>right,"<":lambda:left<right,
                           ">=":lambda:left>=right,"<=":lambda:left<=right,"&&":lambda:left and right,"||":lambda:left or right}
             try: return operations[ast["op"]]()
@@ -2534,17 +2575,17 @@ class Frontend:
             changed_formulas, cases = set(), []
             for formula in getattr(self, "compiled_formulas", []):
                 if formula["widgets"] & page_widgets or formula["variables"] & changed_formulas:
-                    cases.append({"description": "RP/1 initialize input formula", "isNewIfGroup": True,
+                    cases.append({"description": "初始化输入公式", "isNewIfGroup": True,
                         "actions": [{"type": "set-variable", "variable": formula["name"], "runtime": formula["ast"]}]})
                     changed_formulas.add(formula["name"])
             for aggregate in page_aggregates:
-                cases.append({"description": "RP/1 initialize aggregate", "isNewIfGroup": True,
+                cases.append({"description": "初始化汇总变量", "isNewIfGroup": True,
                     "actions": [{"type": "set-variable", "variable": aggregate["name"], "value": 0}]})
                 context = self.repeaters[aggregate["repeaterId"]]
                 rows = context["rows"]
                 if aggregate["scope"] == "visible" and context["pageSize"]: rows = rows[:context["pageSize"]]
                 for row in rows:
-                    case = {"description": "RP/1 initial aggregate row", "isNewIfGroup": True,
+                    case = {"description": "累加统计行", "isNewIfGroup": True,
                         "actions": [{"type": "set-variable", "variable": aggregate["name"], "runtime": {
                             "kind": "binary", "op": "+", "valueType": "number",
                             "left": {"kind": "variable", "name": aggregate["name"], "valueType": "number"},
@@ -2567,7 +2608,7 @@ class Frontend:
                 by_id[rep_ctx["pageId"]]["interactions"].insert(0, {
                     "trigger": rep_ctx["name"], "sourceId": rep_id, "sourcePointer": h_ptr,
                     "events": [{"event": "OnItemLoad", "cases": [{
-                        "description": "RP/1 initial hidden",
+                        "description": "初始隐藏",
                         "isNewIfGroup": True,
                         "actions": [{"type": "hide", "target": h_name}],
                     }]}],
@@ -2577,7 +2618,7 @@ class Frontend:
                 by_id[page_id]["interactions"].insert(0, {
                     "trigger": "page", "sourceId": page_id, "sourcePointer": h_ptr,
                     "events": [{"event": "OnLoad", "cases": [{
-                        "description": "RP/1 initial hidden",
+                        "description": "初始隐藏",
                         "isNewIfGroup": True,
                         "actions": [{"type": "hide", "target": h_name}],
                     }]}],
@@ -2591,9 +2632,9 @@ class Frontend:
             else_acts = [{"type": "hide", "target": self.symbols[tid]["name"]} for tid in then_ids] + [
                 {"type": "show", "target": self.symbols[eid]["name"]} for eid in else_ids
             ]
-            cases = [{"description": "RP/1 row when-then", "isNewIfGroup": True, "condition": "if", "when": cond_ast, "actions": then_acts}]
+            cases = [{"description": "按行条件显隐", "isNewIfGroup": True, "condition": "if", "when": cond_ast, "actions": then_acts}]
             if else_acts:
-                cases.append({"description": "RP/1 row when-else", "isNewIfGroup": False, "condition": "else", "actions": else_acts})
+                cases.append({"description": "按行否则显隐", "isNewIfGroup": False, "condition": "else", "actions": else_acts})
             by_id[rep_ctx["pageId"]]["interactions"].append({
                 "trigger": rep_ctx["name"], "sourceId": rep_id, "sourcePointer": cond_ptr,
                 "events": [{"event": "OnItemLoad", "cases": cases}],
@@ -2623,9 +2664,9 @@ class Frontend:
             else_acts = [{"type": "hide", "target": self.symbols[tid]["name"]} for tid in then_ids] + [
                 {"type": "show", "target": self.symbols[eid]["name"]} for eid in else_ids
             ]
-            cases = [{"description": "RP/1 page when-then", "isNewIfGroup": True, "condition": "if", "when": cond_ast, "actions": then_acts}]
+            cases = [{"description": "按条件显隐", "isNewIfGroup": True, "condition": "if", "when": cond_ast, "actions": then_acts}]
             if else_acts:
-                cases.append({"description": "RP/1 page when-else", "isNewIfGroup": False, "condition": "else", "actions": else_acts})
+                cases.append({"description": "否则切换显隐", "isNewIfGroup": False, "condition": "else", "actions": else_acts})
             self.compiled_page_conditionals.append({
                 "pageId": page_id,
                 "variables": deps_v,
@@ -2747,12 +2788,44 @@ class Frontend:
             by_id[agg["pageId"]]["interactions"].append({
                 "trigger": agg["repeaterName"], "sourceId": agg["repeaterId"], "sourcePointer": agg["pointer"],
                 "events": [{"event": "OnItemLoad", "cases": [{
-                    "description": f"RP/1 aggregate {agg['name']}",
+                    "description": f"汇总统计 {agg['name']}",
                     "isNewIfGroup": True, "condition": "if",
                     "when": {"left": {"runtime": guard_check}, "op": "==", "right": {"runtime": {"kind": "literal", "value": True, "valueType": "boolean"}}},
                     "actions": [{"type": "set-variable", "variable": agg["name"], "runtime": accum_ast}],
                 }]}],
             })
+
+    @staticmethod
+    def _ast_has_dynamic_runtime(ast):
+        dynamic_fns = {
+            "random", "now", "nowMs", "nowYear", "nowMonth", "nowDay", "nowWeekday",
+            "nowDayOfWeek", "nowMonthName", "nowHours", "nowMinutes", "nowSeconds",
+            "nowMilliseconds", "nowTimezoneOffset", "nowISOString", "nowLocaleDate",
+            "nowLocaleTime", "nowAddYears", "nowAddMonths", "nowAddDays",
+            "nowAddHours", "nowAddMinutes", "nowAddSeconds", "nowAddMs",
+            "dateParse", "dateUTC", "isOver", "isNotOver",
+        }
+        if not isinstance(ast, dict):
+            return False
+        if ast.get("kind") == "global" or ast.get("fn") in dynamic_fns:
+            return True
+        return any(
+            Frontend._ast_has_dynamic_runtime(v) if isinstance(v, dict)
+            else any(Frontend._ast_has_dynamic_runtime(item) for item in v if isinstance(item, dict))
+            for v in ast.values() if isinstance(v, (dict, list))
+        )
+
+    @staticmethod
+    def _ast_reads_widget(node, target_name):
+        if isinstance(node, dict):
+            if node.get("kind") == "widget" and node.get("name") == target_name:
+                return True
+            if node.get("target") and node.get("type") is None and node.get("variable") is None:
+                pass
+            return any(Frontend._ast_reads_widget(v, target_name) for v in node.values())
+        if isinstance(node, list):
+            return any(Frontend._ast_reads_widget(item, target_name) for item in node)
+        return False
 
     def add_binding_refresh(self, pages, bindings):
         page_bindings = [b for b in bindings if not b["row"]]
@@ -2760,6 +2833,15 @@ class Frontend:
         formulas = getattr(self, "compiled_formulas", [])
         aggregates = getattr(self, "compiled_aggregates", [])
         page_conditionals = getattr(self, "compiled_page_conditionals", [])
+        computed_names = set(self.computed_vars.keys())
+        writes_by_page = {p["slug"]: set() for p in pages}
+        for p in pages:
+            for ix in p["interactions"]:
+                for ev in ix["events"]:
+                    for c in ev["cases"]:
+                        for a in c["actions"]:
+                            if a.get("type") == "set-variable" and a.get("variable"):
+                                writes_by_page[p["slug"]].add(a["variable"])
         for page in pages:
             f_inputs = set().union(*(f["widgets"] for f in formulas)) if formulas else set()
             a_inputs = set().union(*(set(a["widgets"]) for a in aggregates)) if aggregates else set()
@@ -2771,12 +2853,12 @@ class Frontend:
                     if sym["kind"] in FORM_KINDS:
                         page["interactions"].append({"trigger":name,"sourceId":sym["id"],
                             "sourcePointer":sym["pointer"],"events":[{"event":"OnTextChange","cases":[{
-                            "description":"RP/1 input binding","isNewIfGroup":True,"when":{"left":True,"op":"==","right":True},
+                            "description":"输入联动刷新","isNewIfGroup":True,"when":{"left":True,"op":"==","right":True},
                             "actions":[{"type":"binding-refresh","changedWidget":name}]}]}]})
                     elif sym["kind"] == "dynamic-panel":
                         page["interactions"].append({"trigger":name,"sourceId":sym["id"],
                             "sourcePointer":sym["pointer"],"events":[{"event":"OnPanelStateChange","cases":[{
-                            "description":"RP/1 panel binding","isNewIfGroup":True,"when":{"left":True,"op":"==","right":True},
+                            "description":"状态切换刷新","isNewIfGroup":True,"when":{"left":True,"op":"==","right":True},
                             "actions":[{"type":"binding-refresh","changedWidget":name}]}]}]})
             for interaction in page["interactions"]:
                 for event in interaction["events"]:
@@ -2833,6 +2915,15 @@ class Frontend:
 
                             if action["type"] in ("set-text", "set-panel-state", "move"):
                                 changed_widgets.add(action["target"])
+                            synced_mirror = None
+                            if (
+                                action["type"] == "set-variable"
+                                and isinstance(action.get("runtime"), dict)
+                                and action["runtime"].get("kind") == "widget"
+                                and action["runtime"].get("accessor", "value") in {"value", "text"}
+                                and changed_variables == {action["variable"]}
+                            ):
+                                synced_mirror = (action["runtime"].get("name"), action["variable"])
                             for computed in getattr(self, "computed_order", []):
                                 if not (changed_variables & set(computed["variables"]) or changed_widgets & set(computed["widgets"])):
                                     continue
@@ -2861,8 +2952,15 @@ class Frontend:
                                 actions.append({"type": "set-variable", "variable": guard, "value": 0})
                             for b in page_bindings:
                                 if b["symbol"]["pageId"] != page["slug"]: continue
+                                if (
+                                    synced_mirror
+                                    and b["symbol"]["name"] == synced_mirror[0]
+                                    and b["ast"] == {"kind": "variable", "name": synced_mirror[1], "valueType": b["ast"].get("valueType", "text")}
+                                ):
+                                    # Target widget text was just copied into its bound variable; skip echoing it back.
+                                    continue
                                 if changed_variables & b["variables"] or changed_widgets & b["widgets"]:
-                                    actions.append({"type":"set-text","target":b["symbol"]["name"],"runtime":b["ast"]})
+                                    actions.append({"type":"set-text","target":b["symbol"]["name"],"runtime":b["ast"],"_auto_binding_refresh":b["symbol"]["name"]})
                                     changed_widgets.add(b["symbol"]["name"])
                             if not (interaction["trigger"] == "page" and event["event"] == "OnLoad"):
                                 for sv in getattr(self, "compiled_selection_views", []):
@@ -2877,6 +2975,25 @@ class Frontend:
                                                 changed_widgets.add(s_act["target"])
                             event_changed_variables.update(changed_variables)
                             event_changed_widgets.update(changed_widgets)
+                        # Collapse superseded intermediate binding refreshes in the same synchronous case.
+                        deduped_actions = []
+                        for i, act in enumerate(actions):
+                            auto_tgt = act.pop("_auto_binding_refresh", None)
+                            if auto_tgt:
+                                superseded = False
+                                for nxt in actions[i + 1:]:
+                                    nt = nxt.get("type", "")
+                                    if nt in {"wait", "raise-event", "link", "open-link"} or nt.startswith("data-"):
+                                        break
+                                    if self._ast_reads_widget(nxt, auto_tgt):
+                                        break
+                                    if nt == "set-text" and nxt.get("target") == auto_tgt:
+                                        superseded = True
+                                        break
+                                if superseded:
+                                    continue
+                            deduped_actions.append(act)
+                        actions = deduped_actions
                         # PageLoaded executes before Axure's first repeater
                         # refresh. A native zero-duration wait yields to that
                         # initialization before touching visible aggregates.
@@ -2895,6 +3012,37 @@ class Frontend:
                                 extra_cases.extend(copy.deepcopy(pc["cases"]))
                         if extra_cases:
                             event["cases"] = [c for c in event["cases"] if c["actions"]] + extra_cases
+            # Emit Page OnLoad binding refresh only when cross-page/dynamic/widget/computed values can differ from static initial text.
+            onload_bindings = [
+                b for b in page_bindings
+                if b["symbol"]["pageId"] == page["slug"] and (
+                    b["widgets"]
+                    or (b["variables"] & computed_names)
+                    or self._ast_has_dynamic_runtime(b["ast"])
+                    or any(
+                        v in writes_by_page[other_pid]
+                        for other_pid in writes_by_page if other_pid != page["slug"]
+                        for v in b["variables"]
+                    )
+                )
+            ]
+            if onload_bindings:
+                page["interactions"].append({
+                    "trigger": "page",
+                    "sourceId": onload_bindings[0]["symbol"]["id"],
+                    "sourcePointer": onload_bindings[0]["path"],
+                    "events": [{
+                        "event": "OnLoad",
+                        "cases": [{
+                            "description": "载入同步显示",
+                            "isNewIfGroup": False,
+                            "actions": [
+                                {"type": "set-text", "target": b["symbol"]["name"], "runtime": b["ast"]}
+                                for b in onload_bindings
+                            ],
+                        }],
+                    }],
+                })
 
     def row_context(self, scope):
         matches = [(key, data) for key, data in self.repeaters.items() if scope == key + "/item" or scope.startswith(key + "/item/")]
@@ -2938,8 +3086,27 @@ class Frontend:
                     return self.runtime({"item": name}, scope, path, expected=expected, row=row)
                 if name in self.variables:
                     return self.runtime({"variable": name}, scope, path, expected=expected, row=row)
+                if name.lower() in AXURE_GLOBALS:
+                    canon_name, gtype = AXURE_GLOBALS[name.lower()]
+                    typ = gtype
+                    out = {"kind": "global", "name": canon_name, "valueType": gtype}
+                    if expected is not None and typ != expected:
+                        fail("E_TYPE", path, f"Expected {expected}, got {typ}; use an explicit conversion")
+                    return out
                 hint = difflib.get_close_matches(name, sorted(set(self.variables) | (set(context["model"]) if context else set())), n=3)
                 fail("E_VARIABLE", path, f"Unknown variable or row field '{name}'", suggestions=hint)
+            elif "_auto_path" in value:
+                pval = value["_auto_path"]
+                if pval.lower() in AXURE_GLOBALS:
+                    canon_name, gtype = AXURE_GLOBALS[pval.lower()]
+                    typ = gtype
+                    out = {"kind": "global", "name": canon_name, "valueType": gtype}
+                    if expected is not None and typ != expected:
+                        fail("E_TYPE", path, f"Expected {expected}, got {typ}; use an explicit conversion")
+                    return out
+                if pval in ("Math.PI", "Math.E", "Math.LN2", "Math.LN10", "Math.SQRT2", "Math.SQRT1_2"):
+                    fail("E_EXPRESSION", path, f"Axure STO does not support Math constant '{pval}'; write the numeric literal directly")
+                fail("E_EXPRESSION", path, f"Unknown property path '{pval}' in expression")
             elif "_sigil_var" in value:
                 return self.runtime({"variable": value["_sigil_var"]}, scope, path, expected=expected, row=row)
             elif "variable" in value or "var" in value:
@@ -3029,7 +3196,7 @@ class Frontend:
                 fields(value, {"op", "left", "right", "_inline_plus"}, path)
                 op = value["op"]
                 self.typecheck(op, "text", ptr(path, "op"))
-                if op not in {"+", "-", "*", "/", "==", "!=", ">", "<", ">=", "<=", "&&", "||"}:
+                if op not in {"+", "-", "*", "/", "%", "==", "!=", ">", "<", ">=", "<=", "&&", "||"}:
                     fail("E_OPERATOR", ptr(path, "op"), "Unsupported runtime operator")
                 left = self.runtime(value.get("left"), scope, ptr(path, "left"), row=row)
                 right = self.runtime(value.get("right"), scope, ptr(path, "right"), row=row)
@@ -3042,11 +3209,11 @@ class Frontend:
                 else:
                     if lt != rt:
                         fail("E_TYPE", path, "Operator operands must have the same type; use an explicit conversion")
-                    if op in {"+", "-", "*", "/", ">", "<", ">=", "<="} and lt != "number":
+                    if op in {"+", "-", "*", "/", "%", ">", "<", ">=", "<="} and lt != "number":
                         fail("E_TYPE", path, f"{op} requires numbers")
                     if op in {"&&", "||"} and lt != "boolean":
                         fail("E_TYPE", path, f"{op} requires booleans")
-                    if op == "/" and right == {"kind": "literal", "value": 0, "valueType": "number"}:
+                    if op in {"/", "%"} and right == {"kind": "literal", "value": 0, "valueType": "number"}:
                         fail("E_DIVISION_ZERO", path, "Constant division by zero")
                     if op in {"==", "!="}:
                         for item_side, lit_side, lit_ptr in ((left, right, ptr(path, "right")), (right, left, ptr(path, "left"))):
@@ -3059,7 +3226,7 @@ class Frontend:
                                     if lit_side["value"] not in allowed_vals:
                                         hint = difflib.get_close_matches(lit_side["value"], allowed_vals, n=3)
                                         fail("E_ENUM_VARIANT", lit_ptr, f"Unknown enum variant '{lit_side['value']}' for '{fname}'; expected one of {allowed_vals}", suggestions=hint)
-                    typ = "number" if op in {"+", "-", "*", "/"} else "boolean"
+                    typ = "number" if op in {"+", "-", "*", "/", "%"} else "boolean"
                     out = {"kind": "binary", "op": op, "left": left, "right": right, "valueType": typ}
             elif "fn" in value:
                 fields(value, {"fn", "args"}, path)
@@ -3531,6 +3698,86 @@ class Frontend:
             value = self.runtime(action.get("value"), scope, ptr(path, "value"), expected=self.variables[variable]["type"])
             if value["kind"] != "literal": out["runtime"] = value
             else: out["value"] = value["value"]
+        if kind == "rotate":
+            rot_type = action.get("rotateType", "delta")
+            if rot_type not in ("delta", "location"):
+                fail("E_ENUM", ptr(path, "rotateType"), "rotateType must be 'delta' or 'location'")
+            out["rotateType"] = rot_type
+            if "clockwise" in action:
+                self.typecheck(action["clockwise"], "boolean", ptr(path, "clockwise"))
+            dur = action.get("duration", 0)
+            self.typecheck(dur, "number", ptr(path, "duration"))
+            if dur < 0:
+                fail("E_SIZE", ptr(path, "duration"), "rotate duration must be nonnegative")
+            out["duration"] = dur
+            easing = action.get("easing", "none" if dur == 0 else "linear")
+            self.typecheck(easing, "text", ptr(path, "easing"))
+            if easing not in MOVE_EASINGS:
+                fail("E_ENUM", ptr(path, "easing"), f"Expected one of {MOVE_EASINGS}")
+            out["easing"] = easing
+            if "anchor" in action:
+                self.typecheck(action["anchor"], "text", ptr(path, "anchor"))
+            deg_val = self.runtime(action.get("degree", 90), scope, ptr(path, "degree"), expected="number")
+            if deg_val["kind"] == "literal":
+                out["degree"] = deg_val["value"]
+            else:
+                out["degree"] = deg_val
+        if kind == "set-opacity":
+            dur = action.get("duration", 0)
+            self.typecheck(dur, "number", ptr(path, "duration"))
+            if dur < 0:
+                fail("E_SIZE", ptr(path, "duration"), "set-opacity duration must be nonnegative")
+            out["duration"] = dur
+            easing = action.get("easing", "none")
+            self.typecheck(easing, "text", ptr(path, "easing"))
+            if easing not in MOVE_EASINGS:
+                fail("E_ENUM", ptr(path, "easing"), f"Expected one of {MOVE_EASINGS}")
+            out["easing"] = easing
+            op_val = self.runtime(action.get("opacity", 100), scope, ptr(path, "opacity"), expected="number")
+            if op_val["kind"] == "literal":
+                if not 0 <= op_val["value"] <= 100:
+                    fail("E_SIZE", ptr(path, "opacity"), "set-opacity opacity must be between 0 and 100")
+                out["opacity"] = op_val["value"]
+            else:
+                out["opacity"] = op_val
+        if kind == "set-image":
+            if target["kind"] != "image":
+                fail("E_TARGET_TYPE", path, "set-image requires an image widget")
+            img_path = action.get("image")
+            if not isinstance(img_path, str) or not img_path.strip():
+                fail("E_PROPERTY_REQUIRED", ptr(path, "image"), "set-image requires nonempty image path")
+            for st_key in ("mouseover", "mousedown", "selected", "disabled"):
+                if st_key in action:
+                    self.typecheck(action[st_key], "text", ptr(path, st_key))
+        if kind == "scroll-to":
+            if "direction" in action and action["direction"] not in ("horizontal", "vertical", "both"):
+                fail("E_ENUM", ptr(path, "direction"), "direction must be 'horizontal', 'vertical', or 'both'")
+            if "duration" in action:
+                self.typecheck(action["duration"], "number", ptr(path, "duration"))
+                if action["duration"] < 0:
+                    fail("E_SIZE", ptr(path, "duration"), "scroll-to duration must be nonnegative")
+            if "easing" in action:
+                self.typecheck(action["easing"], "text", ptr(path, "easing"))
+                if action["easing"] not in MOVE_EASINGS:
+                    fail("E_ENUM", ptr(path, "easing"), f"Expected one of {MOVE_EASINGS}")
+        if kind == "set-size":
+            for axis in ("width", "height"):
+                if axis in action:
+                    sz_val = self.runtime(action[axis], scope, ptr(path, axis), expected="number")
+                    if sz_val["kind"] == "literal":
+                        out[axis] = sz_val["value"]
+                    else:
+                        out[axis] = sz_val
+            if "duration" in action:
+                self.typecheck(action["duration"], "number", ptr(path, "duration"))
+                if action["duration"] < 0:
+                    fail("E_SIZE", ptr(path, "duration"), "set-size duration must be nonnegative")
+            if "easing" in action:
+                self.typecheck(action["easing"], "text", ptr(path, "easing"))
+                if action["easing"] not in MOVE_EASINGS:
+                    fail("E_ENUM", ptr(path, "easing"), f"Expected one of {MOVE_EASINGS}")
+            if "anchor" in action:
+                self.typecheck(action["anchor"], "text", ptr(path, "anchor"))
         if kind == "link":
             page = action.get("page")
             if page not in self.pages:
@@ -3607,14 +3854,280 @@ class Frontend:
     def _not_rt_ast(rt_ast):
         return {"kind": "call", "fn": "not", "args": [rt_ast], "valueType": "boolean"}
 
-    def _alloc_branch_var(self):
+    def _alloc_branch_var(self, context_label=None):
         existing = {str(k).lower() for k in self.variables}
+        stem_ascii = re.sub(r"[^A-Za-z0-9_]+", "_", str(context_label or "")).strip("_")
+        if stem_ascii and not stem_ascii[0].isdigit():
+            base = f"{stem_ascii}_guard"
+        else:
+            base = "branch_guard"
+        if base.lower() not in existing:
+            self.variables[base] = {"type": "number", "value": 0}
+            return base
         while True:
             self._branch_var_counter += 1
-            cand = f"rp1_b_{self._branch_var_counter}"
+            cand = f"{base}_{self._branch_var_counter}"
             if cand.lower() not in existing:
                 self.variables[cand] = {"type": "number", "value": 0}
                 return cand
+
+    @classmethod
+    def _ast_read_vars(cls, node):
+        out = set()
+        if isinstance(node, dict):
+            if node.get("kind") == "variable" and node.get("name"):
+                out.add(node["name"])
+            for v in node.values():
+                out.update(cls._ast_read_vars(v))
+        elif isinstance(node, list):
+            for item in node:
+                out.update(cls._ast_read_vars(item))
+        return out
+
+    @classmethod
+    def _ast_read_widgets(cls, node):
+        out = set()
+        if isinstance(node, dict):
+            if node.get("kind") == "widget" and node.get("name"):
+                out.add(node["name"])
+            for v in node.values():
+                out.update(cls._ast_read_widgets(v))
+        elif isinstance(node, list):
+            for item in node:
+                out.update(cls._ast_read_widgets(item))
+        return out
+
+    @staticmethod
+    def _actions_write_vars(acts):
+        w_vars, w_widgets, unknown = set(), set(), False
+        for a in acts:
+            if not isinstance(a, dict):
+                continue
+            atype = a.get("type")
+            if atype == "set-variable" and a.get("variable"):
+                w_vars.add(a["variable"])
+            elif atype in {"set-text", "set-panel-state", "move", "set-size", "set-check", "set-selected", "set-option"} and a.get("target"):
+                w_widgets.add(a["target"])
+            elif atype == "raise-event" or (isinstance(atype, str) and atype.startswith("data-")):
+                unknown = True
+        return w_vars, w_widgets, unknown
+
+    @classmethod
+    def _stmt_effect_summary(cls, item):
+        kind, payload = item
+        if kind == "actions":
+            return cls._actions_write_vars(payload)
+        wv, ww, unk = set(), set(), False
+        for br in payload:
+            for sub in br["items"]:
+                sv, sw, su = cls._stmt_effect_summary(sub)
+                wv.update(sv)
+                ww.update(sw)
+                unk = unk or su
+        return wv, ww, unk
+
+    @staticmethod
+    def _cond_canon(node):
+        return json.dumps(node, sort_keys=True, ensure_ascii=False)
+
+    @classmethod
+    def _cond_conjuncts(cls, node):
+        if isinstance(node, dict) and node.get("kind") == "binary" and node.get("op") == "&&":
+            return [*cls._cond_conjuncts(node["left"]), *cls._cond_conjuncts(node["right"])]
+        return [node] if node is not None else []
+
+    @classmethod
+    def _cond_implies(cls, cand, target):
+        if target is None:
+            return True
+        if cand is None:
+            return False
+        if isinstance(target, dict) and target.get("kind") == "call" and target.get("fn") == "not" and len(target.get("args", [])) == 1:
+            if cls._cond_contradicts(cand, target["args"][0]):
+                return True
+        cand_set = {cls._cond_canon(c) for c in cls._cond_conjuncts(cand)}
+        return all(cls._cond_canon(t) in cand_set for t in cls._cond_conjuncts(target))
+
+    @classmethod
+    def _cond_contradicts(cls, a, b):
+        if a is None or b is None:
+            return False
+        for ca in cls._cond_conjuncts(a):
+            for cb in cls._cond_conjuncts(b):
+                if isinstance(ca, dict) and ca.get("kind") == "call" and ca.get("fn") == "not" and len(ca.get("args", [])) == 1:
+                    if cls._cond_canon(ca["args"][0]) == cls._cond_canon(cb):
+                        return True
+                if isinstance(cb, dict) and cb.get("kind") == "call" and cb.get("fn") == "not" and len(cb.get("args", [])) == 1:
+                    if cls._cond_canon(cb["args"][0]) == cls._cond_canon(ca):
+                        return True
+                if (
+                    isinstance(ca, dict) and ca.get("kind") == "binary" and ca.get("op") == "=="
+                    and isinstance(cb, dict) and cb.get("kind") == "binary" and cb.get("op") == "=="
+                ):
+                    la, ra = ca.get("left"), ca.get("right")
+                    lb, rb = cb.get("left"), cb.get("right")
+                    if la.get("kind") == "literal" and ra.get("kind") != "literal":
+                        la, ra = ra, la
+                    if lb.get("kind") == "literal" and rb.get("kind") != "literal":
+                        lb, rb = rb, lb
+                    if ra.get("kind") == "literal" and rb.get("kind") == "literal" and cls._cond_canon(la) == cls._cond_canon(lb) and ra.get("value") != rb.get("value"):
+                        return True
+        return False
+
+    @classmethod
+    def _item_uses_call_or_wait(cls, item):
+        kind, payload = item
+        if kind == "actions":
+            return any(isinstance(a, dict) and (a.get("type") in {"wait", "raise-event"} or str(a.get("type") or "").startswith("data-")) for a in payload)
+        return any(cls._item_uses_call_or_wait(sub) for br in payload for sub in br["items"])
+
+    @classmethod
+    def _raw_flatten_cases(cls, branches):
+        out = []
+        prior_neg = []
+        prev_conds = []
+        all_complete = True
+        for br in branches:
+            if not br["else"]:
+                branch_conds = [*prior_neg]
+                if br["when"] is not None:
+                    branch_conds.append(br["when"])
+                items = br["items"]
+                if items[0][0] == "actions":
+                    out.append({"conds": branch_conds, "actions": items[0][1], "desc": br["desc"]})
+                    sub_complete = True
+                else:
+                    sub_leaves, sub_complete = cls._raw_flatten_cases(items[0][1])
+                    for sl in sub_leaves:
+                        out.append({"conds": [*branch_conds, *sl["conds"]], "actions": sl["actions"], "desc": sl["desc"] or br["desc"]})
+                if br["when"] is not None:
+                    prev_conds.append(br["when"])
+                if not sub_complete:
+                    all_complete = False
+                    if br["when"] is not None:
+                        prior_neg.append(cls._not_rt_ast(br["when"]))
+            else:
+                else_conds = [cls._not_rt_ast(c) for c in prev_conds]
+                items = br["items"]
+                if items[0][0] == "actions":
+                    out.append({"conds": else_conds, "is_else": True, "actions": items[0][1], "desc": br["desc"]})
+                    sub_complete = True
+                else:
+                    sub_leaves, sub_complete = cls._raw_flatten_cases(items[0][1])
+                    for sl in sub_leaves:
+                        out.append({"conds": [*else_conds, *sl["conds"]], "is_else": bool(sl.get("is_else")), "actions": sl["actions"], "desc": sl["desc"] or br["desc"]})
+                if not sub_complete:
+                    all_complete = False
+        chain_complete = bool(branches and branches[-1]["else"] and all_complete)
+        if not chain_complete and prev_conds:
+            out.append({"conds": [cls._not_rt_ast(c) for c in prev_conds], "is_else": True, "actions": [], "desc": None})
+        return out, chain_complete
+
+    def _try_flatten_branch_items(self, items, true_preds, false_preds, path, title, max_leaves=8):
+        if len(items) < 2 or any(self._item_uses_call_or_wait(it) for it in items):
+            return None
+        paths = [{"conds": [], "known_true": list(true_preds), "known_false": list(false_preds), "acts": [], "w_vars": set(), "w_widgets": set(), "desc": None}]
+        for kind, payload in items:
+            if kind == "actions":
+                wv, ww, unk = self._actions_write_vars(payload)
+                if unk:
+                    return None
+                for p in paths:
+                    p["acts"] = [*p["acts"], *copy.deepcopy(payload)]
+                    p["w_vars"].update(wv)
+                    p["w_widgets"].update(ww)
+                    p["known_true"] = [pr for pr in p["known_true"] if not (self._ast_read_vars(pr) & wv) and not (self._ast_read_widgets(pr) & ww)]
+                    p["known_false"] = [pr for pr in p["known_false"] if not (self._ast_read_vars(pr) & wv) and not (self._ast_read_widgets(pr) & ww)]
+            else:
+                opt_sub = self._optimize_cases_branches(payload, title)
+                if not self._is_pure_decision_tree(opt_sub):
+                    return None
+                sub_leaves, _ = self._raw_flatten_cases(opt_sub)
+                new_paths = []
+                for p in paths:
+                    kt_canons = {self._cond_canon(c) for c in p["known_true"]}
+                    kf_canons = {self._cond_canon(c) for c in p["known_false"]}
+                    sub_prev_neg = []
+                    for sl in sub_leaves:
+                        for c in sl["conds"]:
+                            if (self._ast_read_vars(c) & p["w_vars"]) or (self._ast_read_widgets(c) & p["w_widgets"]):
+                                return None
+                        # Evaluate statically against already-established predicates along this path.
+                        dead = False
+                        needed_conds = []
+                        for c in sl["conds"]:
+                            cc = self._cond_canon(c)
+                            if cc in kt_canons or any(self._cond_implies(kt, c) for kt in p["known_true"]):
+                                continue
+                            if cc in kf_canons or any(self._cond_contradicts(kt, c) for kt in p["known_true"]):
+                                dead = True
+                                break
+                            needed_conds.append(c)
+                        if dead:
+                            continue
+                        if not sl["conds"] and sl.get("is_else"):
+                            # Else leaf only runs if prior sibling sub-leaves didn't trigger.
+                            if any(self._cond_canon(nc) in kf_canons for nc in [] if nc):
+                                pass
+                        wv_leaf, ww_leaf, unk_leaf = self._actions_write_vars(sl["actions"])
+                        if unk_leaf:
+                            return None
+                        combined_wv = p["w_vars"] | wv_leaf
+                        combined_ww = p["w_widgets"] | ww_leaf
+                        next_kt = [pr for pr in [*p["known_true"], *needed_conds] if not (self._ast_read_vars(pr) & combined_wv) and not (self._ast_read_widgets(pr) & combined_ww)]
+                        next_kf = [pr for pr in [*p["known_false"], *sub_prev_neg] if not (self._ast_read_vars(pr) & combined_wv) and not (self._ast_read_widgets(pr) & combined_ww)]
+                        new_paths.append({
+                            "conds": [*p["conds"], *needed_conds],
+                            "known_true": next_kt,
+                            "known_false": next_kf,
+                            "acts": [*p["acts"], *copy.deepcopy(sl["actions"])],
+                            "w_vars": combined_wv,
+                            "w_widgets": combined_ww,
+                            "desc": p["desc"] if (p["desc"] and p["desc"] != title and not needed_conds) else (sl["desc"] or p["desc"]),
+                        })
+                        if not needed_conds and not sl.get("is_else"):
+                            break
+                        for c in needed_conds:
+                            sub_prev_neg.append(c)
+                paths = [np for np in new_paths if np["acts"]]
+                if not paths or len(paths) > max_leaves:
+                    return None
+        if any(len(p["acts"]) > 12 for p in paths):
+            return None
+        if len(paths) == 1 and not paths[0]["conds"]:
+            return [("actions", paths[0]["acts"])]
+        out_branches = []
+        for idx, p in enumerate(paths):
+            is_last_else = idx == len(paths) - 1 and not p["conds"]
+            out_branches.append({
+                "when": None if is_last_else else self._and_rt_ast(p["conds"]),
+                "else": is_last_else,
+                "desc": p["desc"] or title,
+                "items": [("actions", p["acts"])],
+                "path": path,
+            })
+        if not all(b["when"] is not None or b["else"] for b in out_branches):
+            return None
+        return [("cases", out_branches)]
+
+    def _optimize_cases_branches(self, branches, title, inherited_true=()):
+        out = []
+        true_preds = list(inherited_true)
+        false_preds = []
+        for br in branches:
+            b_true = list(true_preds)
+            if br["when"] is not None and not br["else"]:
+                b_true.append(br["when"])
+            flattened = self._try_flatten_branch_items(br["items"], b_true, false_preds, br["path"], title)
+            if flattened is not None:
+                out.append({**br, "items": flattened})
+            elif len(br["items"]) == 1 and br["items"][0][0] == "cases":
+                out.append({**br, "items": [("cases", self._optimize_cases_branches(br["items"][0][1], title, b_true))]})
+            else:
+                out.append(br)
+            if br["when"] is not None and not br["else"]:
+                false_preds.append(br["when"])
+        return out
 
     def _stmt_contains_wait(self, item):
         kind, payload = item
@@ -3645,15 +4158,16 @@ class Frontend:
             })
         return ("cases", new_branches)
 
-    def _alloc_continuation(self, scope, path, tail_items, title, native):
+    def _alloc_continuation(self, scope, path, tail_items, title, native, *, label=None):
         page_id = scope.split("/")[0]
         while True:
             self._cont_counter += 1
-            cid = f"__rp1_cont_{page_id}_{self._cont_counter}"
+            cid = f"__cont_{page_id}_{self._cont_counter}"
             logical = f"{page_id}/root/{cid}"
             if logical not in self.symbols:
                 break
-        name = self.register(logical, "label", {"id": cid}, path)
+        cont_label = (label.strip() if isinstance(label, str) and label.strip() else f"后续判断_{self._cont_counter}")
+        name = self.register(logical, "label", {"id": cid, "name": cont_label}, path)
         node = {
             "type": "label",
             "id": cid,
@@ -3665,7 +4179,7 @@ class Frontend:
             "_hidden_lookup": True,
             "_when_default_visible": False,
         }
-        cases = self._lower_stmt_seq(tail_items, scope, path, title, native, guard_ast=None)
+        cases = self._lower_stmt_seq(tail_items, scope, path, f"执行 {name}", native, guard_ast=None)
         interaction = {
             "trigger": name,
             "sourceId": logical,
@@ -3719,7 +4233,7 @@ class Frontend:
             pending_act_paths.clear()
 
         for idx, item in enumerate(raw_seq):
-            ip = path if is_top_event and len(raw_seq) == 1 and not (isinstance(item, dict) and "cases" in item) else ptr(path, idx)
+            ip = path if is_top_event and len(raw_seq) == 1 else ptr(path, idx)
             if isinstance(item, dict) and "cases" in item:
                 flush_acts()
                 fields(item, {"cases"}, ip)
@@ -3779,11 +4293,70 @@ class Frontend:
                 return False
         return True
 
-    def _flatten_decision_tree(self, branches, inherited_conds, title):
+    def _format_rt_cond_label(self, node, guard_var=None):
+        if not isinstance(node, dict):
+            return ""
+        kind = node.get("kind")
+        if kind == "literal":
+            v = node.get("value")
+            return json.dumps(v, ensure_ascii=False) if isinstance(v, str) else ("true" if v is True else "false" if v is False else str(v))
+        if kind == "variable":
+            return str(node.get("name") or "")
+        if kind == "global":
+            return str(node.get("name") or "")
+        if kind == "widget":
+            acc = node.get("accessor", "value")
+            raw_ref = str(node.get("name") or "")
+            sym = next((s for s in self.symbols.values() if s.get("name") == raw_ref), None) if hasattr(self, "symbols") else None
+            ref_name = (sym.get("id", "").rsplit("/", 1)[-1] if sym and sym.get("id") else raw_ref) or raw_ref
+            return f"@{ref_name}" if acc in ("value", "text") else f"@{ref_name}.{acc}"
+        if kind == "binary":
+            op = node.get("op")
+            left = self._format_rt_cond_label(node.get("left"), guard_var)
+            right = self._format_rt_cond_label(node.get("right"), guard_var)
+            if op == "&&":
+                parts = [p for p in (left, right) if p]
+                return " 且 ".join(parts)
+            if op == "||":
+                return f"{left} 或 {right}"
+            if op == "==" and guard_var and left == guard_var and right == "1":
+                return "前序成立"
+            if op in ("==", "!=") and right in ("\"\"", "''"):
+                return f"{left}{'为空' if op == '==' else '非空'}"
+            if op == "==" and right in ("true", "false"):
+                return f"{left}{'成立' if right == 'true' else '不成立'}"
+            op_disp = {"==": "=", "!=": "≠", "<=": "≤", ">=": "≥"}.get(op, op)
+            return f"{left} {op_disp} {right}"
+        if kind == "call":
+            fn = node.get("fn")
+            args = [self._format_rt_cond_label(a, guard_var) for a in node.get("args", [])]
+            if fn == "not" and len(args) == 1:
+                return f"非{args[0]}"
+            if fn == "length" and len(args) == 1:
+                return f"{args[0]}长度"
+            if fn == "number" and len(args) == 1:
+                return f"{args[0]}数值"
+            if fn == "lower" and len(args) == 1:
+                return f"{args[0]}小写"
+            if fn == "upper" and len(args) == 1:
+                return f"{args[0]}大写"
+            if fn == "trim" and len(args) == 1:
+                return f"{args[0]}去空格"
+            if fn == "contains" and len(args) == 2:
+                return f"{args[0]}含{args[1]}"
+            if fn == "startsWith" and len(args) == 2:
+                return f"{args[0]}开头为{args[1]}"
+            if fn == "endsWith" and len(args) == 2:
+                return f"{args[0]}结尾为{args[1]}"
+            return f"{fn}({', '.join(args)})"
+        return ""
+
+    def _flatten_decision_tree(self, branches, inherited_conds, title, *, inherited_is_positive=True):
         flat_cases = []
         prior_incomplete_negations = []
         prev_conds = []
         all_branches_complete = True
+        g_var = getattr(self, "_active_guard_var", None)
         for br in branches:
             if not br["else"]:
                 branch_conds = [*inherited_conds, *prior_incomplete_negations]
@@ -3792,13 +4365,18 @@ class Frontend:
                 items = br["items"]
                 if items[0][0] == "actions":
                     combined = self._and_rt_ast(branch_conds)
-                    case_obj = {"description": br["desc"] or title, "actions": items[0][1]}
+                    desc = br["desc"] or title
+                    if combined is not None and inherited_conds and inherited_is_positive and not prior_incomplete_negations:
+                        fmt = self._format_rt_cond_label(combined, guard_var=g_var)
+                        if fmt:
+                            desc = f"当 {fmt}" if len(fmt) <= 44 else f"当 {fmt[:41]}…"
+                    case_obj = {"description": desc, "actions": items[0][1]}
                     if combined is not None:
                         case_obj["when"] = self._wrap_cond_ast(combined)
                     flat_cases.append(case_obj)
                     sub_complete = True
                 else:
-                    sub_cases, sub_complete = self._flatten_decision_tree(items[0][1], branch_conds, title)
+                    sub_cases, sub_complete = self._flatten_decision_tree(items[0][1], branch_conds, title, inherited_is_positive=inherited_is_positive)
                     flat_cases.extend(sub_cases)
                 if br["when"] is not None:
                     prev_conds.append(br["when"])
@@ -3815,7 +4393,8 @@ class Frontend:
                     else_conds = [*inherited_conds, *[self._not_rt_ast(c) for c in prev_conds]]
                     if items[0][0] == "actions":
                         combined = self._and_rt_ast(else_conds)
-                        case_obj = {"description": br["desc"] or title, "actions": items[0][1]}
+                        desc = br["desc"] or title
+                        case_obj = {"description": desc, "actions": items[0][1]}
                         if combined is not None:
                             case_obj["when"] = self._wrap_cond_ast(combined)
                         else:
@@ -3823,16 +4402,41 @@ class Frontend:
                         flat_cases.append(case_obj)
                         sub_complete = True
                     else:
-                        sub_cases, sub_complete = self._flatten_decision_tree(items[0][1], else_conds, title)
+                        sub_cases, sub_complete = self._flatten_decision_tree(items[0][1], else_conds, title, inherited_is_positive=False)
                         flat_cases.extend(sub_cases)
                 if not sub_complete:
                     all_branches_complete = False
         chain_complete = bool(branches and branches[-1]["else"] and all_branches_complete)
         return flat_cases, chain_complete
 
+    def _try_lower_single_branch_direct(self, branch, scope, path, title, native, guard_ast):
+        if branch["else"] or branch["when"] is None:
+            return None
+        eff_guard = self._and_rt_ast([guard_ast, branch["when"]])
+        guard_r_vars = self._ast_read_vars(eff_guard)
+        guard_r_widgets = self._ast_read_widgets(eff_guard)
+        intact = True
+        planned = []
+        for item in branch["items"]:
+            kind, payload = item
+            if intact:
+                planned.append((item, eff_guard))
+                wv, ww, unk = self._stmt_effect_summary(item)
+                if unk or (wv & guard_r_vars) or (ww & guard_r_widgets):
+                    intact = False
+            else:
+                if kind != "cases" or not payload or any(b["else"] or b["when"] is None or not self._cond_implies(b["when"], eff_guard) for b in payload):
+                    return None
+                planned.append((item, None))
+        out = []
+        for item, ig in planned:
+            out.extend(self._lower_stmt_seq([item], scope, branch["path"], title, native, guard_ast=ig))
+        return out
+
     def _lower_cases_stmt(self, branches, scope, path, title, native, guard_ast=None):
-        if self._is_pure_decision_tree(branches):
-            flat_cases, _ = self._flatten_decision_tree(branches, [guard_ast] if guard_ast is not None else [], title)
+        opt_branches = self._optimize_cases_branches(branches, title, [guard_ast] if guard_ast is not None else [])
+        if self._is_pure_decision_tree(opt_branches):
+            flat_cases, _ = self._flatten_decision_tree(opt_branches, [guard_ast] if guard_ast is not None else [], title)
             out = []
             for idx, fc in enumerate(flat_cases):
                 c_obj = {"description": fc["description"], "isNewIfGroup": idx == 0, "actions": fc["actions"]}
@@ -3844,13 +4448,46 @@ class Frontend:
                 out.append(c_obj)
             return out
 
-        # Tier 3: branch body contains multiple sequential statements or mixes actions with conditionals.
-        # Freeze winning branch index at entry so prelude mutations cannot clobber outer branch decisions.
-        tag_var = self._alloc_branch_var()
+        if len(opt_branches) == 1:
+            direct = self._try_lower_single_branch_direct(opt_branches[0], scope, path, title, native, guard_ast)
+            if direct is not None:
+                return direct
+            br0 = opt_branches[0]
+            if not br0["else"] and br0["when"] is not None and guard_ast is None and self.row_context(scope)[1] is None:
+                b0_items = br0["items"]
+                if len(b0_items) >= 2 and b0_items[0][0] == "actions" and not self._stmt_contains_wait(b0_items[0]):
+                    lead_actions = b0_items[0][1]
+                    rem_items = b0_items[1:]
+                else:
+                    lead_actions = []
+                    rem_items = b0_items
+                if rem_items and not any(self._stmt_contains_wait(it) for it in rem_items):
+                    cont_label = "条件后续处理"
+                    for it_k, it_p in rem_items:
+                        if it_k == "cases" and it_p:
+                            sub_acts = it_p[0].get("items", [("", [])])[0][1] if it_p[0].get("items") else []
+                            for sa in sub_acts:
+                                if isinstance(sa, dict) and sa.get("type") == "set-variable" and sa.get("variable"):
+                                    cont_label = f"后置更新_{sa['variable']}"
+                                    break
+                            break
+                    jump = self._alloc_continuation(scope, br0["path"], rem_items, title, native, label=cont_label)
+                    cond_desc = br0["desc"] or title
+                    return [{
+                        "description": cond_desc,
+                        "isNewIfGroup": True,
+                        "condition": "if",
+                        "when": self._wrap_cond_ast(br0["when"]),
+                        "actions": [*lead_actions, jump],
+                    }]
+
+        # Tier 3: branch body contains multiple sequential statements or mixes actions with conditionals
+        # where an inner step invalidates the outer guard before an unguarded/weaker subsequent step.
+        tag_var = self._alloc_branch_var(getattr(self, "_current_branch_context", None))
         tag_ref = {"kind": "variable", "name": tag_var, "valueType": "number"}
         entry_cases = []
         deferred = []
-        for idx, br in enumerate(branches):
+        for idx, br in enumerate(opt_branches):
             b_idx = idx + 1
             b_items = br["items"]
             lead_actions = []
@@ -3885,19 +4522,25 @@ class Frontend:
             entry_cases.append(c_obj)
 
         # Ensure tag_var is always cleanly reset on non-matching entry (or mismatched outer guard)
-        if guard_ast is not None or not branches[-1]["else"]:
+        if guard_ast is not None or not opt_branches[-1]["else"]:
             if not (len(entry_cases) == 1 and "when" not in entry_cases[0] and not entry_cases[0].get("condition")):
+                clean_title = re.sub(r"^(?:点击|执行)\s+", "", title or "").strip()
                 entry_cases.append({
-                    "description": title,
+                    "description": f"否则 · 未命中 {clean_title}" if clean_title else "否则",
                     "isNewIfGroup": False,
                     "condition": "else",
                     "actions": [{"type": "set-variable", "variable": tag_var, "value": 0}],
                 })
 
         out = list(entry_cases)
-        for b_idx, rem_items, b_path in deferred:
-            b_guard = {"kind": "binary", "op": "==", "left": tag_ref, "right": {"kind": "literal", "value": b_idx, "valueType": "number"}, "valueType": "boolean"}
-            out.extend(self._lower_stmt_seq(rem_items, scope, b_path, title, native, guard_ast=b_guard))
+        prev_guard_var = getattr(self, "_active_guard_var", None)
+        self._active_guard_var = tag_var
+        try:
+            for b_idx, rem_items, b_path in deferred:
+                b_guard = {"kind": "binary", "op": "==", "left": tag_ref, "right": {"kind": "literal", "value": b_idx, "valueType": "number"}, "valueType": "boolean"}
+                out.extend(self._lower_stmt_seq(rem_items, scope, b_path, title, native, guard_ast=b_guard))
+        finally:
+            self._active_guard_var = prev_guard_var
         return out
 
     def _lower_stmt_seq(self, items, scope, path, title, native, guard_ast=None):
@@ -3934,14 +4577,40 @@ class Frontend:
                 trigger_kind = trigger_symbol.get("kind")
                 if trigger_kind in CHECK_KINDS: native = "OnSelectedChange"
                 elif trigger_kind in OPTION_KINDS: native = "OnSelectionChange"
-            if not native or (page and event not in {"load", "OnLoad"}):
+            if not native or (page and event not in PAGE_EVENTS and native not in PAGE_EVENTS.values()):
                 fail("E_EVENT", ep, f"Unsupported event '{event}'")
             if native in PANEL_GESTURES.values() and trigger_symbol.get("kind") != "dynamic-panel":
                 fail("E_EVENT_TARGET", ep, "Swipe and drag events require a dynamic panel")
             if native in names:
                 fail("E_EVENT", ep, f"Duplicate event alias '{event}'")
             names.add(native)
-            title = "页面载入" if page and native == "OnLoad" else "RP/1 " + event
+            _ev_cn_map = {
+                "OnClick": "点击", "OnDoubleClick": "双击", "OnLoad": "载入", "OnPageLoad": "页面载入完成",
+                "OnTextChange": "输入改变", "OnSelectedChange": "勾选改变", "OnSelectionChange": "选项改变",
+                "OnFocus": "获得焦点", "OnLostFocus": "失去焦点",
+                "OnMouseOver": "鼠标移入", "OnMouseOut": "鼠标移出", "OnMouseMove": "鼠标移动",
+                "OnMouseDown": "鼠标按下", "OnMouseUp": "鼠标松开", "OnMouseHover": "鼠标悬停",
+                "OnLongClick": "长按", "OnContextMenu": "右键菜单",
+                "OnKeyDown": "按下按键", "OnKeyUp": "松开按键",
+                "OnSelect": "选中", "OnUnselect": "取消选中",
+                "OnMove": "移动时", "OnShow": "显示时", "OnHide": "隐藏时", "OnRotate": "旋转时",
+                "OnPanelStateChange": "状态改变", "OnDragStart": "开始拖动",
+                "OnDrag": "拖动时", "OnDragDrop": "拖动结束",
+                "OnSwipeLeft": "向左滑动", "OnSwipeRight": "向右滑动",
+                "OnSwipeUp": "向上滑动", "OnSwipeDown": "向下滑动",
+                "OnScroll": "滚动", "OnScrollUp": "向上滚动", "OnScrollDown": "向下滚动",
+                "OnResize": "尺寸改变", "OnAdaptiveViewChange": "自适应切换",
+            }
+            self._current_branch_context = str(trigger_symbol.get("id") or "").rsplit("/", 1)[-1].strip() or None
+            if page and native == "OnLoad":
+                title = "页面载入"
+            elif trigger_symbol.get("_hidden_lookup") or trigger_symbol.get("hiddenLookup"):
+                trg_name = str(trigger_symbol.get("name") or trigger_symbol.get("id") or "").rsplit("/", 1)[-1].strip()
+                title = f"执行 {trg_name}".strip() if trg_name else _ev_cn_map.get(native, native)
+            else:
+                ev_cn = _ev_cn_map.get(native, native)
+                trg_lbl = str(trigger_symbol.get("name") or trigger_symbol.get("id") or "").rsplit("/", 1)[-1].strip()
+                title = f"{ev_cn} {trg_lbl}".strip() if trg_lbl else ev_cn
             grouped = isinstance(actions, dict) and actions.get("_program_groups") is True
             if grouped:
                 fields(actions, {"cases", "_program_groups"}, ep)
@@ -4195,7 +4864,7 @@ class Frontend:
             by_id[logical.split("/")[0]]["interactions"].append({
                 "trigger": name, "sourceId": logical, "sourcePointer": path,
                 "events": [{"event": "OnLoad", "cases": [{
-                    "description": "RP/1 input rotation", "isNewIfGroup": True,
+                    "description": "载入恢复旋转角", "isNewIfGroup": True,
                     "actions": [{"type": "rotate", "target": name, "degree": angle,
                                  "rotateType": "location", "duration": 0, "easing": "none"}],
                 }]}],
@@ -4306,10 +4975,10 @@ class Frontend:
                         # Capture the selected row before leaving its live source page.
                         # This carries one selected snapshot, rather than the last added row.
                         load_cases.extend([
-                            {"description": f"RP/1 selected snapshot {variable}", "isNewIfGroup": True,
+                            {"description": f"读取已选快照 {variable}", "isNewIfGroup": True,
                              "when": {"left": {"variable": cache_key}, "op": "==", "right": {"variable": variable}},
                              "actions": copy.deepcopy(display_actions)},
-                            {"description": f"RP/1 initial lookup {variable}", "condition": "else", "isNewIfGroup": False,
+                            {"description": f"初始匹配快照 {variable}", "condition": "else", "isNewIfGroup": False,
                              "actions": copy.deepcopy(capture_actions + display_actions)},
                         ])
                         self.compiled_selection_views.append({
@@ -4320,7 +4989,7 @@ class Frontend:
                         })
                         continue
                 for row in dataset["rows"]:
-                    load_cases.append({"description": f"RP/1 bind {variable}={row[key]}",
+                    load_cases.append({"description": f"同步选中项 {variable}={row[key]}",
                         "isNewIfGroup": True,
                         "when": {"left": {"variable": variable}, "op": "==", "right": row[key]},
                         "actions": [{"type": "set-text", "target": name,
@@ -4333,7 +5002,7 @@ class Frontend:
                 self.current_trigger_id = None
                 ev_list = self.events({"load": [copy.deepcopy(c_auto["action"])]}, c_auto["scope"], c_auto["path"], page=True)
                 for c_item in ev_list[0]["cases"]:
-                    c_item["description"] = f"RP/1 carousel autoload {c_auto['action']['target']}"
+                    c_item["description"] = f"载入自动轮播 {c_auto['action']['target']}"
                     c_item["isNewIfGroup"] = True
                     load_cases.append(c_item)
             # Binding cases are independent `if`s. Distinct variables may match together.
@@ -4376,7 +5045,7 @@ class Frontend:
                             uc["when"] = {"left": {"runtime": bop_zero}, "op": "==", "right": {"runtime": {"kind": "literal", "value": True, "valueType": "boolean"}}}
             bridge_cases = [
                 {
-                    "description": f"RP/1 data bridge #{op['opId']}",
+                    "description": f"跨容器数据操作 #{op['opId']}",
                     "isNewIfGroup": True,
                     "condition": "if",
                     "bridgeCaller": op.get("callerTrigger"),

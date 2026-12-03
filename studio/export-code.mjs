@@ -272,6 +272,7 @@ function serializePageNode(n, assetRewriteMap, nodeUnsupportedMap, nodeSupported
     placeholder: n.placeholder || '',
     value: n.value ?? n.text ?? '',
     ...(Number.isInteger(n.maxLength) && n.maxLength >= 0 ? { maxLength: n.maxLength } : {}),
+    readOnly: Boolean(n.readOnly),
     multiline: Boolean(n.multiline),
     disabled: Boolean(n.disabled),
     ...(['checkbox', 'radio'].includes(n.type) ? { checked: Boolean(n.checked) } : {}),
@@ -450,11 +451,12 @@ function renderStaticInitialNodeHtml(n) {
       n.multiline ? 'padding:8px 12px;resize:none' : 'padding:0 12px'
     );
     const disAttr = n.disabled ? ' disabled' : '';
+    const roAttr = n.readOnly ? ' readonly' : '';
     const maxLenAttr = Number.isInteger(n.maxLength) && n.maxLength >= 0 ? ` maxlength="${n.maxLength}"` : '';
     if (n.multiline) {
-      return `<textarea class="export-node export-node-input" data-node-id="${escapeHtml(n.id)}" data-scoped-id="${escapeHtml(n.scopedId)}" data-node-type="input"${roleAttr}${unsupAttr}${disAttr}${maxLenAttr} placeholder="${escapeHtml(n.placeholder || '')}" style="${escapeHtml(styleParts.join(';'))}">${escapeHtml(n.value || n.text || '')}</textarea>`;
+      return `<textarea class="export-node export-node-input" data-node-id="${escapeHtml(n.id)}" data-scoped-id="${escapeHtml(n.scopedId)}" data-node-type="input"${roleAttr}${unsupAttr}${disAttr}${roAttr}${maxLenAttr} placeholder="${escapeHtml(n.placeholder || '')}" style="${escapeHtml(styleParts.join(';'))}">${escapeHtml(n.value || n.text || '')}</textarea>`;
     }
-    return `<input class="export-node export-node-input" data-node-id="${escapeHtml(n.id)}" data-scoped-id="${escapeHtml(n.scopedId)}" data-node-type="input"${roleAttr}${unsupAttr}${disAttr}${maxLenAttr} type="text" value="${escapeHtml(n.value || n.text || '')}" placeholder="${escapeHtml(n.placeholder || '')}" style="${escapeHtml(styleParts.join(';'))}" />`;
+    return `<input class="export-node export-node-input" data-node-id="${escapeHtml(n.id)}" data-scoped-id="${escapeHtml(n.scopedId)}" data-node-type="input"${roleAttr}${unsupAttr}${disAttr}${roAttr}${maxLenAttr} type="text" value="${escapeHtml(n.value || n.text || '')}" placeholder="${escapeHtml(n.placeholder || '')}" style="${escapeHtml(styleParts.join(';'))}" />`;
   }
 
   if (n.type === 'checkbox' || n.type === 'radio') {

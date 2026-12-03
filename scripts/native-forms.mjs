@@ -213,7 +213,7 @@ export function materializeNativeControl(sourceFile, outputFile, config) {
     const cloneFile = join(work, 'clone.rp');
     const report = synthesizeNativeFormWidget(sourceFile, cloneFile, {
       kind: config.kind, targetPageName: config.pageName, name: config.name,
-      x: config.x, y: config.y, width: config.width, height: config.height, maxLength: config.maxLength,
+      x: config.x, y: config.y, width: config.width, height: config.height, maxLength: config.maxLength, readOnly: config.readOnly,
     });
     let output = readFileSync(cloneFile);
     const record = readRecords(output).find(r => r.className === 'Axure:Page' && parsePayload(r).objects.has(report.id)

@@ -9,7 +9,7 @@ from difflib import get_close_matches
 import json
 import re
 from rp_language import LanguageError, SHORTHAND_NODE_KINDS, EVENT_SHORTHANDS
-from rplang.core import ACTION_PROPS, NODE_SOURCE_ALIASES
+from rplang.core import ACTION_PROPS, EVENTS, NODE_SOURCE_ALIASES
 
 SIMPLE_STR_RE = re.compile(r"^[A-Za-z0-9_.$@/#-]+$")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -531,7 +531,7 @@ def _norm_expr_val(v_raw, line_no=1):
         return parsed
     if parsed.startswith(("=", "[[")):
         return parsed
-    if re.search(r"(@|\$|var\.|widget\.|item\.|isOver\(|isNotOver\(|==|!=|>=|<=|&&|\|\||[+\-*/])", parsed):
+    if re.search(r"(@|\$|var\.|widget\.|item\.|Math\.|Date\.|Now\.|Window\.|Cursor\.|This\.|isOver\(|isNotOver\(|==|!=|>=|<=|&&|\|\||[+\-*/%])", parsed):
         return "=" + parsed
     return parsed
 
@@ -659,11 +659,34 @@ def _parse_action_stmt(line, line_no, pointer="/", column=1):
             act["state"] = st_tok
         act.update(_parse_kv_tail(s, pos, line_no))
         return act
-    if tok in ("show", "hide", "toggle", "enable", "disable", "focus"):
+    if tok in ("show", "hide", "toggle", "enable", "disable", "focus", "bring-to-front", "send-to-back"):
         t_tok, _ = _scan_token(s, pos, line_no)
         if not t_tok:
             raise _set_diag_span(LanguageError("E_DSL_SYNTAX", "/", f"{tok} requires target at line {line_no}"), line_no, 1)
         return {"type": tok, "target": t_tok.lstrip("@#")}
+    if tok == "close-current":
+        return {"type": "close-current"}
+    if tok == "rotate":
+        t_tok, pos = _scan_token(s, pos, line_no)
+        if not t_tok:
+            invalid(f"rotate requires target at line {line_no}")
+        kvs = _parse_kv_tail(s, pos, line_no)
+        if "degree" in kvs and isinstance(kvs["degree"], str):
+            kvs["degree"] = _norm_expr_val(kvs["degree"], line_no)
+        return {"type": "rotate", "target": t_tok.lstrip("@#"), **kvs}
+    if tok == "set-opacity":
+        t_tok, pos = _scan_token(s, pos, line_no)
+        if not t_tok:
+            invalid(f"set-opacity requires target at line {line_no}")
+        kvs = _parse_kv_tail(s, pos, line_no)
+        if "opacity" in kvs and isinstance(kvs["opacity"], str):
+            kvs["opacity"] = _norm_expr_val(kvs["opacity"], line_no)
+        return {"type": "set-opacity", "target": t_tok.lstrip("@#"), **kvs}
+    if tok == "set-image":
+        t_tok, pos = _scan_token(s, pos, line_no)
+        if not t_tok:
+            invalid(f"set-image requires target at line {line_no}")
+        return {"type": "set-image", "target": t_tok.lstrip("@#"), **_parse_kv_tail(s, pos, line_no)}
     if tok in ("goto", "link", "navigate"):
         p_tok, _ = _scan_token(s, pos, line_no)
         if not p_tok:
@@ -893,7 +916,7 @@ def _parse_node_block(raw_lines, idx, base_indent, ptr_prefix, span_map):
             elif k.startswith("+"):
                 ev_sh = k[1:]
                 ev_parsed = _parse_value(v_raw, line_no)
-                if ev_sh in ("click", "change", "focus", "blur", "load", "statechange", "mouseover", "mouseout", "selectedchange", "selectionchange"):
+                if ev_sh in EVENTS or ev_sh in EVENTS.values():
                     node.setdefault("on", {})[ev_sh] = ev_parsed
                     span_map[f"{ptr_prefix}/on/{ev_sh}"] = {"line": line_no, "column": indent + saved + 1}
                 else:
@@ -975,7 +998,7 @@ def _parse_node_block(raw_lines, idx, base_indent, ptr_prefix, span_map):
                 else:
                     ev_parsed = _parse_value(tail, c_line_no)
                     idx += 1
-            if ev_sh in ("click", "change", "focus", "blur", "load", "statechange", "mouseover", "mouseout", "selectedchange", "selectionchange"):
+            if ev_sh in EVENTS or ev_sh in EVENTS.values():
                 node.setdefault("on", {})[ev_sh] = ev_parsed
                 span_map[f"{ptr_prefix}/on/{ev_sh}"] = {"line": c_line_no, "column": c_indent + 1}
             else:

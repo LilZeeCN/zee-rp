@@ -445,7 +445,7 @@ export function buildInteractiveRp(
         const report = synthesizeNativeFormWidget(input, output, {
           kind: 'input', targetPageName: 'Page 1', name: inp.name,
           x: inp.x, y: inp.y, width: inp.w, height: inp.h,
-          inputStyle: inp.style, placeholder: inp.placeholder, maxLength: inp.maxLength,
+          inputStyle: inp.style, placeholder: inp.placeholder, maxLength: inp.maxLength, readOnly: inp.readOnly,
         });
         setWidgetText(output, initialized, 'Page 1', inp.name, inp.value ?? '');
         buf = readFileSync(initialized);
@@ -671,12 +671,12 @@ export function buildInteractiveRp(
     const views = plan.adaptiveViews;
     const ordered = views.some(v => v.condition) ? views : [...views].sort((a, b) => b.width - a.width);
     const cases = ordered.map((view, index) => ({
-      description: `RP/1 adaptive ${view.id || view.name}`, isNewIfGroup: index === 0,
+      description: `自适应视图 ${view.id || view.name}`, isNewIfGroup: index === 0,
       condition: index === 0 ? 'if' : 'else-if',
       when: { left: { runtime: { kind: 'viewport-width', valueType: 'number' } }, op: view.condition ?? '>=', right: view.width },
       actions: [{ type: 'set-adaptive-view', view: view.name || view.id }],
     }));
-    cases.push({ description: 'RP/1 adaptive fallback', condition: 'else', isNewIfGroup: false,
+    cases.push({ description: '自适应视图回退', condition: 'else', isNewIfGroup: false,
       actions: [{ type: 'set-adaptive-view', view: views.some(v => v.condition) ? 'base' : ordered.at(-1).name || ordered.at(-1).id }] });
     for (const page of pagesList.filter(p => !p.static)) {
       let ix = deferredInteractions.find(d => d.pageName === page.pageName && d.ix.trigger === 'page')?.ix;
@@ -699,14 +699,44 @@ export function buildInteractiveRp(
   const interactionWriter = createInteractionWriter(currentBuf);
   let boundInteractions = 0;
   reportPrototypeProgress('bind-interactions', 0, deferredInteractions.length);
+  const pageIdByName = new Map(pagesList.map(p => [p.pageName, p.id]));
+  const humanizeCaseDescription = (desc, pageName) => {
+    if (!desc || !(plan.sourceMap ?? []).length) return desc;
+    const pid = pageIdByName.get(pageName);
+    const localSyms = (plan.sourceMap ?? []).filter(s => s.display && s.display !== s.name && (!pid || !s.pageId || s.pageId === pid));
+    const pairs = [];
+    const seen = new Set();
+    for (const s of localSyms) {
+      const relId = s.pageId && s.id?.startsWith(`${s.pageId}/`) ? s.id.slice(s.pageId.length + 1) : null;
+      for (const k of [s.nativeName, s.name, relId, s.id?.split('/').pop()]) {
+        if (k && k !== s.display && !seen.has(k)) {
+          seen.add(k);
+          pairs.push([k, s.display]);
+        }
+      }
+    }
+    pairs.sort((a, b) => b[0].length - a[0].length);
+    let out = desc;
+    for (const [key, disp] of pairs) {
+      const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Replace logical/backend identifier tokens cleanly, stripping any leading @ widget prefix.
+      out = out.replace(new RegExp(`(?<=^|[\\s(·]|触发|调用|显示|隐藏|切换|启用|禁用|设置|更新)@?(${esc})(?=$|[\\s.)\\],]|长度|数值|文本|状态|宽度|高度)`, 'g'), disp);
+      out = out.replace(new RegExp(`@(${esc})`, 'g'), disp);
+    }
+    return out;
+  };
   for (const { pageName, masterName, ix } of deferredInteractions) {
     const isPageTrig = ix.trigger === 'page' || (typeof ix.trigger === 'object' && ix.trigger?.page && !ix.trigger?.widget);
     const owner = masterName ? { master: masterName } : { page: pageName };
     const trig = isPageTrig ? owner
       : { ...(typeof ix.trigger === 'object' ? ix.trigger : { widget: ix.trigger }), ...owner };
+    const normEvents = normalizeEvents(ix.events).map(ev => ({
+      ...ev,
+      cases: (ev.cases ?? []).map(c => ({ ...c, description: humanizeCaseDescription(c.description, pageName) })),
+    }));
     let res;
     try {
-      res = interactionWriter.add(trig, normalizeEvents(ix.events), { replaceEvent: true, version: 9 });
+      res = interactionWriter.add(trig, normEvents, { replaceEvent: true, version: 9 });
     } catch (cause) {
       if (!ix.sourcePointer) throw cause;
       const error = new Error(cause.message);
@@ -740,12 +770,48 @@ export function buildInteractiveRp(
     native: nativeWidgets.filter(w => w.name === (symbol.nativeName ?? symbol.name))
       .map(w => ({ record: w.record, id: w.id, container: w.container ?? [] })),
   }));
-  const renames = new Map();
-  for (const symbol of sourceMap) if (symbol.display && symbol.display !== symbol.name) {
+  const matchesWrapperName = (widgetName, symbol) => {
     const backendName = symbol.nativeName ?? symbol.name;
-    // Frames and generated backgrounds also appear in OUTLINE.
-    for (const w of nativeWidgets) if (w.name?.includes(backendName))
-      renames.set(`${w.record}:${w.id}`, { record: w.record, id: w.id, name: w.name.replace(backendName, symbol.display) });
+    if (!widgetName || !backendName) return false;
+    if (widgetName === backendName) return { kind: 'primary' };
+    const esc = backendName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pagePrefix = symbol.pageId ? `${symbol.pageId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-` : '(?:[A-Za-z0-9_-]+-)?';
+    const mBgFrame = widgetName.match(new RegExp(`^${pagePrefix}bg-frame-(${esc}(?:_\\d+)?)$`));
+    if (mBgFrame) return { kind: 'bg-frame', suffix: mBgFrame[1].slice(backendName.length) };
+    const mFrame = widgetName.match(new RegExp(`^frame-(${esc}(?:_\\d+)?)$`));
+    if (mFrame) return { kind: 'frame', suffix: mFrame[1].slice(backendName.length) };
+    const mBgBox = widgetName.match(new RegExp(`^bg-(?:box-)?(${esc}(?:_\\d+)?)$`));
+    if (mBgBox) return { kind: 'bg', suffix: mBgBox[1].slice(backendName.length) };
+    const mGrpBox = widgetName.match(new RegExp(`^grp-box-(${esc}(?:_\\d+)?)$`));
+    if (mGrpBox) return { kind: 'grp', suffix: mGrpBox[1].slice(backendName.length) };
+    if (widgetName.startsWith(`__native-slot-${backendName}`)) return { kind: 'slot', suffix: widgetName.slice(`__native-slot-${backendName}`.length) };
+    if (widgetName.startsWith(backendName) && /^-(?:bg|x|cap|l\d+|s\d+)(?:_\d+)?$/.test(widgetName.slice(backendName.length))) {
+      return { kind: 'suffix', suffix: widgetName.slice(backendName.length) };
+    }
+    return false;
+  };
+  const renameSymbols = [...sourceMap]
+    .filter(symbol => symbol.display && symbol.display !== symbol.name)
+    .sort((a, b) => (b.nativeName ?? b.name).length - (a.nativeName ?? a.name).length);
+  const renames = new Map();
+  for (const symbol of renameSymbols) {
+    const backendName = symbol.nativeName ?? symbol.name;
+    const isInput = symbol.kind === 'input' || symbol.kind === 'textarea';
+    // Frames and generated backgrounds also appear in OUTLINE; humanize wrapper prefixes cleanly.
+    for (const w of nativeWidgets) {
+      const key = `${w.record}:${w.id}`;
+      const match = !renames.has(key) && matchesWrapperName(w.name, symbol);
+      if (!match) continue;
+      let nextName;
+      if (match.kind === 'primary') nextName = symbol.display;
+      else if (match.kind === 'frame') nextName = `${symbol.display}（画板层）${match.suffix}`;
+      else if (match.kind === 'bg-frame') nextName = `${symbol.display}_画板底板${match.suffix}`;
+      else if (match.kind === 'bg') nextName = `${symbol.display}_${isInput ? '外框' : '底板'}${match.suffix}`;
+      else if (match.kind === 'grp') nextName = `${symbol.display}_容器${match.suffix}`;
+      else if (match.kind === 'slot') nextName = `${symbol.display}_槽位${match.suffix}`;
+      else nextName = `${symbol.display}${match.suffix}`;
+      renames.set(key, { record: w.record, id: w.id, name: nextName });
+    }
   }
   if (renames.size) currentBuf = setWidgetNames(currentBuf, [...renames.values()]).file;
   const finalSummary = renames.size ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true }) : assembledSummary;

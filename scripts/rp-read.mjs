@@ -36,9 +36,16 @@ const strOf = node => (node && node.tag === 8 ? node.text : undefined);
 const intOf = node => (node === undefined || node === null ? undefined : node.value);
 
 function textBoxLimit(object) {
+  const out = {};
   const limit = field(object.body, 'MaxLength');
-  return object.className === 'Axure:DiagramObject:TextBox' && limit?.tag === 5 && limit.value <= 2147483647
-    ? { maxLength: limit.value } : {};
+  if (object.className === 'Axure:DiagramObject:TextBox' && limit?.tag === 5 && limit.value <= 2147483647) {
+    out.maxLength = limit.value;
+  }
+  const ro = field(object.body, 'ReadOnly');
+  if ((object.className === 'Axure:DiagramObject:TextBox' || object.className === 'Axure:DiagramObject:TextArea') && (ro?.value === true || ro?.value === 1)) {
+    out.readOnly = true;
+  }
+  return out;
 }
 const pairValues = node => (node && Array.isArray(node.values) ? node.values : null);
 // RepeaterStyle is a style object created by native saves, not a diagram
@@ -149,9 +156,11 @@ function interactionUsage(graph, root) {
       const expression = strOf(field(node.body, 'value'));
       if (expression && /\[\[|\]\]/.test(expression)) {
         const bindings = Object.fromEntries((field(node.body, 'scope')?.entries ?? []).map(([key]) => [strOf(key), true]));
+        const scopeKeys = new Set(Object.keys(bindings).map(key => key.toLowerCase()));
         for (const ref of field(node.body, 'variable-identifiers')?.items ?? []) {
           const identifier = graph.objects.get(ref.value);
           const name = strOf(field(identifier?.body ?? {}, 'Name'));
+          if (name && !scopeKeys.has(name.toLowerCase())) reads.add(name);
           if (name && !Object.keys(bindings).some(alias => alias.toLowerCase() === name.toLowerCase())) Object.defineProperty(bindings, name, { value: true, enumerable: true });
         }
         expressions.push({ expression, bindings });
@@ -241,7 +250,7 @@ function describeAction(graph, action, version, widgetsByGuid, panelStates) {
           if (fnName === 'GetGlobalVariableValue') {
             const gv = graph.objects.get(callArgs[0]?.value);
             const vName = strOf(field(gv?.body ?? {}, 'variable-name'));
-            if (vName) replacement = `var.${vName}`;
+            if (vName) replacement = /^[A-Za-z_][A-Za-z0-9_]*$/.test(vName) ? vName : `var.${vName}`;
           } else if (fnName === 'GetWidgetText' || fnName === 'GetPanelState' || fnName === 'GetWidget') {
             const pl = graph.objects.get(callArgs[0]?.value);
             const pObj = graph.objects.get(field(pl?.body ?? {}, 'value')?.value);
@@ -520,7 +529,7 @@ function describeAction(graph, action, version, widgetsByGuid, panelStates) {
         const variableName = strOf(field(variable?.body ?? {}, 'variable-name')) ?? '(未知变量)';
         type = 'set-variable';
         human = `设置全局变量 ${variableName} = ${JSON.stringify(literal(args[1]) ?? '')}`;
-      } else if (fn === 'SetWidgetRichText') {
+      } else if (fn === 'SetWidgetRichText' || fn === 'SetWidgetFormText') {
         const block = graph.objects.get(field(action.body, 'action')?.value);
         const call = graph.objects.get(field(block?.body ?? {}, 'subexpressions')?.items?.[0]?.value);
         const args = field(call?.body ?? {}, 'args')?.items ?? [];
@@ -531,30 +540,60 @@ function describeAction(graph, action, version, widgetsByGuid, panelStates) {
         const value = graph.objects.get(args[1]?.value);
         const text = strOf(field(value?.body ?? {}, 'value')) ?? '';
         const targetName = target ? widgetName(target) || `${shortType(target.className)}#${target.id}` : '(未指定)';
+        const isPlain = fn === 'SetWidgetFormText' || strOf(field(graph.objects.get(args[2]?.value)?.body ?? {}, 'value')) !== 'False';
+        const verb = isPlain ? '设置文本' : '设置富文本';
+        const scopeEntries = field(value?.body ?? {}, 'scope')?.entries ?? [];
         const identifier = (field(value?.body ?? {}, 'variable-identifiers')?.items ?? [])
           .map(item => graph.objects.get(item.value))
           .find(candidate => candidate?.className === 'Axure:Expr:TextVariableIdentifier');
         let variableName = strOf(field(identifier?.body ?? {}, 'Name'));
-        let isDirectVariable = Boolean(variableName && text.includes(`[[${variableName}]]`));
-        if (isDirectVariable && /^rpv\d+$/.test(variableName)) {
-          const scopeEntry = (field(value?.body ?? {}, 'scope')?.entries ?? [])
-            .find(([k]) => strOf(k) === variableName);
+        let isDirectVariable = Boolean(variableName && text.trim() === `[[${variableName}]]`);
+        if (isDirectVariable && scopeEntries.length) {
+          const scopeEntry = scopeEntries.find(([k]) => strOf(k)?.toLowerCase() === variableName.toLowerCase());
           const exprObj = scopeEntry ? graph.objects.get(scopeEntry[1]?.value) : undefined;
           if (exprObj?.className === 'Axure:Expr:FCall' && strOf(field(exprObj.body, 'function-name')) === 'GetGlobalVariableValue') {
             const gv = graph.objects.get((field(exprObj.body, 'args')?.items ?? [])[0]?.value);
             const resolvedVar = strOf(field(gv?.body ?? {}, 'variable-name'));
             if (resolvedVar) variableName = resolvedVar;
-          } else {
+          } else if (scopeEntry) {
             isDirectVariable = false;
           }
         }
         if (isDirectVariable && variableName) {
-          type = 'set-rich-text-from-variable';
-          human = `设置富文本 ${targetName} = 全局变量 ${variableName}`;
+          type = isPlain ? 'set-text' : 'set-rich-text-from-variable';
+          human = `${verb} ${targetName} = 全局变量 ${variableName}`;
         } else {
-          type = 'set-rich-text';
-          const resolvedText = resolveStringLiteral(value) ?? text;
-          human = `设置富文本 ${targetName} = ${JSON.stringify(resolvedText)}`;
+          type = isPlain ? 'set-text' : 'set-rich-text';
+          const lvarNotes = [];
+          for (const [kNode, vNode] of scopeEntries) {
+            const alias = strOf(kNode);
+            if (!alias || /^(?:rpv|TXT)\d+$/i.test(alias)) continue;
+            const exprObj = graph.objects.get(vNode?.value);
+            if (exprObj?.className !== 'Axure:Expr:FCall') continue;
+            const fnName = strOf(field(exprObj.body, 'function-name'));
+            const callArgs = field(exprObj.body, 'args')?.items ?? [];
+            if (fnName === 'GetWidgetText' || fnName === 'GetPanelState' || fnName === 'GetWidget') {
+              const pl = graph.objects.get(callArgs[0]?.value);
+              const pObj = graph.objects.get(field(pl?.body ?? {}, 'value')?.value);
+              const wTarget = resolveWidget(field(pObj?.body ?? {}, 'object-id')?.value);
+              const wName = wTarget ? widgetName(wTarget) : null;
+              if (wName && new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`).test(text)) {
+                lvarNotes.push(`${alias} = @${wName}${fnName === 'GetPanelState' ? '.state' : ''}`);
+              }
+            } else if (fnName === 'GetGlobalVariableValue') {
+              const gv = graph.objects.get(callArgs[0]?.value);
+              const vName = strOf(field(gv?.body ?? {}, 'variable-name'));
+              if (vName && alias !== vName && new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`).test(text)) {
+                lvarNotes.push(`${alias} = ${vName}`);
+              }
+            }
+          }
+          if (lvarNotes.length) {
+            human = `${verb} ${targetName} = ${JSON.stringify(text)}（${lvarNotes.join('，')}）`;
+          } else {
+            const resolvedText = resolveStringLiteral(value) ?? text;
+            human = `${verb} ${targetName} = ${JSON.stringify(resolvedText)}`;
+          }
         }
       } else {
         type = /SetText/i.test(fn) ? 'set-text' : /Check/i.test(fn) ? 'set-check' : /Select/i.test(fn) ? 'set-selected' : 'set-function';

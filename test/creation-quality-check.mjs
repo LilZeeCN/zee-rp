@@ -47,7 +47,7 @@ try {
     const list = (await client.listTools()).tools;
     assert.equal(list.length, 30);
     assert.equal(new Set(list.map(t => t.name)).size, list.length);
-    assert.equal(list.find(t => t.name === 'diagnose_prototype').annotations.readOnlyHint, true);
+    assert.equal(list.find(t => t.name === 'diagnose_prototype').annotations.readOnlyHint, false);
     assert.equal(list.find(t => t.name === 'preview_prototype').annotations.readOnlyHint, false);
     assert.equal((await call('runtime_info', {})).toolCount, list.length);
   });

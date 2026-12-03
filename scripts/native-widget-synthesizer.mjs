@@ -599,6 +599,7 @@ export function synthesizeNativeFormWidget(targetFile, outputFile, {
   inputStyle,
   placeholder,
   maxLength,
+  readOnly,
 }) {
   if (!kind || !targetPageName || !name) {
     throw new Error('kind, targetPageName, and name are required');
@@ -673,6 +674,13 @@ export function synthesizeNativeFormWidget(targetFile, outputFile, {
     const val = { tag: 5, value: maxLength };
     if (entry) Object.assign(entry, val);
     else widget.body.entries.push([intern('MaxLength'), val]);
+  }
+
+  if (readOnly !== undefined) {
+    const roEntry = field(widget.body, 'ReadOnly');
+    const val = { tag: 0x19, value: Boolean(readOnly) };
+    if (roEntry) Object.assign(roEntry, val);
+    else widget.body.entries.push([intern('ReadOnly'), { tag: 0x19, value: Boolean(readOnly) }]);
   }
 
   if (inputStyle) {

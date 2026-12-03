@@ -122,6 +122,7 @@ reject("250 nested boxes", deep, "E_DEPTH")
 spec = fixture()
 child(spec, 4)["onClick"] = "goto home"
 child(spec, 0)["text"] = "='a' + $n"
+child(spec, 3)["onSubmit"].append({"set": {"$n": 2}})
 spec["tabBar"] = ["home"]
 spec["statecharts"] = {"sc": {"initial": "a", "states": ["a"], "transitions": []}}
 lowered, ir = compile_language(spec)

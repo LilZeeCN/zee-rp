@@ -181,9 +181,31 @@ function installAxureStartupProbe() {
       startup.virtualNow = true;
       provider.getVariableValue = function(name, eventInfo, ...rest) {
         // Keep the browser's real clock for painting/animation. Only Axure's
-        // event-local Now advances with the CDP scenario clock.
-        if (typeof name === 'string' && name.toLowerCase() === 'now' && eventInfo) {
-          eventInfo = { ...eventInfo, now: new Date(window.__zeeClock.timestamp) };
+        // event-local Now and implicit clock globals advance with the CDP scenario clock.
+        if (typeof name === 'string') {
+          const low = name.toLowerCase();
+          if (low === 'now' && eventInfo) {
+            eventInfo = { ...eventInfo, now: new Date(window.__zeeClock.timestamp) };
+          } else if (new Set(['year', 'month', 'monthname', 'day', 'dayofweek', 'hours', 'minutes', 'seconds', 'time']).has(low)) {
+            const docVars = api?.document?.globalVariables;
+            const definedList = api?.pageData?.variables;
+            const isDeclared = Boolean(
+              (docVars && (Object.hasOwn(docVars, low) || Object.keys(docVars).some(k => k.toLowerCase() === low)))
+              || (Array.isArray(definedList) && definedList.some(k => String(k).toLowerCase() === low)),
+            );
+            if (!isDeclared) {
+              const dt = new Date(window.__zeeClock.timestamp);
+              if (low === 'year') return dt.getFullYear();
+              if (low === 'month') return dt.getMonth() + 1;
+              if (low === 'monthname') return window.$axure?.getMonthName ? window.$axure.getMonthName(dt.getMonth()) : '';
+              if (low === 'day') return dt.getDate();
+              if (low === 'dayofweek') return window.$axure?.getDayOfWeek ? window.$axure.getDayOfWeek(dt.getDay()) : '';
+              if (low === 'hours') return dt.getHours();
+              if (low === 'minutes') return dt.getMinutes();
+              if (low === 'seconds') return dt.getSeconds();
+              if (low === 'time') return dt.toLocaleTimeString();
+            }
+          }
         }
         return Reflect.apply(getVariable, this, [name, eventInfo, ...rest]);
       };
@@ -442,8 +464,12 @@ export function resolvePreviewSymbol(map, target, { activePageName, activePageId
     });
     if (local.length) found = local;
   }
-  if (found.length !== 1) throw Object.assign(new Error(`当前页未找到唯一目标「${target}」。请用页面ID/元件ID（如 home/save_btn）或候选项定位。外部 HTML 可使用 Axure 元件名（DOM 中的 data-label）。`),
-    { code: 'E_PREVIEW_TARGET', candidates: found.map(s => s.id) });
+  if (found.length !== 1) {
+    const msg = found.length > 1
+      ? `当前页目标「${target}」重名或存在多个匹配项（${found.map(s => s.id).join('、')}）。请用页面ID/元件ID（如 home/save_btn）或候选项定位。`
+      : `当前页未找到唯一目标「${target}」。请用页面ID/元件ID（如 home/save_btn）或候选项定位。外部 HTML 可使用 Axure 元件名（DOM 中的 data-label）。`;
+    throw Object.assign(new Error(msg), { code: 'E_PREVIEW_TARGET', candidates: found.map(s => s.id) });
+  }
   return found[0];
 }
 

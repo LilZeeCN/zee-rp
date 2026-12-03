@@ -1825,6 +1825,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         rawText: n.text ?? n.content ?? null,
         placeholder: n.placeholder ?? null,
         ...(Number.isInteger(n.maxLength) && n.maxLength >= 0 ? { maxLength: n.maxLength } : {}),
+        ...(n.readOnly ? { readOnly: true } : {}),
         ...(n.multiline ? { multiline: true } : {}),
         ...(n.disabled ? { disabled: true } : {}),
         ...(['checkbox', 'radio'].includes(n.type) ? { checked: Boolean(n.checked ?? n.selected) } : {}),

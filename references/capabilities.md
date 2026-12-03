@@ -3,6 +3,7 @@
 ## v0.4.5 原型验证与 Studio 闭环
 
 - 原生 RP9 官方 HTML 和 Studio 离线 HTML 均已实测中继器增删改、组合筛选、排序、翻页和自动枚举搜索。原生母版在 390px 和 1280px 视口分别检查。
+- **输入框隐形文字防呆与结构对比度门禁（2026-11-29）**：未显式声明 `fill` 的 `input`/`textarea`（或 `native-form`）若默认浅色表面与前景文字 WCAG 对比度 `< 3.0` 且所在容器实底对比度 `>= 3.0`，布局器自动清为透明继承容器底色（并尊重 `strokeWidth=0`）；审计阶段以 `no_invisible_text`（`E_INVISIBLE_TEXT_CONTRAST`）拦截局部文本对比度异常。`frontend.py` / `native_program.py` / `native-program-patch.mjs` 支持顶层单分支嵌套块的无 `_guard` 续体提升、领域 display 名替换与增量 `add-interaction` 自动续体物化。
 - `PROOF.md` 汇总结构检查、浏览器断言、可达性及视觉证据。带语义等价复用的报告同时记录来源原型的 SHA-256 与原验证时间。
 - `verifyMode:"fast"` 使用 Studio HTML 回放。可通过 `noCache:true` 在复验时关闭缓存，或用 `engine:"official"` 指定官方 HTML。
 - 相同源稿和工具指纹下可以复用未改页面的布局、光栅和原生静态页面字节。跨原型复用行为证明限于已校验几何与交互一致的纯前景色变化。
@@ -36,11 +37,15 @@
 
 `parsePayload` 遇到未识别的 Tag 码时不再直接报错。该语法是位置式的，未知 Tag 没有自描述边界，所以做法是把 7 种候选布局（无载荷、1/2/4/8 字节、dict、list）逐个代入重解析整条记录：只有恰好解析到末尾、通过四条在 1,141 条真实记录上零违反的结构判据（顶层框架 `[GUID 列表][0x1a][0xf][0x12][对象…][0x1c]` 且首对象类名等于记录类名、对象 body 为 dict、字符串引用与类索引在表内、dict 键不是容器），并且结论唯一时才采信。多解、无解或宽度不在候选集内时照旧报错。不透明布局的载荷原样写回；透明容器的子节点照常解析、可修改。长度或计数前缀的布局与对象布局不设候选：前者在候选集外的宽度上有误采信，后者在真实记录里不存在（对象全部顶层平铺）。证据：36,800 次真实记录注入误采信 0，非空 dict / list / 标量恢复率约 85–99%；现有 1,141 条真实记录行为不变且重编码逐字节等价。**未做 Axure 原生打开验证**——现有样本不含未知 Tag，无法构造原生真值。
 
-## 原生交互程序
+## 原生交互程序与手搓结构化降级（2026-11-29 升级）
 
-`generate_prototype(programs)` 与 `rp_command(add-interaction, params.programs)` 共用 RP9 编译器。支持多页编译、共享过程、通过 GUID 给独立 RP9 模板增量写入及有界异步循环。具名 `tasks` 支持同页并行、独立参数和局部变量、取消及 `restart` / `ignore` 重入策略。原生唤醒按任务和等待时长入队，通过顺序归属确认恢复权。简单流程内联到业务元件，所有复杂流程每页共用一个隐藏调度元件。计算器、毫秒倒计时与失焦表单在同一 RP9 中通过 63 步官方浏览器验收。并行倒计时示例通过取消、重启、旧唤醒和同页任务隔离测试。见[原生交互工作流](../docs/native-interaction-workflow.md)。
+`generate_prototype(programs)` 与 `rp_command(add-interaction, params.programs)` 共用 RP9 编译器。支持多页编译、共享过程、通过 GUID 给独立 RP9 模板增量写入、有界异步循环与并发 `tasks`（`restart` / `ignore` / `cancel`）：
+- **无调度器手搓结构与分支标志消除**：单调用者直线与条件流程直接内联到触发元件（常规按钮 ≤3 Case）；仅多调用者共享过程生成按语义命名的独立隐藏处理器（可通过 `routineLabels` 命名）并走同步 `Raise Event`；循环使用独立自递归触发器，独立并行 `tasks` 各自拥有专属状态机处理器并按任务局域特化依赖 `$task` 变量的过程（取消中心 `"交互调度"`、`*_DispatchStep`、`RP/1 ...` 占位描述、`rpv`/`rps` 局部槽位及冗余 `((x)*1)`）；数据流与决策树优化消去无外层失效的 `branch_flag_*`（仅保留 `<context>_guard` 语义守卫，如 `equals_guard`）；静态控件与包裹层（`frame-`/`bg-`/`bg-box-`/`grp-box-`）在具名元件下人性化命名，写入点同步使用 `设置文本` 并在 `.rp` 写入阶段将 Case 描述同步为领域 `display` 名。
+- **同名变量优先级与表达式/动作全覆盖**：解除 `AXURE_RESERVED_GLOBALS` 对 `$hours`/`$minutes`/`$seconds`/`$day` 等时钟同名用户变量的强制 `LVAR` 劫持并修复 CDP 虚拟时钟与 Studio 惰性查找；统一打通 `Math.random`/`pow`/`sqrt`/`log`/`exp`/三角函数、`Date.parse`/`Date.UTC`、`Now.*` 全套日期方法与加减时间戳、`%` 取模、`indexOf`/`lastIndexOf`/`charAt`/`charCodeAt`/`startsWith`/`endsWith`/`.toFixed(n)`、Axure 全局属性（`Year`/`Month`/`Window.*`/`Cursor.*`/`This.*`/`PageName` 等），`input`/`textarea` 的 `readOnly` 与 `value="=..."` 表单绑定，以及 `dblclick`/`keydown`/`keyup`/`mousedown`/`mouseup`/`mousehover`/`longclick`/`contextmenu`/`swipeup`/`swipedown`/`scroll`/`resize`/`pageload`、`rotate`/`set-opacity`/`bring-to-front`/`send-to-back`/`set-image`/`close-current` 等原生事件动作；明确拦截 STO 不支持写法（如 `new Date()`、`.split()`、`[i]`、`Math.PI`）与 RP11 独占能力。详情见 [原生能力实测清单](native-capability-matrix.md) 与 [原生交互工作流](../docs/native-interaction-workflow.md)。
 
-桌面交互编辑器使用带页面与任务语义的变量名、可读的 Case 名和单个「初始化任务状态」Case。带基线增量升级时会合并旧的编译器初始化 Case，同时保留模板原载入动作和源码定位。
+桌面交互编辑器使用带页面与任务语义的变量名、可读的 Case 名和单个「重置任务状态」Case（保留原载入逻辑与跨页/动态刷新能力）。带基线增量升级时按多回调 GUID 台账（`callbackGuids`）就地更新隐藏处理器，同时保留模板原载入动作和源码定位。
+
+*实证对比样本*：保留 `$hours` 原名未改名的 `lab4-warm/lab4.rp1` 重建 `lab4.rp` 后收敛为 **`46` 变量**（`0` 个 `branch_flag_*`，仅 `1` 个语义锁 `equals_guard`）、`40` 交互、`272` 动作、`0` 个 `"条件分支"`/`"其他情况"`/`"设置富文本"`/`"set-function"`/`"全局变量 LVAR"`/`"var.*"`/`"frame-"`/`"bg-"` 残留；通过 RP9 `native-check --compile`（`errorCount: 0`）、官方预览 `49/49`（含 `5 秒演示` `小时读数 == "0"` 与 `"剩余：0天0小时0分钟5秒"`、`2028-06-15` 精确对齐 `563天13小时`）、`virtualClock` `9/9`（含到期 `"时间到！"`）及 Chrome Playwright 实测 `<input readonly>`、实时 `2028-06-15` 秒级核算、`Math.random()` 4 位随机验证码刷新及小写提交 `"注册成功"`。
 
 ## 原生交互预检与匿名交付
 

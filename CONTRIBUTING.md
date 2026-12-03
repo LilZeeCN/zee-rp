@@ -32,3 +32,17 @@ export AXURE_BLANK_TEMPLATE_RP11=/absolute/path/to/own-rp11-blank.rp
 Do not commit official templates/binaries/runtime, fonts, extracted materials, personal screenshots, credentials, dependencies or caches. Synthetic JSON fixtures are tracked. Original artwork is reproducible with `python3 examples/generate-assets.py`.
 
 `node scripts/pack-release.mjs -o <new-directory>` includes Python, Swift, original images, synthetic fixtures, examples and benchmarks. It excludes symlinks, dependencies, caches and native binaries. Refresh source fingerprints after intentional changes; do not rewrite semantic snapshots to conceal failures.
+
+### 本机发布候选：只认同一个包
+
+从整合后的干净 Git 工作树运行：
+
+```sh
+npm run release:candidate -- --out ../zee-rp-candidate-output
+```
+
+先配置项目所需的 Python 依赖，必要时设置 `ZEE_PYTHON`。命令只从当前提交构建，
+验证 RP/1 公共契约与原生交互回归，并对隔离安装候选包后的 CLI/MCP 实际握手。
+候选目录只有通过后才出现，里面是一份 npm 包和绑定提交与 SHA-256 的收据。
+不推送、不发布、不升级本机 Skill。内部试用或 GitHub Release 应使用同一份通过的包，
+不要在安装目录改完后再重打另一个包。Axure 编辑器保存重开及 RP11 生成不能用这张收据代替。

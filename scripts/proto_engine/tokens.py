@@ -292,3 +292,43 @@ def hex_to_rgba_tuple(hex_str, alpha=1.0):
         int(s[4:6], 16),
         int(round(float(alpha) * a_mul * 255)),
     )
+
+
+def blend_hex_over_rgb(fg_hex, under_rgb=(255, 255, 255), alpha=1.0):
+    """把前景十六进制色按其内含透明通道与不透明度叠合到底色 RGB (0..255)。"""
+    r, g, b, a_byte = hex_to_rgba_tuple(fg_hex, alpha)
+    if a_byte <= 0:
+        return under_rgb
+    a = a_byte / 255.0
+    if a >= 0.999:
+        return (r, g, b)
+    ur, ug, ub = under_rgb
+    return (
+        int(round(r * a + ur * (1.0 - a))),
+        int(round(g * a + ug * (1.0 - a))),
+        int(round(b * a + ub * (1.0 - a))),
+    )
+
+
+def relative_luminance_rgb(rgb):
+    """按 WCAG 2.1 标准计算 sRGB 三通道的相对亮度。"""
+    def lin(c):
+        v = c / 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = rgb
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast_ratio_rgb(fg_rgb, bg_rgb):
+    """返回 WCAG 2.1 对比度 (1.0..21.0)。"""
+    l1 = relative_luminance_rgb(fg_rgb)
+    l2 = relative_luminance_rgb(bg_rgb)
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def contrast_ratio_hex(fg_hex, bg_hex, under_rgb=(255, 255, 255)):
+    """按给定十六进制前景色与背景色计算 WCAG 2.1 对比度。"""
+    bg_rgb = blend_hex_over_rgb(bg_hex, under_rgb, 1.0)
+    fg_rgb = blend_hex_over_rgb(fg_hex, bg_rgb, 1.0)
+    return contrast_ratio_rgb(fg_rgb, bg_rgb)
