@@ -521,7 +521,7 @@ def _expand_decision_outcomes(pages):
                 if "requireText" in option:
                     fp = ptr(op, "requireText")
                     form = option["requireText"]
-                    fields(form, {"page", "title", "label", "hint", "missing", "submit", "cancel"}, fp)
+                    fields(form, {"page", "title", "label", "hint", "missing", "submit", "cancel", "focusOnDesktop"}, fp)
                     target = ident(form.get("page"), ptr(fp, "page"))
                     if target in taken:
                         fail("E_COMPOSITION", ptr(fp, "page"), "The generated form page id cannot collide with a declared or generated page")
@@ -549,6 +549,16 @@ def _expand_decision_outcomes(pages):
                     generated = {"id": target, "name": title, "composition": form_plan}
                     if "canvas" in page:
                         generated["canvas"] = page["canvas"]
+                    autofocus = form.get("focusOnDesktop", False)
+                    if not isinstance(autofocus, bool):
+                        fail("E_COMPOSITION", ptr(fp, "focusOnDesktop"), "Expected true or false")
+                    size = generated.get("canvas")
+                    width = size.get("w") if isinstance(size, dict) else (size[0] if isinstance(size, list) and size else None)
+                    if autofocus and type(width) is int and width >= 760:
+                        generated["on"] = {"load": {"cases": [{
+                            "label": "进入补资料页：定位到"+label,
+                            "actions": [{"type": "focus", "target": "requirement"}],
+                        }]}}
                     pages.append(generated)
                     form_owners[target] = owner
                 lowered.append({"role": "action", "id": prefix+"_"+key, "label": caption,

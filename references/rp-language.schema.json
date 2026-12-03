@@ -82898,6 +82898,9 @@
                             "cancel": {
                               "type": "string",
                               "minLength": 1
+                            },
+                            "focusOnDesktop": {
+                              "type": "boolean"
                             }
                           },
                           "required": [

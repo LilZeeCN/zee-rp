@@ -90,4 +90,4 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 
 默认第一个为主动作，也可显式设 `style:"primary"` 或 `"secondary"`；同组只允许一个主动作。请声明自己的结果页，生成的表单页 ID 要唯一。每个需填资料的动作有自己的原生页、输入框、具名校验与取消按钮。决策页如果有一份 `decisionContext`，自动带到表单；不同选择不会共用输入框，也不靠公式控制显示。该能力只检查是否为空，不写入业务数据库，不自动把输入传播到结果页，也不判断权限。参见[先选再填的审核工程](../examples/composition/review-decisions.json)。
 
-`composition.navigation:{"id":"back","label":"返回审核队列","goto":"home"}` 把辅助导航固定在页首，不与页面的主要决定混排。窄屏放在标题上边，版心够宽时与品牌同排。新生成的补资料页也把取消入口放在该位置，且明确写出所需字段是必填。
+`composition.navigation:{"id":"back","label":"返回审核队列","goto":"home"}` 把辅助导航固定在页首，不与页面的主要决定混排。窄屏放在标题上边，版心够宽时与品牌同排。新生成的补资料页也把取消入口放在该位置，且明确写出所需字段是必填。若需要一进去就能用键盘填写，可以在 `requireText` 里写 `"focusOnDesktop":true`。生成的宽屏页面用具名的原生载入动作聚焦输入，窄屏页面不强制聚焦。

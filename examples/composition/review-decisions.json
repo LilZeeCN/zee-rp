@@ -130,7 +130,8 @@
                   "hint": "写给申请人，说明缺哪些材料。",
                   "missing": "请先写明要补什么，再退回申请。",
                   "submit": "确认退回申请",
-                  "cancel": "取消，返回审核"
+                  "cancel": "取消，返回审核",
+                  "focusOnDesktop": true
                 }
               }
             ]

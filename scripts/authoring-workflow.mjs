@@ -134,6 +134,11 @@ const loadedFiles = implementation();
 const loadedFingerprint = digest(JSON.stringify(loadedFiles));
 
 export const recipes = [
+  { id: 'decision-outcomes', name: '先选处理方式，再填写必要资料', file: '../composition/review-decisions.json',
+    pages: ['home', 'review', 'returnReason', 'approved', 'returned', 'permit', 'empty'],
+    scenario: '按优先级找申请 → 直接通过或选择退回 → 核对原生必填提示、取消及成功退回',
+    customize: ['待办与卡住事项：decisionQueue.items', '单一申请的跨页信息：decisionContext',
+      '先决定再填写：decisionOutcomes.options[].requireText', '页首取消与返回：composition.navigation'] },
   { id: 'semantic-screen', name: '从意图生成可接手的表单与跨页原型', file: '../composition/workshop.json', pages: ['home', 'receipt'],
     scenario: '自动排版 → 空值提示 → 预约码条件分支 → 返回',
     customize: ['pages[].composition：只写内容角色，不写坐标', '按钮写 goto 或具名 cases', 'nativeHandoff 工具参数不写进 spec'] },

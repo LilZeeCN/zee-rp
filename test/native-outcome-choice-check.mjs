@@ -53,7 +53,13 @@ for(const width of [390,1000]) {
       assert.equal(event.cases[0].hasCondition,false);
       assert.ok(event.cases[0].actions[0].className.endsWith('LinkWindowAction'));
     }
-    const form=doc.pages.find(p=>p.name==='补充退回原因').widgets;
+    const formPage=doc.pages.find(p=>p.name==='补充退回原因');
+    const activate=formPage.interactions.find(e=>e.event==='OnLoad');
+    if(width===1000){
+      assert.equal(activate.cases[0].description,'进入补资料页：定位到需要补充的材料');
+      assert.ok(activate.cases[0].actions[0].className.endsWith('SetFocusOnWidgetAction'));
+    }else assert.equal(activate,undefined);
+    const form=formPage.widgets;
     assert.equal(form.find(w=>w.name==='需要补充的材料').type,'TextBox');
     assert.equal(form.find(w=>w.name==='答复时限').text,'今天 15:00 前答复');
     assert.ok(form.find(w=>w.name==='取消，返回审核').y < form.find(w=>w.name==='需要补充的材料').y);

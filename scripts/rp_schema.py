@@ -486,6 +486,7 @@ def language_schema():
             "requireText": obj({
                 "page": ident, "title": nonempty, "label": nonempty, "hint": nonempty,
                 "missing": nonempty, "submit": nonempty, "cancel": nonempty,
+                "focusOnDesktop": {"type": "boolean"},
             }, ["page", "title", "label", "missing", "submit", "cancel"]),
         }, ["id", "label", "goto"]), 2), "maxItems": 4},
         "summary-items": {**array(obj({"id": ident, "label": nonempty, "text": nonempty}, ["id", "label", "text"]), 1), "maxItems": 4},
