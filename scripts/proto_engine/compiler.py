@@ -2262,6 +2262,16 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                     "interactions": [ix for ix in p_spec.get("interactions", []) if ix["trigger"] in names]})
 
         collect_native_metadata(root_main)
+
+        # A compiler-created piece of a widget must follow the same adaptive
+        # rectangle. The legacy transparent TextBox and its generated border
+        # are a common case: keep them one object as far as layout is concerned.
+        for shape in em_main["flatChildren"]:
+            owner_views = adaptive_overrides.get(shape.get("_geometryOwner"))
+            if owner_views:
+                pieces = adaptive_overrides.setdefault(shape["name"], {})
+                for view_id, geometry in owner_views.items():
+                    pieces.setdefault(view_id, geometry.copy())
         p_axvg_path = os.path.join(out_dir, f"{p_slug}.axvg.json")
         p_spec_path = os.path.join(out_dir, f"{p_slug}.spec.json")
         with open(p_axvg_path, "w", encoding="utf-8") as f:

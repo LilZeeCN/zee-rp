@@ -1384,7 +1384,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             inp_col = fg_h if inp_val else resolve_color("$ink-3", theme_dict)
             flat_spec_children.append({
                 "kind": "rect",
-                "name": bg_name,
+                "name": bg_name, "_geometryOwner": name,
                 "x": nx,
                 "y": ny,
                 "w": nw,
@@ -1585,7 +1585,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             if cur_modal:
                 modal_targets.append(bg_name)
             flat_spec_children.append({
-                "kind": "rect", "name": bg_name, "x": nx, "y": ny, "w": nw, "h": nh,
+                "kind": "rect", "name": bg_name, "_geometryOwner": name, "x": nx, "y": ny, "w": nw, "h": nh,
                 "fill": None, "stroke": stroke_h, "radius": rad, "inModal": cur_modal, "gradient": _grad,
             })
             child_items.append(make_axvg_vector_shape(
@@ -1601,7 +1601,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             opt_k, opt_b64 = _render_optical_layer(node, nx, ny, nw, nh, fill_h, stroke_h, rad, theme_dict, backdrop_canvas)
             image_map[opt_k] = opt_b64
             flat_spec_children.append({
-                "kind": "image", "name": bg_name, "x": nx, "y": ny, "w": nw, "h": nh,
+                "kind": "image", "name": bg_name, "_geometryOwner": name, "x": nx, "y": ny, "w": nw, "h": nh,
                 "imageKey": opt_k, "b64": opt_b64, "fill": fill_h, "stroke": stroke_h, "radius": rad, "inModal": cur_modal,
             })
             child_items.append(make_axvg_image_shape(next_id(), bg_name, nx, ny, nw, nh, opt_k))
@@ -1617,7 +1617,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                     fill=hex_to_rgba_tuple(fill_h, float(node.get("opacity", 1.0))),
                 )
             flat_spec_children.append({
-                "kind": "rect", "name": bg_name, "x": nx, "y": ny, "w": nw, "h": nh,
+                "kind": "rect", "name": bg_name, "_geometryOwner": name, "x": nx, "y": ny, "w": nw, "h": nh,
                 "fill": fill_h, "stroke": stroke_h, "radius": rad, "inModal": cur_modal,
             })
             child_items.append(

@@ -77,3 +77,20 @@ test('reflow rejects legacy mode, unknown containers and reserved manual geometr
     assert.ok(!existsSync(join(cwd, out)));
   }
 });
+
+test('old manual adaptive input geometry also moves the compiler-owned field border and page background', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'zee-reflow-owned-geometry-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const spec = fixture();
+  for (const screen of spec.pages) delete screen.reflow;
+  const intake = spec.pages[0].root;
+  intake.adaptive = { desk: { w: 880 } };
+  const field = intake.children[2].children[1].children[1];
+  field.adaptive = { desk: { x: 470, y: 208, w: 366 } };
+  const r = native(spec, cwd, 'owned.rp');
+  assert.equal(r.status, 'completed', JSON.stringify(r.diagnostics));
+  const plan = JSON.parse(readFileSync(join(cwd, 'owned.assets/compile-plan.json')));
+  const view = plan.pages[0].adaptiveOverrides;
+  assert.deepEqual(view['bg-inp-reference'].desk, view['inp-reference'].desk);
+  assert.deepEqual(view['bg-grp-sheet'].desk, view['grp-sheet'].desk);
+});
