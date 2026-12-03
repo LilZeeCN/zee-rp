@@ -14,3 +14,19 @@ Re-evaluate a captured batch with:
 Layout: `{control,candidate}-{desk,mobile}/timing.json` (epoch-ms `start` when the brief was delivered) and `drafts/<epoch-ms>/` with `source.json`, `design.rp`, and its baseline. A draft that is missing or fails is not assigned an artificial passing time. The checked-in JSON preserves measured outcome aggregates. New issues found during inspection should be added to independently authored scenarios, not papered over by editing the author-reported result.
 
 The enduring acceptance goal is a denominator where both paths pass the exact same bar: complete functional walkthrough, editor open and restricted human edit/save/reopen, unlabelled visual review by a real product designer, and comparable timed brief-to-passing first draft. These pilot briefs and fixtures do not establish that broader goal.
+
+## Frozen-plan catalog benchmark, 2026-12-03
+
+The [frozen plan](frozen-catalog-plan.json) describes one index, six device-specific native forms, and six receipts. It fixes content, states, and acceptance instead of pixel coordinates, and was hashed before starting the control. The old author was explicitly allowed to programmatically expand the plan. The newer tool builds straight from the same plan, not from copied Axure pages.
+
+- Historical control `2a49717`: 76.36 s to behavior-passing output, but did not meet right-panel readability. Excluded from the ratio.
+- Comparable functional/structural control `9345ac4`: 51.52 s from receipt of the frozen plan to the behavior- and native-handoff-passing first draft. GPT-6.2 Sol (low), fresh session, named native cases allowed.
+- Candidate: 1.353–1.421 s across three cold starts, median 1.357 s. First valid file includes native pages, inputs, 24 events and 36 editable cases. Pictures for independent review are generated separately. Both arms pass **102/102** independent official Axure browser checks including a lower-case wrong code on each device. These numbers show **38.0× for this functional/structural comparison**, not 100× nor design parity certification. The candidate was improved using this plan as a development case; these are replay timings with the improved engine, not a held-out full experiment.
+- Three fresh model reviews had randomized A/B identities and the same rubric. The first two preferred the control, citing priority and hierarchy of pickup information. The third preferred the candidate after layout, copy, and receipt revisions. It rated the candidate's task path 5/5 versus 3/5 but did **not** find sufficient evidence that the overall design was a level higher. No human blind score or fresh GUI save/reopen is claimed. The offline/native text-anchor mismatch uncovered during this review was fixed separately after the third screenshots.
+- Speed ceiling: with the existing control, 100× requires ≤515 ms. The process start was ~232 ms; after warming the process and disabling generated-image sheets, fresh projects still cost ~953–1098 ms (Python layout ~427–448 ms; native assembly ~495–620 ms). Incremental paint caching cannot establish that cold target on unfamiliar plans. Next compare a single direct native graph pass, without the per-page serialization boundary, against the same gates.
+
+Independent replay:
+
+    node benchmarks/native-handoff/catalog-replay.mjs benchmarks/native-handoff/frozen-catalog-plan.json <prototype.rp> <report.json>
+
+See [measured evidence](recorded-fixed-catalog.json) for actual timings and the original blind reviews.

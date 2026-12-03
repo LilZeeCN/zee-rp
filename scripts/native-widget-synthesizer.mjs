@@ -7,7 +7,7 @@ import { cloneInto, closureOf } from './clone-closure.mjs';
 import { guidKey } from './duplicate-page.mjs';
 import { assertNotProtected } from './engine.mjs';
 import { encodePayload, field, parsePayload } from './parse-payload.mjs';
-import { readRp } from './rp-read.mjs';
+import { resolvePageRecord } from './ix-actions.mjs';
 import { encodeRecord, parseRecord, readRecords, replaceRecord } from './rp-records.mjs';
 import { detectFileVersion, resolveTargetVersion } from './version.mjs';
 
@@ -588,7 +588,15 @@ export function synthesizeFormTemplate(kindOrPageName) {
 /**
  * 免模板将指定原生表单控件写入目标 RP9 工程页面，返回与 cloneLibraryWidget 对齐的结果对象。
  */
-export function synthesizeNativeFormWidget(targetFile, outputFile, {
+export function synthesizeNativeFormWidget(targetFile, outputFile, options) {
+  assertNotProtected(targetFile);
+  assertNotProtected(outputFile);
+  const { file, record, ...details } = synthesizeNativeFormWidgetBuffer(readFileSync(targetFile), options);
+  writeFileSync(outputFile, file, { flag: 'wx' });
+  return { ...details, outputFile };
+}
+
+export function synthesizeNativeFormWidgetBuffer(input, {
   kind,
   targetPageName = 'Page 1',
   name,
@@ -604,22 +612,9 @@ export function synthesizeNativeFormWidget(targetFile, outputFile, {
   if (!kind || !targetPageName || !name) {
     throw new Error('kind, targetPageName, and name are required');
   }
-  assertNotProtected(targetFile);
-  assertNotProtected(outputFile);
-
-  let output = readFileSync(targetFile);
-  if (detectFileVersion(output) !== 9) {
-    throw new Error('Native form controls require RP 9');
-  }
-  const targetSummary = readRp(output, { path: targetFile });
-  const matchingPages = targetSummary.pages.filter(p => p.name === targetPageName);
-  if (matchingPages.length !== 1) {
-    throw new Error(`Target page "${targetPageName}" must be unique; found ${matchingPages.length}`);
-  }
-  const targetPageMeta = matchingPages[0];
+  if (detectFileVersion(input) !== 9) throw new Error('Native form controls require RP 9');
+  const targetPage = resolvePageRecord(input, targetPageName);
   const { sourceRecord, sourceGraph, widgetId, spec } = synthesizeFormTemplate(kind);
-  const targetRecords = readRecords(output);
-  const targetPage = targetRecords.find(r => r.index === targetPageMeta.record && r.className === 'Axure:Page');
   const targetGraph = parsePayload(targetPage);
   const targetStrings = [...targetPage.strings];
   const targetPageObject = [...targetGraph.objects.values()].find(o => o.className === 'Axure:Page');
@@ -717,10 +712,9 @@ export function synthesizeNativeFormWidget(targetFile, outputFile, {
   field(diagram.body, 'diagram-objects').items.push({ tag: 3, value: widget.id });
   targetGraph.roots.splice(targetGraph.roots.length - 1, 0, ...clone.created);
   const pageRaw = encodeRecord(targetPage, targetStrings, encodePayload(targetGraph.roots));
-  output = replaceRecord(output, targetPage, pageRaw);
-  writeFileSync(outputFile, output, { flag: 'wx' });
+  const file = replaceRecord(input, targetPage, pageRaw);
   return {
-    outputFile,
+    file, record: targetPage.index,
     sourcePage: spec.sourcePage,
     targetPage: targetPageName,
     type: widget.className,

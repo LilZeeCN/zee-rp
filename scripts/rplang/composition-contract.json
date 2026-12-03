@@ -1,19 +1,65 @@
 {
   "roles": {
-    "lead": {"text": "nonempty", "name": "optional-name"},
-    "fact": {"label": "nonempty", "text": "nonempty"},
-    "section": {"label": "nonempty", "text": "nonempty"},
-    "note": {"text": "nonempty", "name": "optional-name"},
-    "input": {"label": "nonempty", "value": "optional-text"},
-    "feedback": {"text": "text", "name": "optional-name"},
-    "action": {"label": "nonempty", "style": "optional-style", "goto": "optional-id", "cases": "optional-cases"},
-    "native": {"node": "node"}
+    "lead": {
+      "text": "nonempty",
+      "name": "optional-name"
+    },
+    "fact": {
+      "label": "nonempty",
+      "text": "nonempty"
+    },
+    "section": {
+      "label": "nonempty",
+      "text": "nonempty"
+    },
+    "note": {
+      "text": "nonempty",
+      "name": "optional-name"
+    },
+    "input": {
+      "label": "nonempty",
+      "value": "optional-text",
+      "hint": "optional-name"
+    },
+    "feedback": {
+      "text": "text",
+      "name": "optional-name"
+    },
+    "action": {
+      "label": "nonempty",
+      "style": "optional-style",
+      "goto": "optional-id",
+      "cases": "optional-cases"
+    },
+    "native": {
+      "node": "node"
+    },
+    "collection": {
+      "items": "items"
+    },
+    "status": {
+      "text": "nonempty"
+    },
+    "summary": {
+      "label": "nonempty",
+      "items": "summary-items",
+      "size": "optional-summary-size"
+    }
   },
   "description": "From blank: title and semantic blocks, no coordinates. Layout, typography and native widgets are generated. Use stable block IDs. Every action goes somewhere or has Chinese/natural-language named conditions and outcomes.",
-  "styles": ["primary", "secondary"],
+  "styles": [
+    "primary",
+    "secondary"
+  ],
   "lookDescriptions": {
     "paper": "Warm white with dark olive",
     "night": "Night-friendly dark blue-grey and vivid lime",
     "clear": "Neutral light blue"
-  }
+  },
+  "layouts": [
+    "default",
+    "catalog",
+    "task",
+    "receipt"
+  ]
 }

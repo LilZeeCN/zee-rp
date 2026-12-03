@@ -456,6 +456,10 @@ def language_schema():
         "nonempty": nonempty, "text": text, "optional-text": text, "optional-name": nonempty, "optional-id": ident,
         "optional-cases": array(composition_case, 1), "node": ref("node"),
         "optional-style": {"enum": COMPOSITION_CONTRACT["styles"]},
+        "optional-summary-size": {"enum": ["normal", "prominent"]},
+        "summary-items": {**array(obj({"id": ident, "label": nonempty, "text": nonempty}, ["id", "label", "text"]), 1), "maxItems": 4},
+        "items": array(obj({"id": ident, "label": nonempty, "subtitle": nonempty, "detail": nonempty,
+            "link": ident}, ["id", "label", "subtitle", "detail", "link"]), 1),
     }
     block_shapes = [
         obj({"id": ident, "role": {"const": role},
@@ -464,7 +468,8 @@ def language_schema():
         for role, props in COMPOSITION_CONTRACT["roles"].items()
     ]
     defs["composition"] = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
-        "title": nonempty, "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])
+        "title": nonempty, "layout": {"enum": COMPOSITION_CONTRACT["layouts"]},
+        "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])
     page = obj({"id": ident, "name": text, "device": {"enum": sorted(DEVICE_CANVAS_PRESETS)}, "shell": {"enum": sorted(DEVICE_CANVAS_PRESETS)},
                 "domain": {"enum": ["web", "mobile", "doc", "test"]},
                 "canvas": either(obj({"w": {"type": "number", "exclusiveMinimum": 0}, "h": {"type": "number", "exclusiveMinimum": 0}}, ["w", "h"]), {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2}),

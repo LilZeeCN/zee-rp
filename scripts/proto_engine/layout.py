@@ -1693,6 +1693,19 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
         items_list = top_items
     else:
         items_list = [top_items]
+    # The preview and native text must use the same vertical anchor. A
+    # conservative multiline layout may allocate extra height without
+    # actually wrapping; centering such labels locally shifts their baseline.
+    emitted_alignments = {}
+    pending = list(items_list)
+    while pending:
+        item = pending.pop()
+        if isinstance(item.get("textAlignment"), int):
+            emitted_alignments[item.get("name")] = item["textAlignment"]
+        pending.extend(item.get("scene", {}).get("items", []))
+    for child in flat_spec_children:
+        if child.get("name") in emitted_alignments:
+            child["textAlignment"] = emitted_alignments[child["name"]]
     non_zero = [c for c in flat_spec_children if c.get("x", 0) > 0 and c.get("y", 0) > 0 and not c.get("inModal")]
     others = [c for c in flat_spec_children if c not in non_zero]
     ordered_spec_children = non_zero + others

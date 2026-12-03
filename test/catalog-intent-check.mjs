@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {catalogIntentToSpec} from '../scripts/catalog-intent.mjs';
+import {generatePrototype} from '../scripts/mcp-tools.mjs';
+import {readRp} from '../scripts/rp-read.mjs';
+
+const load=()=>JSON.parse(readFileSync(new URL('../benchmarks/native-handoff/frozen-catalog-plan.json',import.meta.url)));
+const temp=mkdtempSync(join(tmpdir(),'zee-catalog-contract-'));
+test.after(()=>rmSync(temp,{recursive:true,force:true}));
+
+test('a frozen multi-item plan materializes every device, route, condition, and native code field',()=>{
+  const plan=load(), clone=structuredClone(plan);
+  const built=generatePrototype({spec:catalogIntentToSpec(plan),output:join(temp,'catalog.rp'),cwd:temp,
+    nativeHandoff:'strict',verifyMode:'fast',compact:false});
+  assert.deepEqual(plan,clone,'compiler must not change the frozen plan');
+  assert.equal(built.status,'completed',JSON.stringify(built.diagnostics ?? built));
+  assert.equal(built.pages.length,13);
+  assert.equal(built.editorHandoff.status,'passed');
+  assert.equal(built.editorHandoff.events,24);
+  assert.equal(built.editorHandoff.cases,36);
+  const parsed=readRp(readFileSync(built.output),{includeUsage:true});
+  for(const d of plan.devices){
+    const trigger=parsed.pages[0].widgets.find(w=>w.name==='选择设备 · '+d.name);
+    const target=plan.screens.request.titlePrefix+d.name;
+    assert.ok(trigger,JSON.stringify({missing:d.name}));
+    assert.ok(trigger.interactions[0].cases[0].actions[0].human.includes(target));
+    const request=parsed.pages.find(p=>p.name===target);
+    assert.equal(request.widgets.find(w=>w.type==='TextBox').name,plan.copy.codeLabel);
+    const button=request.widgets.find(w=>w.name===plan.copy.submitText);
+    assert.deepEqual(button.interactions[0].cases.map(c=>c.description),plan.screens.request.labels);
+    assert.ok(parsed.pages.find(p=>p.name===plan.screens.receipt.titlePrefix+d.name).widgets.some(w=>w.text?.includes(d.place)));
+  }
+});
+
+test('a different inventory at phone width needs no coordinates and preserves content and IDs when reordered',()=>{
+  const p=load();
+  p.title='邻里会议室';
+  p.canvas=[390,900];
+  p.devices=[
+    {id:'cedar',name:'杉木讨论室',place:'市民中心二号门',time:'10:00–11:00',care:'离开时归还门卡。',code:'MT105'},
+    {id:'pine',name:'松林活动室',place:'东侧电梯上三楼',time:'14:00–16:00',care:'桌椅移回原位。',code:'MT304'},
+  ];
+  const preserve=catalogIntentToSpec(p).pages.map(x=>x.id).sort();
+  p.devices.reverse();
+  const spec=catalogIntentToSpec(p);
+  assert.deepEqual(spec.pages.map(x=>x.id).sort(),preserve);
+  const built=generatePrototype({spec,output:join(temp,'different.rp'),cwd:temp,
+    nativeHandoff:'strict',verifyMode:'fast',compact:false});
+  assert.equal(built.status,'completed',JSON.stringify(built.diagnostics ?? built));
+  const rp=readRp(readFileSync(built.output));
+  assert.ok(rp.pages[0].widgets.some(w=>w.name==='预约 松林活动室' && w.w>=44 && w.h>=44));
+  assert.equal(rp.counts.pages,5);
+  assert.ok(!rp.pages.some(p=>p.name.includes('便携投影仪')));
+});
+
+test('route conflicts, missing copy, unsupported semantics and ambiguous identifiers fail closed',()=>{
+  for (const mutate of [
+    p=>{p.devices[1].id=p.devices[0].id;},
+    p=>{p.navigation.receipt='receipt';},
+    p=>{p.navigation.codeMatch='contains';},
+    p=>{delete p.copy.feedbackName;},
+    p=>{p.screens.request.labels[0]=p.screens.request.labels[1];},
+  ]) {
+    const p=load(); mutate(p);
+    assert.throws(()=>catalogIntentToSpec(p),e=>e.code==='E_CATALOG_INTENT' && Boolean(e.path));
+  }
+});

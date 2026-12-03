@@ -38,3 +38,17 @@
 调用 `generate_prototype({spec,output,verify:true,verifyEngine:"official",verifySteps})`。不要把自动生成、按钮能点、或截图差不多当作交接通过。另写验收步骤，至少覆盖空值、错误、正确、返回等真实路径。组合页面默认 `nativeHandoff:"strict"`，在临时 .rp 写好后读回交互：实际元件无名、多分支只用编号、条件只能读公式、动作落入临时引用的常见问题会退回。如需修改模式，`nativeHandoff` 是工具参数，不写进 `spec` 或 `source.json`。一般 RP/1 可显式开启 `nativeHandoff:"report"` 或 `"strict"`，复杂公式需要保留时不应硬说已经达到直白可接手的门槛。
 
 这道门不判断视觉好不好，也不证明所有 Axure 交互都和真人一致。实际结果仍须在编辑器选控件，核对右侧能看到触发、条件及原生动作。
+
+## 同一类对象，各有自己的表单和回执
+
+目录＋对象专属条件表单＋对象专属回执，可以先冻结一份[目录需求计划](../benchmarks/native-handoff/frozen-catalog-plan.json)，再直接编译：
+
+```sh
+node scripts/compile-catalog-intent.mjs plan.json output.rp
+```
+
+计划中的每条数据独立生成一个带本条预约码的表单和一份回执。改一行地点会反映到目录、表单和回执三处，点错、留空和大小写不符都不跳页。页面和元件由稳定 ID 定位，重新排序不换 ID，也不复制任何现有 Axure 页面。右侧保留具名用例、原生比较、设置文本和打开链接。宽画布的目录自动改成同列清单，窄画布使用分段布局；不临时给每页写坐标。
+
+可以在普通 `composition` 页面单独用 `collection`（每条含 `id,label,subtitle,detail,link`）和 `status`（含 `text`）。目录页加 `layout:"catalog"`，回执页加 `layout:"receipt"`。需要排版审阅图片时设置 `ZEE_INTENT_SHEETS=1`。无图模式仍做最终原生交接检查，两种模式输出相同类型的 Axure 文件，独立视觉验收都应从成品出发。
+
+当前计划入口只保证这条流程类别；含支付、库存扣减、跨用户后台和权限决策的产品不能直接套用。

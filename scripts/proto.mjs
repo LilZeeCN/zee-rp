@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { pythonInvocation } from './python.mjs';
 import { createNativeRepeater } from './native-repeater.mjs';
 import { writeNativeScene } from './native-scene.mjs';
-import { materializeNativeControl, applyNativeWidgetStyles } from './native-forms.mjs';
+import { materializeNativeControlBuffer, applyNativeWidgetStyles } from './native-forms.mjs';
 import { createBlankProject } from './create-blank-project.mjs';
 import { readBlankTemplate } from './blank-template.mjs';
 import { cacheDirectory, touchCache } from './build-cache.mjs';
@@ -386,7 +386,7 @@ export function buildInteractiveRp(
   planPath,
   outputRpPath,
   { cacheDir = DEFAULT_CACHE_DIR, backend, noInteractions = false, verbose = false, skipBaseline = false, sourcePath = null,
-    buildCacheRoot = null, pageCompileKeys = {} } = {}
+    buildCacheRoot = null, pageCompileKeys = {}, captureNativeSummary, includeNativeUsage = false } = {}
 ) {
   const buildT0 = Date.now();
   const absOut = resolve(outputRpPath);
@@ -397,12 +397,14 @@ export function buildInteractiveRp(
   const plan = JSON.parse(readFileSync(resolve(planPath), 'utf8'));
   backend ??= plan.language === 'rp/1' ? 'native' : 'gui';
   if (!['native', 'gui'].includes(backend)) throw new Error('backend must be native or gui');
-  const buildStage = path => {
+  const buildStage = (path, prefix) => {
     if (backend === 'gui') return placeAxvgToCachedRp(path, cacheDir, verbose);
     const start = Date.now();
-    const buffer = writeNativeScene(createBlankPageBuffer(), JSON.parse(readFileSync(path, 'utf8')));
-    const summary = readRp(buffer);
-    return { buffer, backend, cached: false, widgets: summary.counts.widgets, elapsedMs: Date.now() - start };
+    let widgets;
+    const buffer = writeNativeScene(createBlankPageBuffer(), JSON.parse(readFileSync(path, 'utf8')), {
+      stagePrefix: prefix, onSceneWritten: count => { widgets = count.widgets; }
+    });
+    return { buffer, backend, cached: false, widgets, elapsedMs: Date.now() - start };
   };
   const stageBuffer = stage => stage.buffer ?? readFileSync(stage.rpPath);
   const stageInfo = ({ buffer, ...info }) => info;
@@ -427,21 +429,23 @@ export function buildInteractiveRp(
   }
 
   const materializeInputs = (buf, inputs, pageLabel) => {
-    if (!inputs.length) return buf;
-    const tmpWork = mkdtempSync(join(tmpdir(), 'proto-inputs-'));
+    // Legacy input scenes use a distinct style path. Keep that behavior, but
+    // do not serialize and reopen temporary files for ordinary RP/1 form nodes.
+    let tmpWork;
     try {
       let step = 0;
       for (const inp of inputs) {
+        if (inp.kind) {
+          const report = materializeNativeControlBuffer(buf, { ...inp, pageName: 'Page 1', width: inp.w, height: inp.h });
+          buf = report.file;
+          inputReports.push({ page: pageLabel, name: inp.name, kind: inp.kind, id: report.id, geometry: report.geometry });
+          continue;
+        }
+        tmpWork ??= mkdtempSync(join(tmpdir(), 'proto-inputs-'));
         const input = join(tmpWork, `step-${step++}.rp`);
         const output = join(tmpWork, `step-${step++}.rp`);
         const initialized = join(tmpWork, `step-${step++}.rp`);
         writeFileSync(input, buf);
-        if (inp.kind) {
-          const report = materializeNativeControl(input, output, { ...inp, pageName: 'Page 1', width: inp.w, height: inp.h });
-          buf = readFileSync(output);
-          inputReports.push({ page: pageLabel, name: inp.name, kind: inp.kind, id: report.id, geometry: report.geometry });
-          continue;
-        }
         const report = synthesizeNativeFormWidget(input, output, {
           kind: 'input', targetPageName: 'Page 1', name: inp.name,
           x: inp.x, y: inp.y, width: inp.w, height: inp.h,
@@ -452,13 +456,13 @@ export function buildInteractiveRp(
         inputReports.push({ page: pageLabel, name: inp.name, id: report.id, geometry: report.geometry });
       }
       return buf;
-    } finally { rmSync(tmpWork, { recursive: true, force: true }); }
+    } finally { if (tmpWork) rmSync(tmpWork, { recursive: true, force: true }); }
   };
 
   const assemble = (stage, label, prefix) => {
-    const start = buildStage(stage.mainAxvgPath ?? stage.axvgPath);
+    const start = buildStage(stage.mainAxvgPath ?? stage.axvgPath, prefix);
     stageReport.push({ page:label, role:'scene', ...stageInfo(start) });
-    let buffer = dedupStagePageNames(stageBuffer(start),prefix);
+    let buffer = backend === 'native' ? stageBuffer(start) : dedupStagePageNames(stageBuffer(start),prefix);
     for (const dp of stage.dynamicPanels ?? []) {
       buffer = createPanel(buffer, {pageName:'Page 1',name:dp.name,states:dp.states.map(s=>s.name),x:dp.x,y:dp.y,width:dp.w,height:dp.h}).file;
       for (const state of dp.states) {
@@ -814,7 +818,9 @@ export function buildInteractiveRp(
     }
   }
   if (renames.size) currentBuf = setWidgetNames(currentBuf, [...renames.values()]).file;
-  const finalSummary = renames.size ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true }) : assembledSummary;
+  const finalSummary = (renames.size || includeNativeUsage)
+    ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage })
+    : assembledSummary;
   const finalWidgets = new Map([
     ...finalSummary.pages.flatMap(p => p.widgets.map(w => [`${p.record}:${w.id}`, w])),
     ...(finalSummary.containedWidgets ?? []).map(w => [`${w.record}:${w.id}`, w]),
@@ -840,6 +846,7 @@ export function buildInteractiveRp(
       duplicates: finalSummary.duplicates,
     })}`);
   }
+  captureNativeSummary?.(finalSummary);
   writeFileSync(absOut, currentBuf, { flag: 'wx' });
   const rpSha256 = createHash('sha256').update(currentBuf).digest('hex');
   const baselinePath = `${absOut}.baseline.json`;

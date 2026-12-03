@@ -4,7 +4,7 @@ import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
 import { parsePayload, encodePayload, field, walkNodes } from './parse-payload.mjs';
 import { detectFileVersion } from './version.mjs';
 
-export function writeNativeScene(file, scene, { pageRecord, append = false } = {}) {
+export function writeNativeScene(file, scene, { pageRecord, append = false, stagePrefix, onSceneWritten } = {}) {
   if (detectFileVersion(file) !== 9) throw new Error('Native scene backend requires RP 9');
   const records = readRecords(file);
   const record = records.find(r => r.className === 'Axure:Page' && (pageRecord === undefined || pageRecord === r.index));
@@ -151,6 +151,15 @@ export function writeNativeScene(file, scene, { pageRecord, append = false } = {
         'text-object-id': guid(id), 'parent-diagram-id': guid(diagram.id) }),
     });
   }
+  const names = new Map();
+  let emittedWidgets = 0;
+  function stageName(name) {
+    if (stagePrefix === undefined || !name) return name;
+    if (stagePrefix && (name.startsWith('frame-page') || name.startsWith('bg-frame-'))) name = stagePrefix + '-' + name;
+    const count = (names.get(name) ?? 0) + 1;
+    names.set(name, count);
+    return count > 1 ? name + '-inner-' + count : name;
+  }
   function emit(item) {
     const fail = detail => { throw new Error(`Native scene ${item.name ?? item.id}: ${detail}`); };
     if (![0, 1, 2].includes(item.itemType)) fail(`unsupported itemType ${item.itemType}`);
@@ -168,9 +177,10 @@ export function writeNativeScene(file, scene, { pageRecord, append = false } = {
     }
     const kind = group ? 'Layer' : item.backgroundFills?.[0]?.type === 3 ? 'ImageBox' : 'VectorShape';
     const id = newId(), styleId = newId();
+    emittedWidgets++;
     const body = {
       ...(kind === 'VectorShape' ? { ControlPoints: list([]), Shape: int(0), 'reference-page-package-id': { tag: 19, values: [1, nullId] } } : {}),
-      'name-block': map({ '*type': str('text-block'), text: str(item.name),
+      'name-block': map({ '*type': str('text-block'), text: str(stageName(item.name)),
         'property-dictionary': map({ type: str('label'), 'diagram-object-id': guid(id), 'parent-diagram-id': guid(diagram.id) }) }),
       tooltip: str(''), IsContained: bool(false), IsLocked: bool(item.isLocked ?? false), SelectedStyleGroup: str(''),
       MyStyle: ref(styleId), AdaptiveStyles: list([]), SubmitButton: ref(nullId),
@@ -190,5 +200,6 @@ export function writeNativeScene(file, scene, { pageRecord, append = false } = {
   if (Object.keys(scene.masters ?? {}).length) throw new Error('Native scene does not support masters');
   for (const item of scene.scene?.items ?? []) emit(item);
   graph.roots.splice(graph.roots.length - 1, 0, ...created);
+  onSceneWritten?.({ widgets: emittedWidgets });
   return replaceRecord(file, record, encodeRecord(record, strings, encodePayload(graph.roots)));
 }

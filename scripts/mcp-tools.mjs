@@ -1824,12 +1824,20 @@ export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program,
     }
     stage = 'native';
     const staged = join(artifactDir, 'prototype.rp');
+    const handoffMode = nativeHandoff ?? (spec.pages?.some?.(p => p.composition) ? 'strict' : 'off');
+    if (!['off', 'report', 'strict'].includes(handoffMode))
+      throw new Error('nativeHandoff 仅接受 off / report / strict');
+    const inspectHandoff = handoffMode !== 'off';
+    let rawNativeSummary;
     const prevTpl = process.env.AXURE_BLANK_TEMPLATE_RP9;
     if (resolvedTpl !== undefined) process.env.AXURE_BLANK_TEMPLATE_RP9 = resolvedTpl;
     let build;
     try {
       build = buildInteractiveRp(compiled.planPath, staged, { backend: 'native', buildCacheRoot,
-        pageCompileKeys: compiled.cacheStats?.pageCompileKeys });
+        pageCompileKeys: compiled.cacheStats?.pageCompileKeys,
+        ...(nativeInteractions ? {} : {
+          captureNativeSummary: value => { rawNativeSummary = value; }, includeNativeUsage: inspectHandoff,
+        }) });
     } finally {
       if (resolvedTpl !== undefined) {
         if (prevTpl === undefined) delete process.env.AXURE_BLANK_TEMPLATE_RP9;
@@ -1852,11 +1860,7 @@ export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program,
       writeFileSync(tempBaseline, JSON.stringify(data, null, 2) + '\n');
     }
     stage = 'structure';
-    const handoffMode = nativeHandoff ?? (spec.pages?.some?.(p => p.composition) ? 'strict' : 'off');
-    if (!['off', 'report', 'strict'].includes(handoffMode))
-      throw new Error('nativeHandoff 仅接受 off / report / strict');
-    const inspectHandoff = handoffMode !== 'off';
-    const rp = readRp(readFileSync(staged), { path: output,
+    const rp = rawNativeSummary ?? readRp(readFileSync(staged), { path: output,
       ...(inspectHandoff ? { includeUsage: true, includeMasterWidgets: true } : {}) });
     const structure = zerosOf(rp);
     if (Object.values(structure).some(Boolean) || build.eventCoverage.declared !== build.eventCoverage.materialized)

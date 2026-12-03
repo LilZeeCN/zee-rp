@@ -1,0 +1,16 @@
+{
+  "title":"城市创客站 · 器材借用",
+  "canvas":[1056,780],
+  "visual":{"direction":"像城市博物馆的值班台：暖白底、深绿字、少用卡片。首页标题和可扫读的设备索引分区。表单页把风险说明和编号输入区分成两栏。确认页显眼显示领取点和时段。三种页面看起来是同一个产品。每次错误反馈紧贴编号输入，不滚出首屏。","must":["不画死按钮","用真实输入框","错误原地提示","标题与正文有清楚层级","操作区至少一个显眼主操作"]},
+  "screens":{"catalog":{"id":"catalog","title":"借用设备","body":"选设备，核对领取信息，再填预约码。预览只模拟流程，不会发出真实预约。"},"request":{"titlePrefix":"预约 · ","idPrefix":"request-","codeId":"code","feedbackId":"feedback","submitId":"submit","backId":"back","empty":"请填写预约码","wrong":"预约码不正确，请核对后重试","labels":["预约码为空：提示补填","预约码正确：打开领取凭证","预约码有误：提示核对"]},"receipt":{"titlePrefix":"领取凭证 · ","idPrefix":"receipt-","status":"预约已确认","resetId":"reset","resetText":"返回器材列表"}},
+  "devices":[
+    {"id":"projector","name":"便携投影仪","place":"二楼 · 205 主题展台","time":"周三 18:00–20:00","care":"领取时一并清点遥控器与 HDMI 线。使用后先关机，放凉再装包。","code":"PJ218"},
+    {"id":"camera","name":"运动相机","place":"一楼 · 创客前台","time":"周四 14:00–17:00","care":"拍摄前确认储存卡已插入，归还时把电池放回袋内。","code":"CA317"},
+    {"id":"mic","name":"无线麦克风","place":"三楼 · 共享演播厅","time":"周五 19:00–21:00","care":"使用前测试两支麦的电量。归还时连同接收器和充电线。","code":"MI421"},
+    {"id":"light","name":"补光套装","place":"二楼 · 摄影区","time":"周六 09:30–12:00","care":"展开支架并锁好旋钮。整理灯线后再拆下灯头。","code":"LI530"},
+    {"id":"tablet","name":"手绘平板","place":"一楼 · 数字工坊","time":"周六 14:00–16:30","care":"借出时核对触控笔和充电器。归还前自行导出图稿。","code":"TA632"},
+    {"id":"audio","name":"会议录音笔","place":"三楼 · 会议服务台","time":"周日 10:00–11:00","care":"录音前通知在场人员。归还时取出自己存放的资料。","code":"AU740"}
+  ],
+  "navigation":{"catalogOpener":"open-{id}","initial":"catalog","request":"request-{id}","receipt":"receipt-{id}","back":"catalog","codeMatch":"exact case-sensitive equality","order":["empty","correct","otherwise"],"noHiddenDispatcher":true},
+  "copy":{"codeLabel":"预约码","feedbackName":"预约校验反馈","submitText":"确认预约","returnText":"返回列表","visitHeading":"领取信息","careHeading":"领取前须知","initialFeedback":""}
+}

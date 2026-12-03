@@ -8,11 +8,11 @@ from .core import _estimate_visual_px, fail, fields, ident, ptr
 
 PALETTES = {
     "paper": dict(paper="#F8F5ED", ink="#20281B", muted="#50584A", accent="#354B2B",
-                  surface="#FFFFFF", rule="#D5D9CD", button="#354B2B", on="#FFFFFF", warning="#8C3020"),
+                  surface="#FFFFFF", emphasis="#E6ECDF", rule="#D5D9CD", button="#354B2B", on="#FFFFFF", warning="#8C3020"),
     "night": dict(paper="#121D23", ink="#F5F8F5", muted="#C1CFD4", accent="#C6FA83",
-                  surface="#1C2B34", rule="#405561", button="#C6FA83", on="#162714", warning="#FFD299"),
+                  surface="#1C2B34", emphasis="#233944", rule="#405561", button="#C6FA83", on="#162714", warning="#FFD299"),
     "clear": dict(paper="#F2F6FB", ink="#152438", muted="#465A73", accent="#184F9D",
-                  surface="#FFFFFF", rule="#C9D6E5", button="#184F9D", on="#FFFFFF", warning="#8C3020"),
+                  surface="#FFFFFF", emphasis="#E4EEF9", rule="#C9D6E5", button="#184F9D", on="#FFFFFF", warning="#8C3020"),
 }
 COMPOSITION_CONTRACT = json.loads(Path(__file__).with_name("composition-contract.json").read_text(encoding="utf-8"))
 ROLES = {role: set(properties) for role, properties in COMPOSITION_CONTRACT["roles"].items()}
@@ -121,6 +121,105 @@ def _block(block, w, colors, bp, roles, feedback_variants):
             node["h"] = max([node["h"]] + [_label(key, "", value, w, size, colors["warning"], 500)["h"]
                                             for value in feedback_variants.get(key, [])])
         return node
+    if role == "status":
+        value = _text(block.get("text"), ptr(bp, "text"))
+        return _label(key, "处理状态", value, w, 15, colors["accent"], 700)
+    if role == "summary":
+        caption = _text(block.get("label"), ptr(bp,"label"))
+        values = block.get("items")
+        if not isinstance(values,list) or not 1 <= len(values) <= 4:
+            fail("E_COMPOSITION", ptr(bp,"items"), "Expected one to four important facts")
+        inner = w - 40
+        size = block.get("size", "normal")
+        if size not in ("normal", "prominent"):
+            fail("E_COMPOSITION", ptr(bp,"size"), "Expected normal or prominent")
+        columns = len(values) if inner >= 410 and len(values) <= 2 else 1
+        col_w = (inner - (columns - 1) * 16) // columns
+        facts = []
+        for i, cell in enumerate(values):
+            ip = ptr(ptr(bp,"items"),i)
+            fields(cell,{"id","label","text"},ip)
+            sub = ident(cell.get("id"),ptr(ip,"id"))
+            if sub in roles or any(n["id"] == sub+"_item" for n in facts):
+                fail("E_COMPOSITION", ptr(ip,"id"), "Important fact IDs cannot conflict")
+            head = _text(cell.get("label"),ptr(ip,"label"))
+            value = _text(cell.get("text"),ptr(ip,"text"))
+            facts.append(_box(sub+"_item",head+"区",col_w,[
+                _label(sub+"_label",head+"标签",head,col_w,14,colors["muted"],600),
+                _label(sub,head,value,col_w,28 if size=="prominent" else 20,colors["ink"],700)
+            ],gap=4))
+        if columns > 1:
+            facts = [{"type":"box","layout":"row","id":key+"_rows","name":caption+"栏目",
+                      "w":inner,"h":"hug","gap":16,"align":"start","children":facts}]
+        head = _label(key+"_head",caption+"标题",caption,inner,15,colors["accent"],700)
+        return _box(key,caption,w,[head,*facts],gap=10,padding=20,
+                    fill=colors["emphasis"],stroke=colors["rule"],radius=10)
+    if role == "collection":
+        entries = block.get("items")
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 24:
+            fail("E_COMPOSITION", ptr(bp, "items"), "Expected 1–24 collection entries")
+        columns = 3 if w >= 800 else 2 if w >= 504 else 1
+        gap = 16
+        tile = (w - (columns - 1) * gap) // columns
+        inner = tile - 32
+        list_mode = w >= 760
+        panels, known = [], set()
+        if list_mode:
+            name_w, site_w, time_w = int(w*.23), int(w*.25), int(w*.22)
+            action_w = w - name_w - site_w - time_w - 3*gap
+            widths = (name_w, site_w, time_w, action_w)
+            headers = [
+                _label(key + "_head" + str(j), "目录列标题", title, column_w, 13, colors["muted"], 600)
+                for j, (title, column_w) in enumerate(zip(("名称", "领取点", "可领取时段", "操作"), widths))
+            ]
+            head = {"type":"box", "layout":"row", "id":key+"_head", "name":"目录表头", "w":w, "h":"hug",
+                    "gap":gap, "children":headers}
+        for i, item in enumerate(entries):
+            ip = ptr(ptr(bp, "items"), i)
+            fields(item, {"id", "label", "subtitle", "detail", "link"}, ip)
+            iid = ident(item.get("id"), ptr(ip, "id"))
+            if iid in roles or iid in known or iid.startswith("Composition"):
+                fail("E_COMPOSITION", ptr(ip, "id"), "Collection action ID conflicts with another block or action")
+            known.add(iid)
+            title = _text(item.get("label"), ptr(ip, "label"))
+            subtitle = _text(item.get("subtitle"), ptr(ip, "subtitle"))
+            detail = _text(item.get("detail"), ptr(ip, "detail"))
+            if list_mode:
+                # Visible choice and editor name both identify the selected item.
+                cta = "预约 " + title
+                if _width(cta,16,600) > action_w-32:
+                    cta = "预约此项"
+                button = _block({"id": iid, "role": "action", "label": cta,
+                                "goto": item.get("link"), "style": "secondary"}, action_w, colors, ip, roles, feedback_variants)
+                button["name"] = "选择设备 · " + title
+                cells = [
+                    _label(iid + "_name", "器材名称", title, name_w, 18, colors["ink"], 600),
+                    _label(iid + "_site", "领取点", subtitle, site_w, 15, colors["ink"]),
+                    _label(iid + "_slot", "可领取时段", detail, time_w, 15, colors["muted"]), button,
+                ]
+                row = {"type":"box", "layout":"row", "align":"center", "id":iid+"_row",
+                       "name":title+"记录", "w":w, "h":"hug", "gap":gap, "children":cells}
+                line={"type":"box","children":[],"id":iid+"_rule","name":"行分隔线",
+                      "w":w,"h":1,"fill":colors["rule"]}
+                panels.append(_box(iid+"_pair",title+"预约入口",w,[line,row],gap=6))
+                continue
+            button = _block({"id": iid, "role": "action", "label": "预约 " + title,
+                             "goto": item.get("link"), "style": "secondary"}, inner, colors, ip, roles, feedback_variants)
+            segments = [
+                _label(iid + "_name", "器材名称", title, inner, 22, colors["ink"], 700),
+                _label(iid + "_site", "领取点", subtitle, inner, 14, colors["muted"]),
+                _label(iid + "_slot", "可领取时段", detail, inner, 14, colors["muted"]), button
+            ]
+            panels.append(_box(iid + "_tile", title + "预约入口", tile, segments,
+                               gap=8, padding=16, fill=colors["surface"], stroke=colors["rule"], radius=12))
+        if list_mode:
+            return _box(key,"可预约器材",w,[head, *panels],gap=6)
+        rows = []
+        for i in range(0, len(panels), columns):
+            rows.append({"type": "box", "layout": "row", "id": f"{key}_row{i//columns+1}",
+                         "name": f"器材目录第 {i//columns+1} 组", "w": w, "h": "hug",
+                         "gap": gap, "children": panels[i:i+columns]})
+        return _box(key, "可预约器材", w, rows, gap=gap)
     if role == "native":
         node = block.get("node")
         if not isinstance(node, dict) or node.get("id") != key:
@@ -135,11 +234,15 @@ def _block(block, w, colors, bp, roles, feedback_variants):
         ], gap=4)
     if role == "input":
         value = _text(block.get("value", ""), ptr(bp, "value"), empty=True)
-        return _box(key + "_group", label + "区", w, [
+        inputs = [
             _label(key + "_label", label + "标签", label, w, 15, colors["ink"], 600),
             {"type": "input", "id": key, "name": label, "w": w, "h": 50, "fontSize": 16,
              "value": value, "color": colors["ink"], "fill": colors["surface"], "stroke": colors["rule"], "radius": 8}
-        ], gap=8)
+        ]
+        if "hint" in block:
+            hint = _text(block["hint"], ptr(bp,"hint"))
+            inputs.append(_label(key+"_hint",label+"说明",hint,w,13,colors["muted"]))
+        return _box(key + "_group", label+"区", w, inputs, gap=8)
     primary = block.get("style", "primary")
     if primary not in COMPOSITION_CONTRACT["styles"]:
         fail("E_COMPOSITION", ptr(bp, "style"), "Use primary or secondary")
@@ -172,7 +275,10 @@ def expand_composition_pages(spec):
         if any(k in page for k in ("root", "layout", "children", "master", "masters", "slot", "device", "shell")) or "device" in spec:
             fail("E_COMPOSITION", p, "Composition owns the visible page. Use an explicit canvas, not a second root, master or device frame.")
         plan = page.pop("composition")
-        fields(plan, {"look", "brand", "title", "blocks"}, p)
+        fields(plan, {"look", "brand", "title", "blocks", "layout"}, p)
+        layout = plan.get("layout", "default")
+        if layout not in COMPOSITION_CONTRACT["layouts"]:
+            fail("E_COMPOSITION", ptr(p, "layout"), "Unknown page layout role")
         mood = plan.get("look", "clear")
         if not isinstance(mood, str) or mood not in PALETTES:
             fail("E_COMPOSITION", ptr(p, "look"), "Choose paper, night or clear")
@@ -211,7 +317,7 @@ def expand_composition_pages(spec):
                         feedback_variants.setdefault(fb["id"], []).append(fb["text"])
             entries.append((block, bp))
         for key, role in roles.items():
-            if role in {"fact", "section", "input"} and ({key + "_label", key + "_group"} & roles.keys()):
+            if role in {"fact", "section", "input"} and ({key + "_label", key + "_group", key+"_hint"} & roles.keys()):
                 fail("E_COMPOSITION", ptr(p, "blocks"), "Block id collides with generated group or label for " + key)
         c = PALETTES[mood]
         wide = w >= 760
@@ -219,25 +325,30 @@ def expand_composition_pages(spec):
         total = w - 2 * margin
         left = [(b, bp) for b, bp in entries if b["role"] not in {"input", "feedback", "action"}]
         right = [(b, bp) for b, bp in entries if b["role"] in {"input", "feedback", "action"}]
-        split = wide and len(left) >= 2 and len(right) >= 2
+        split = wide and layout not in ("catalog", "receipt") and len(left) >= 2 and len(right) >= 2
         gap = 48
         side = min(400, int(total * 0.42)) if split else 0
-        main = total - side - gap if split else min(total, 680)
+        main = total - side - gap if split else total if layout == "catalog" else min(total, 680)
+        is_catalog = layout == "catalog"
+        full_header = layout == "task" and split
+        heading_w = total if full_header else main
         hero = [
-            _label("CompositionBrand", "品牌栏", brand, main, 14, c["accent"], 700),
+            _label("CompositionBrand", "品牌栏", brand, heading_w, 14, c["accent"], 700),
             {"type": "box", "children": [], "id": "CompositionAccent", "name": "标题强调线", "w": 48, "h": 4, "fill": c["accent"]},
-            _label("CompositionTitle", "页面主标题", title, main, 46 if wide else 34, c["ink"], 700),
+            _label("CompositionTitle", "页面主标题", title, heading_w, 44 if wide else 34, c["ink"], 700),
         ]
         make = lambda e, width: _block(e[0], width, c, e[1], roles, feedback_variants)
         if split:
-            col = _box("CompositionStory", "页面内容", main, hero + [make(e, main) for e in left], gap=20)
+            col = _box("CompositionStory", "页面内容", main, ([] if full_header else hero) + [make(e, main) for e in left], gap=20)
             panel = _box("CompositionControls", "操作区", side, [make(e, side - 48) for e in right],
                          gap=12, padding=24, fill=c["surface"], stroke=c["rule"], radius=16)
             content = [{"type": "box", "id": "CompositionContent", "name": "正文与操作", "layout": "row",
-                        "justify": "start", "w": total, "h": "hug", "gap": gap, "children": [col, panel]}]
+                        "justify": "start", "align": "start", "w": total, "h": "hug", "gap": gap, "children": [col, panel]}]
+            if full_header:
+                content.insert(0,_box("CompositionHeadline","页眉与标题",total,hero,gap=8))
         else:
-            content = [_box("CompositionStory", "页面内容与操作", main, hero + [make(e, main) for e in entries], gap=16)]
-        root = _box(EDITOR_LAYOUT_ID, "页面排版", w, content, padding=[56 if wide else 40, margin], fill=c["paper"])
+            content = [_box("CompositionStory", "页面内容与操作", main, hero + [make(e, main) for e in entries], gap=12 if is_catalog else 16)]
+        root = _box(EDITOR_LAYOUT_ID, "页面排版", w, content, gap=20 if full_header else 0, padding=[32 if (is_catalog or full_header) and wide else (48 if wide else 32), margin], fill=c["paper"])
         # Keep background full-height while allowing native page scroll for long content.
         background = {"type": "box", "children": [], "id": "CompositionBackground", "name": "页面背景", "x": 0, "y": 0,
                       "w": w, "h": h, "fill": c["paper"], "strokeWidth": 0}

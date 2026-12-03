@@ -1,10 +1,9 @@
 // RP9 native form widgets and state styles, using the installed RP9 library.
 // The state map is MyStyle DOA 21; it is independent of InteractionMap events.
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { synthesizeNativeFormWidget } from './native-widget-synthesizer.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { assertNotProtected } from './engine.mjs';
+import { synthesizeNativeFormWidgetBuffer } from './native-widget-synthesizer.mjs';
 import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
 import { parsePayload, encodePayload, field, walkNodes } from './parse-payload.mjs';
 import { detectFileVersion } from './version.mjs';
@@ -204,40 +203,39 @@ function replaceNativeSlot(e, widget, slotName) {
 }
 
 export function materializeNativeControl(sourceFile, outputFile, config) {
-  const sourcePageName = LIBRARY_PAGES[config.kind];
-  if (!sourcePageName) throw new Error(`Unsupported native form kind: ${config.kind}`);
-  const source = readFileSync(sourceFile);
+  assertNotProtected(sourceFile);
+  assertNotProtected(outputFile);
+  const { file, ...details } = materializeNativeControlBuffer(readFileSync(sourceFile), config);
+  writeFileSync(outputFile, file, { flag: 'wx' });
+  return { ...details, outputFile };
+}
+
+export function materializeNativeControlBuffer(source, config) {
+  if (!LIBRARY_PAGES[config.kind]) throw new Error(`Unsupported native form kind: ${config.kind}`);
   if (detectFileVersion(source) !== 9) throw new Error('Native form controls require RP 9');
-  const work = mkdtempSync(join(tmpdir(), 'zee-native-form-'));
-  try {
-    const cloneFile = join(work, 'clone.rp');
-    const report = synthesizeNativeFormWidget(sourceFile, cloneFile, {
-      kind: config.kind, targetPageName: config.pageName, name: config.name,
-      x: config.x, y: config.y, width: config.width, height: config.height, maxLength: config.maxLength, readOnly: config.readOnly,
-    });
-    let output = readFileSync(cloneFile);
-    const record = readRecords(output).find(r => r.className === 'Axure:Page' && parsePayload(r).objects.has(report.id)
-      && field(field(parsePayload(r).objects.get(report.id)?.body ?? {}, 'name-block') ?? {}, 'text')?.text === config.name);
-    const graph = parsePayload(record), strings = [...record.strings], e = editor(graph, strings);
-    const widget = graph.objects.get(report.id);
-    const { kind, checked, group, options, selectedIndex = 0, multiple = false, selectedIndices = [selectedIndex], style } = config;
-    if (['input', 'textarea', 'radio', 'checkbox'].includes(kind)) writeText(e, widget, config.text ?? config.value ?? '', style);
-    if ((kind === 'input' || kind === 'textarea') && config.placeholder !== undefined) e.put(widget.body, 'PlaceholderText', e.str(config.placeholder));
-    if (['radio', 'checkbox'].includes(kind) && checked !== undefined) e.put(widget.body, 'Selected', e.bool(checked));
-    if (kind === 'radio') e.put(widget.body, 'radio-group', e.str(group ?? ''));
-    if (kind === 'combobox' || kind === 'listbox') {
-      if (!Array.isArray(options) || !options.length || options.some(label => typeof label !== 'string' || !label.length)) throw new Error('Native list options must be a non-empty array of non-empty strings');
-      const indices = kind === 'combobox' ? [selectedIndex] : selectedIndices;
-      if (!Array.isArray(indices) || indices.some(index => !Number.isInteger(index) || index < 0 || index >= options.length)
-        || new Set(indices).size !== indices.length || ((kind === 'combobox' || !multiple) && indices.length > 1)) throw new Error('Native list selected indices must match the options and selection mode');
-      const selected = new Set(indices);
-      e.put(widget.body, 'multiple', e.bool(kind === 'listbox' && multiple));
-      e.put(widget.body, 'list-options', e.list(options.map((label, index) => e.ref(e.object('Axure:SelectObject', { object: e.str(label), selected: e.bool(selected.has(index)) }).id))));
-    }
-    writeWidget(e, widget, config, output);
-    if (config.slotName) replaceNativeSlot(e, widget, config.slotName);
-    output = replaceRecord(output, record, encodeRecord(record, strings, encodePayload(graph.roots)));
-    writeFileSync(outputFile, output, { flag: 'wx' });
-    return { ...report, outputFile, kind, id: widget.id };
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  const { file: output, record: recordIndex, ...report } = synthesizeNativeFormWidgetBuffer(source, {
+    kind: config.kind, targetPageName: config.pageName, name: config.name,
+    x: config.x, y: config.y, width: config.width, height: config.height, maxLength: config.maxLength, readOnly: config.readOnly,
+  });
+  const record = readRecords(output).find(r => r.index === recordIndex);
+  const graph = parsePayload(record), strings = [...record.strings], e = editor(graph, strings);
+  const widget = graph.objects.get(report.id);
+  const { kind, checked, group, options, selectedIndex = 0, multiple = false, selectedIndices = [selectedIndex], style } = config;
+  if (['input', 'textarea', 'radio', 'checkbox'].includes(kind)) writeText(e, widget, config.text ?? config.value ?? '', style);
+  if ((kind === 'input' || kind === 'textarea') && config.placeholder !== undefined) e.put(widget.body, 'PlaceholderText', e.str(config.placeholder));
+  if (['radio', 'checkbox'].includes(kind) && checked !== undefined) e.put(widget.body, 'Selected', e.bool(checked));
+  if (kind === 'radio') e.put(widget.body, 'radio-group', e.str(group ?? ''));
+  if (kind === 'combobox' || kind === 'listbox') {
+    if (!Array.isArray(options) || !options.length || options.some(label => typeof label !== 'string' || !label.length)) throw new Error('Native list options must be a non-empty array of non-empty strings');
+    const indices = kind === 'combobox' ? [selectedIndex] : selectedIndices;
+    if (!Array.isArray(indices) || indices.some(index => !Number.isInteger(index) || index < 0 || index >= options.length)
+      || new Set(indices).size !== indices.length || ((kind === 'combobox' || !multiple) && indices.length > 1)) throw new Error('Native list selected indices must match the options and selection mode');
+    const selected = new Set(indices);
+    e.put(widget.body, 'multiple', e.bool(kind === 'listbox' && multiple));
+    e.put(widget.body, 'list-options', e.list(options.map((label, index) => e.ref(e.object('Axure:SelectObject', { object: e.str(label), selected: e.bool(selected.has(index)) }).id))));
+  }
+  writeWidget(e, widget, config, output);
+  if (config.slotName) replaceNativeSlot(e, widget, config.slotName);
+  const file = replaceRecord(output, record, encodeRecord(record, strings, encodePayload(graph.roots)));
+  return { ...report, file, kind, id: widget.id };
 }

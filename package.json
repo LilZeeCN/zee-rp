@@ -107,7 +107,7 @@
     "test:discoverability": "node --test test/discoverability-gate-f-check.mjs",
     "test:preview-issue": "node --test test/preview-issue-check.mjs",
     "test:native-human-handoff": "node --test test/native-human-handoff-check.mjs",
-    "test:composition": "node --test test/composition-check.mjs",
+    "test:composition": "node --test test/composition-check.mjs test/catalog-intent-check.mjs",
     "test:bound-native-flows": "node --test test/bound-native-flows-check.mjs",
     "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
@@ -700,6 +700,9 @@
     "scripts/rplang/bound_flows.py",
     "scripts/rplang/composition.py",
     "scripts/rplang/composition-contract.json",
+    "scripts/catalog-intent.mjs",
+    "scripts/compile-catalog-intent.mjs",
+    "benchmarks/native-handoff/frozen-catalog-plan.json",
     "scripts/rplang/runtime.py",
     "scripts/rplang/tail.py",
     "studio/commands/apply.mjs",
