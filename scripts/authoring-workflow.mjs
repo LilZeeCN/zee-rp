@@ -198,17 +198,9 @@ export const AUTHORING_CHEATSHEET = {
   ],
 };
 
-const tokenInvocation = pythonInvocation(['-B', '-c', `import json,sys
-sys.path.insert(0, sys.argv[1])
-from rp_language import COLOR_TOKENS, COLOR_TOKEN_ALIASES, DEVICE_CANVAS_PRESETS, THEMES
-from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, SPACING_TOKENS, RADIUS_TOKENS
-print(json.dumps(dict(fontSize=FONT_SIZE_TOKENS, fontWeight=FONT_WEIGHT_TOKENS,
- spacing=SPACING_TOKENS, radius=RADIUS_TOKENS,
- colorTokens=sorted({'$'+c for c in COLOR_TOKENS} | set(COLOR_TOKEN_ALIASES)),
- themes=sorted(THEMES), devices={k:[v['w'],v['h']] for k,v in DEVICE_CANVAS_PRESETS.items()})))`, join(ROOT, 'scripts')]);
-const tokenQuery = spawnSync(tokenInvocation.command, tokenInvocation.args, { encoding: 'utf8' });
-if (tokenQuery.status !== 0) throw new Error(tokenQuery.stderr || 'Unable to read compiler token catalog');
-export const AUTHORING_TOKENS = JSON.parse(tokenQuery.stdout);
+// A checked projection of the compiler vocabulary. Metadata never starts a
+// second full Python interpreter while the real compiler is warming up.
+export const AUTHORING_TOKENS = JSON.parse(readFileSync(join(ROOT, 'references', 'rp-authoring-tokens.json'), 'utf8'));
 
 export const AUTHORING_GOTCHAS = [
   'iphone-16-pro 逻辑视口为 393x852；iphone-17 为 402x874。现代机身各外扩 20px；devices 表为逻辑视口，页面不要填写外框尺寸。',

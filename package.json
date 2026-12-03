@@ -269,6 +269,7 @@
     "references/rp-format-research.md",
     "references/rp-language.md",
     "references/rp-language.schema.json",
+    "references/rp-authoring-tokens.json",
     "references/surface-capabilities-matrix.md",
     "references/versioned-capabilities.md",
     "references/expressiveness-boundaries.md",

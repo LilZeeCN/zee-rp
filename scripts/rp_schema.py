@@ -11,6 +11,19 @@ from rp_language import (
 )
 
 from rplang.composition import COMPOSITION_CONTRACT
+from rplang.core import (
+    COLOR_TOKENS, COLOR_TOKEN_ALIASES, FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS,
+    SPACING_TOKENS, RADIUS_TOKENS,
+)
+
+
+def authoring_token_catalog():
+    """The published guidance is a build artifact, not a runtime compiler job."""
+    return dict(fontSize=FONT_SIZE_TOKENS, fontWeight=FONT_WEIGHT_TOKENS,
+                spacing=SPACING_TOKENS, radius=RADIUS_TOKENS,
+                colorTokens=sorted({"$"+color for color in COLOR_TOKENS} | set(COLOR_TOKEN_ALIASES)),
+                themes=sorted(THEMES), devices={key: [device["w"], device["h"]]
+                                               for key, device in DEVICE_CANVAS_PRESETS.items()})
 
 
 def language_schema():

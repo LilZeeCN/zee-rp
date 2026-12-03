@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from rp_language import compile_language
-from rp_schema import language_schema
+from rp_schema import authoring_token_catalog, language_schema
 from rp_language_cli import read_source
 from rp_dsl import dsl_to_spec
 
@@ -19,6 +19,9 @@ from rp_dsl import dsl_to_spec
 class SourceContractTests(unittest.TestCase):
     def test_generated_schema_is_current(self):
         self.assertEqual(language_schema(), json.loads((ROOT / "references/rp-language.schema.json").read_text()))
+
+    def test_generated_authoring_token_catalog_is_current(self):
+        self.assertEqual(authoring_token_catalog(), json.loads((ROOT / "references/rp-authoring-tokens.json").read_text()))
 
     def test_complete_documented_sources_compile(self):
         checked = 0
