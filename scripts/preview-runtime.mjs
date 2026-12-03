@@ -286,7 +286,10 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
           const labelElements = [...d.querySelectorAll('[data-label]')];
           const nativeElements = (ax.getAllElementIds?.() ?? []).map(id => d.getElementById(id)).filter(Boolean);
           const identities = new Set(officialIds);
-          const labels = new Set(names);
+          // Axure renders repeated spaces in a data-label as NBSP. Keep the
+          // recorded label verbatim, but don't prune a legitimate target.
+          const labelKey = value => String(value ?? '').replace(/[ \t\u00a0\u202f]+/g, ' ').trim();
+          const labels = new Set(names.map(labelKey));
           const baseRect = d.getElementById('base')?.getBoundingClientRect();
           const probe = w.__zeeRpPreviewProbe;
           const widgets = [...new Set([...labelElements, ...nativeElements])]
@@ -311,7 +314,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 if (baseId) {
                   try { officialId = ax.getObjectFromElementId?.(baseId)?.id ?? baseId; } catch { /* Keep the DOM ID. */ }
                 }
-                if (wantFilter && !labels.has(el.getAttribute('data-label')) && !identities.has(officialId)) return [];
+                if (wantFilter && !labels.has(labelKey(el.getAttribute('data-label'))) && !identities.has(officialId)) return [];
                 let r = el.getBoundingClientRect();
                 // Axure Layer wrappers have zero CSS size while their children are
                 // visible and receive the group's click. Measure actual children.
@@ -857,15 +860,20 @@ function explicitPreviewTarget(map, target) {
 
 function findWidgetMatch(observation, symbol, target, { allowHidden = false, rowIndex } = {}) {
   const pool = observation.widgets ?? [];
+  const labelKey = value => String(value ?? '').replace(/[ \t\u00a0\u202f]+/g, ' ').trim();
+  const widgetKeys = w => [w.name, w.id, w.scopedId, w.label, w.logicalAlias].filter(Boolean);
+  const lookupByName = names => {
+    const exact = new Set(names.filter(Boolean));
+    const found = pool.filter(w => widgetKeys(w).some(k => exact.has(k)));
+    if (found.length || observation.engine === 'studio-html') return found;
+    const normalized = new Set([...exact].map(labelKey).filter(Boolean));
+    return pool.filter(w => widgetKeys(w).some(k => normalized.has(labelKey(k))));
+  };
   const candidates = symbol?.officialId && observation.engine !== 'studio-html'
     ? pool.filter(w => w.officialId === symbol.officialId)
     : symbol
-    ? pool.filter(w => {
-      const targetKeys = new Set([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])].filter(Boolean));
-      const widgetKeys = [w.name, w.id, w.scopedId, w.label, w.logicalAlias].filter(Boolean);
-      return widgetKeys.some(k => targetKeys.has(k));
-    })
-    : pool.filter(w => [w.name, w.id, w.scopedId, w.label, w.logicalAlias].includes(target));
+    ? lookupByName([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])])
+    : lookupByName([target]);
   if (candidates.some(w => w.rowKey !== undefined)) {
     const rows = candidates.filter(w => w.rowVisible !== false);
     rows.sort((a, b) => observation.engine === 'studio-html'
