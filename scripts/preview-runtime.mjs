@@ -1059,6 +1059,8 @@ function defaultProofDirectory(owner, workDir) {
 }
 
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
+  // In-process only: the comparison CLI may retain a finished browser for human review.
+  const retainPreview = typeof input.retainPreview === 'function' ? input.retainPreview : null;
   const engine = input.fast ? 'studio-html' : input.engine ?? 'auto';
   if (!['auto', 'official', 'studio-html'].includes(engine)) {
     throw Object.assign(new Error(`未知 verify 引擎 "${engine}"，可选 auto / official / studio-html`), { code: 'E_VERIFY_INPUT' });
@@ -1377,7 +1379,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
     }
 
     const browserStarted = performance.now();
-    browser = await launchChrome({ headless: true, width: vp.width, height: vp.height, dpr: vp.dpr });
+    browser = await launchChrome({ headless: !retainPreview, width: vp.width, height: vp.height, dpr: vp.dpr });
     if (useVirtualClock || activeEngine === 'official') {
       page = await browser.openPage('about:blank');
       if (activeEngine === 'official') {
@@ -1790,11 +1792,24 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
         result.storyboardError = err.message;
       }
     }
-    const browserCloseStarted = performance.now();
-    try { await browser?.close(); } catch {}
-    timings.browserCloseMs = Math.round(performance.now() - browserCloseStarted);
-    try { server.close(); server.closeAllConnections?.(); server.unref?.(); } catch {}
-    if (tempStageDir) rmSync(tempStageDir, { recursive: true, force: true });
+    let closing;
+    const close = () => closing ??= (async () => {
+      const browserCloseStarted = performance.now();
+      try { await browser?.close(); } catch {}
+      timings.browserCloseMs = Math.round(performance.now() - browserCloseStarted);
+      try { server.close(); server.closeAllConnections?.(); server.unref?.(); } catch {}
+      if (tempStageDir) rmSync(tempStageDir, { recursive: true, force: true });
+    })();
+    if (retainPreview && browser && page && result.status === 'completed') {
+      try {
+        browser.proc.once('exit', () => { close().catch(() => {}); });
+        retainPreview({ close });
+      } catch {
+        await close();
+      }
+    } else {
+      await close();
+    }
   }
   result.passed = history.filter(step => step.status === 'passed').length;
   result.failed = failureSummaries.length;

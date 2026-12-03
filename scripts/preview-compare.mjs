@@ -1,0 +1,170 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { verifyOfficialPreview } from './authoring-workflow.mjs';
+import { assertNotProtected, assertWritable } from './engine.mjs';
+import { replayInput } from './preview-issue.mjs';
+
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+const esc = text => String(text ?? '').replace(/[&<>"']/g, ch =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+
+function pngSize(path) {
+  try {
+    const b = readFileSync(path);
+    if (b.length >= 24 && b.subarray(0, 8).equals(PNG_SIGNATURE) && b.toString('ascii', 12, 16) === 'IHDR') {
+      const width = b.readUInt32BE(16), height = b.readUInt32BE(20);
+      if (width > 0 && height > 0) return { width, height };
+    }
+  } catch { /* The browser might not have started; do not advertise an image. */ }
+  return null;
+}
+
+function readRecording(path) {
+  const recordPath = realpathSync(resolve(path));
+  assertNotProtected(recordPath);
+  const info = statSync(recordPath);
+  if (!info.isFile() || info.size > 1024 * 1024) throw new Error('录制记录需要是 1 MB 以内的 JSON 文件。');
+  return JSON.parse(readFileSync(recordPath, 'utf8'));
+}
+
+function stage(result, imagePath) {
+  const screenshotSize = pngSize(imagePath);
+  return {
+    status: result.status ?? 'failed',
+    engine: result.engine ?? null,
+    replayedSteps: Number.isInteger(result.passed) ? result.passed : 0,
+    totalSteps: Number.isInteger(result.total) ? result.total : null,
+    finalPage: result.final?.page || null,
+    screenshot: screenshotSize ? basename(imagePath) : null,
+    screenshotSize,
+    diagnostics: (result.diagnostics ?? (result.screenshotError || result.message
+      ? [{code:result.code, message:result.screenshotError ?? result.message}] : [])).slice(0, 8).map(d => ({
+      code: d.code ?? null, message: String(d.message ?? '').slice(0, 700),
+    })),
+  };
+}
+
+function viewer(report) {
+  function pane(label, side) {
+    const page = side.finalPage ? esc(side.finalPage) : '未确认';
+    const image = side.screenshot
+      ? '<a href="' + esc(side.screenshot) + '" target="_blank" rel="noopener"><img src="' + esc(side.screenshot)
+        + '" alt="' + label + '，回放结束时的官方 Axure 预览"></a>'
+      : '<div class="empty">没有可用的浏览器截图。</div>';
+    const d = side.diagnostics.map(v => '<li>' + esc(v.message || v.code) + '</li>').join('');
+    return '<section><h2>' + label + '</h2><p class="meta"><code>' + esc(side.file) + '</code> · 最终页 '
+      + page + ' · 步骤 ' + side.replayedSteps + '/' + esc(side.totalSteps ?? '—') + '</p>' + image
+      + (d ? '<ul class="meta">' + d + '</ul>' : '') + '</section>';
+  }
+  const state = report.sameReplayPoint ? '已到达同一复现点' : '未确认到达同一复现点，请先看各自的回放状态';
+  const size = report.viewport;
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src \'self\' file:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
+    + '<title>zee-rp · 同一操作前后对照</title><style>'
+    + '*{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#18243c;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}'
+    + 'main{width:min(1800px,100%);margin:auto;padding:clamp(16px,4vw,52px)}header{max-width:1000px;margin-bottom:24px}'
+    + 'h1,h2,p{margin:0 0 .6em}h1{font-size:clamp(25px,4vw,42px)}h2{font-size:1.25rem}.tag{display:inline-block;background:#e7edfc;color:#224473;border-radius:999px;padding:4px 12px;font-weight:600}'
+    + '.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}section{min-width:0;background:white;border:1px solid #dae1ec;border-radius:12px;padding:16px}'
+    + 'img{display:block;width:100%;height:auto;border:1px solid #dae1ec;border-radius:6px}a:focus-visible{outline:3px solid #3365bf}.meta,footer{color:#475875;font-size:.88rem;overflow-wrap:anywhere}'
+    + '.empty{border:1px dashed #dae1ec;padding:40px 12px;text-align:center}footer{margin-top:18px}blockquote{margin:0 0 .8em;padding:6px 12px;border-left:3px solid #9eb4df;white-space:pre-wrap;overflow-wrap:anywhere}'
+    + '@media(max-width:740px){.grid{grid-template-columns:1fr}}'
+    + '</style></head><body><main><header><h1>同一操作，改前和改后</h1><p class="tag">' + state + '</p>'
+    + (report.note ? '<blockquote>' + esc(report.note) + '</blockquote>' : '')
+    + '<p>起始页：<strong>' + esc(report.startPage) + '</strong>　｜　相同记录 · ' + size.width + ' × ' + size.height
+    + '</p><p class="meta">截取各自回放结束的画面。回放完成不等于问题已修复；点击图片可查原尺寸。</p>'
+    + '</header><div class="grid">' + pane('改前', report.before) + pane('改后', report.after)
+    + '</div><footer>这份报告由 Axure 官方浏览器预览生成。原始工程未被改写。</footer></main></body></html>\n';
+}
+
+export async function compareIssuePreview({rp, recording, against, output, live = false} = {}, services = {}) {
+  if (!rp || typeof recording !== 'string' || !against) throw new Error('需要原始工程、录制 JSON 和改稿副本。');
+  const capture = readRecording(recording);
+  // Validate both before touching the output location or opening a browser.
+  const beforeInput = replayInput(capture, rp);
+  const afterInput = replayInput(capture, rp, {against});
+  if (beforeInput.rp === afterInput.rp) throw new Error('改稿副本需要是不同于原件的文件。');
+  const inputHashes = [beforeInput.rp, afterInput.rp].map(sha256);
+  if (inputHashes[0] !== capture.sourceHash) throw new Error('录制校验后原始文件发生变化，已停止。');
+  let directory;
+  if (output) {
+    directory = resolve(output);
+    assertWritable(directory);
+    mkdirSync(directory, {mode: 0o700});
+    directory = realpathSync(directory);
+  } else {
+    directory = mkdtempSync(join(tmpdir(), 'zee-preview-compare-'));
+    assertWritable(directory);
+  }
+  const viewport = {...(beforeInput.viewport ?? {width:1280, height:900}), dpr:1};
+  const verify = services.verify ?? verifyOfficialPreview;
+  const leases = [];
+  async function run(side, input) {
+    const screenshot = join(directory, side + '.png');
+    let result;
+    try {
+      const replay = {...input, viewport, frame:'viewport', failFast:true, cwd:directory,
+        proofDirectory:join(directory, side + '-proof'), screenshot};
+      result = live
+        ? await verify({...replay, retainPreview:handle => leases.push(handle)})
+        : await verify(replay);
+    } catch (e) {
+      result = {status:'failed', total:input.steps.length,
+        diagnostics:[{code:e.code ?? 'E_COMPARE_REPLAY', message:e.message}]};
+    }
+    return {...stage(result, screenshot), file:basename(input.rp)};
+  }
+  const closeLive = async () => { await Promise.allSettled(leases.splice(0).map(lease => lease.close())); };
+  try {
+    const before = await run('before', beforeInput);
+    const after = await run('after', afterInput);
+    if ([beforeInput.rp, afterInput.rp].some((path,i) => sha256(path) !== inputHashes[i])) {
+      throw new Error('回放期间输入文件发生变化，不能将这些结果视为同一对照。');
+    }
+    const all = [before,after].every(s => s.status==='completed' && s.engine==='official'
+      && s.replayedSteps===beforeInput.steps.length);
+    const sameReplayPoint = Boolean(all && before.finalPage && before.finalPage===after.finalPage
+      && [before,after].every(s => s.screenshotSize?.width===viewport.width && s.screenshotSize?.height===viewport.height));
+    const report = {status:sameReplayPoint?'completed':'needs-review', sameReplayPoint,
+      startPage:beforeInput.page, viewport, note:typeof capture.note==='string'?capture.note.slice(0,1600):null,
+      before,after,scope:'这是同一录制的回放证据，不会自动判定问题是否修复。'};
+    const outputHtml = join(directory, 'index.html');
+    writeFileSync(join(directory, 'comparison.json'), JSON.stringify(report,null,2)+'\n', {flag:'wx',mode:0o600});
+    writeFileSync(outputHtml, viewer(report), {flag:'wx',mode:0o600});
+    return {...report, directory, outputHtml, ...(live?{liveWindows:leases.length,closeLive}:{})};
+  } catch (e) {
+    await closeLive();
+    throw e;
+  }
+}
+
+export async function runPreviewCompareCli(argv) {
+  const usage = 'zee-rp preview-compare <原始.rp> <录制.json> <改稿.rp> [--out <新目录>] [--live]';
+  if (!argv.length || ['--help','-h'].includes(argv[0])) { console.log(usage); return; }
+  if (argv.length < 3 || argv.slice(0,3).some(x=>x.startsWith('--'))) throw new Error(usage);
+  const [rp, recording, against, ...flags] = argv;
+  let output, live = false;
+  for (let i=0;i<flags.length;i++) {
+    if (flags[i]==='--out' && !output && flags[i+1] && !flags[i+1].startsWith('--')) output=flags[++i];
+    else if (flags[i]==='--live'&&!live) live=true;
+    else throw new Error(usage);
+  }
+  const {closeLive,...report} = await compareIssuePreview({rp,recording,against,output,live});
+  console.log('对照页：'+report.outputHtml);
+  console.log(JSON.stringify(report,null,2));
+  if (report.status!=='completed') process.exitCode=1;
+  if (closeLive && report.liveWindows) {
+    console.log(report.liveWindows + ' 个官方预览窗口已停在回放结束位置，可继续操作；按 Ctrl+C 关闭。');
+    await new Promise(ok=>{
+      const stop=()=>{process.off('SIGINT',stop);process.off('SIGTERM',stop);closeLive().then(ok);};
+      process.once('SIGINT',stop);process.once('SIGTERM',stop);
+    });
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runPreviewCompareCli(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1;});
+}
