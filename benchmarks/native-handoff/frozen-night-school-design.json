@@ -1,0 +1,133 @@
+{
+  "title": "北岸夜校 · 课前签到",
+  "canvas": [
+    760,
+    880
+  ],
+  "visual": {
+    "direction": "靛蓝夜间公告板；不依赖色彩识别错误。列表优先显示课名和教室，签到强调口令输入，成功后清楚显示下一步。狭窄屏幕也应顺着读：先看到报到事项，再看到输入及反馈。",
+    "must": [
+      "不画死按钮",
+      "用真实输入框",
+      "错误原地提示",
+      "标题与正文有清楚层级",
+      "操作区至少一个显眼主操作",
+      "列表和编辑器使用课程、教室、开课时间等夜校用语，不出现预约器材或领取字样",
+      "输入框在编辑器里直接能改边框，键盘聚焦时边框明显",
+      "路由和独立回放维持原来的 102 项要求"
+    ],
+    "theme": "night"
+  },
+  "screens": {
+    "catalog": {
+      "id": "sessions",
+      "title": "今日夜校",
+      "body": "选一门课，核对教室和时间，再用老师发的口令签到。此原型不会提交真实出勤记录。"
+    },
+    "request": {
+      "titlePrefix": "签到 · ",
+      "idPrefix": "sign-",
+      "codeId": "phrase",
+      "feedbackId": "notice",
+      "submitId": "checkin",
+      "backId": "courses",
+      "empty": "请先填入签到口令",
+      "wrong": "口令不符，核对老师发的内容再试",
+      "labels": [
+        "没填口令：提醒补填",
+        "口令核对通过：显示课前提示",
+        "口令未通过：保留表单并提示"
+      ]
+    },
+    "receipt": {
+      "titlePrefix": "签到完成 · ",
+      "idPrefix": "checked-",
+      "status": "已签到 · 到教室等候开课",
+      "resetId": "all",
+      "resetText": "回到课程列表"
+    }
+  },
+  "devices": [
+    {
+      "id": "ink",
+      "name": "水墨里的夜市",
+      "place": "三号楼 · 203 实验教室",
+      "time": "周一 19:10–20:35",
+      "care": "穿深色袖口衣物，在门边报姓名。教室准备笔墨，围裙按入场顺序领取。",
+      "code": "Ink213"
+    },
+    {
+      "id": "bread",
+      "name": "慢发酵面包",
+      "place": "四号楼 · B08 食育厨房",
+      "time": "周二 18:40–20:30",
+      "care": "有小麦或坚果过敏请在签到后告诉老师，进门左手边洗手。",
+      "code": "Bread742"
+    },
+    {
+      "id": "paper",
+      "name": "纸上的微型剧场",
+      "place": "三号楼 · 107 造物间",
+      "time": "周三 19:00–20:20",
+      "care": "自带一把圆头剪。作品有待干时间，请带硬质文件袋。",
+      "code": "Fold118"
+    },
+    {
+      "id": "wind",
+      "name": "海风与天气图",
+      "place": "图书馆 · 侧门 301",
+      "time": "周四 18:50–20:10",
+      "care": "从坡道侧门上楼。课堂会到露台观察，记得多带一件衣服。",
+      "code": "Wind509"
+    },
+    {
+      "id": "print",
+      "name": "丝网印刷入门",
+      "place": "四号楼 · 104 印刷室",
+      "time": "周五 19:20–21:00",
+      "care": "照明较暗，请留出五分钟找入口。工作台不放饮料。",
+      "code": "Print030"
+    },
+    {
+      "id": "sound",
+      "name": "采一段城市的声音",
+      "place": "黑匣子 · 二层圆房",
+      "time": "周日 18:30–20:10",
+      "care": "选轻便耳机。外出分组前老师会讲如何避开录下旁人对话。",
+      "code": "Sound091"
+    }
+  ],
+  "navigation": {
+    "catalogOpener": "choose-{id}",
+    "initial": "sessions",
+    "request": "sign-{id}",
+    "receipt": "checked-{id}",
+    "back": "sessions",
+    "codeMatch": "exact case-sensitive equality",
+    "order": [
+      "empty",
+      "correct",
+      "otherwise"
+    ],
+    "noHiddenDispatcher": true
+  },
+  "copy": {
+    "codeLabel": "签到口令",
+    "feedbackName": "签到口令提示",
+    "submitText": "核对并签到",
+    "returnText": "返回今日课程",
+    "visitHeading": "报到地点和时间",
+    "careHeading": "上课前须知",
+    "initialFeedback": "",
+    "catalogLabels": {
+      "group": "夜校课程",
+      "item": "课程名称",
+      "location": "教室",
+      "time": "开课时间",
+      "action": "操作",
+      "verb": "去签到",
+      "compactAction": "去签到"
+    },
+    "inputHint": "口令由老师发放，字母区分大小写。"
+  }
+}
