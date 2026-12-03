@@ -589,17 +589,20 @@ function normalizeVerifySteps(rawSteps = []) {
 
 // CDP coordinates are viewport-relative. Scroll the real Axure content frame
 // when a widget is drawn below the player's visible area.
-async function revealPreviewTarget(page, widget) {
+async function revealPreviewTarget(page, widget, url) {
   await page.evaluate(`(() => {
     const windows = [window];
     for (let i = 0; i < windows.length && i < 20; i++) {
       try {
         const w = windows[i];
         const widgetId = ${JSON.stringify(widget.id)};
-        const el = w.document.getElementById(widgetId)
-          || [...w.document.querySelectorAll('[data-node-id]')].find(node => node.dataset.nodeId === widgetId);
-        if (el) { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); return; }
-        windows.push(...w.frames);
+        if (!${JSON.stringify(url ?? null)} || w.location.href === ${JSON.stringify(url ?? null)}) {
+          const el = w.document.getElementById(widgetId)
+            || [...w.document.querySelectorAll('[data-node-id]')].find(node => node.dataset.nodeId === widgetId);
+          if (el) { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); return; }
+        }
+        // Window.frames is indexed but is not an iterable, unlike a NodeList.
+        for (let n = 0; n < w.frames.length; n++) windows.push(w.frames[n]);
       } catch { /* Cross-origin frame. */ }
     }
   })()`);
@@ -1524,7 +1527,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
         const outsideViewport = w => !w || w.centerX < 0 || w.centerY < 0 || w.centerX >= vp.width || w.centerY >= vp.height;
         if (['click', 'drag', 'swipe'].includes(step.action) && outsideViewport(widget)) {
           if (widget) {
-            await revealPreviewTarget(page, widget);
+            await revealPreviewTarget(page, widget, before.url);
             const scrolled = await observe();
             widget = findWidgetMatch(scrolled, symbol, step.target, { rowIndex: step.rowIndex }).widget;
           }
