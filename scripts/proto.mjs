@@ -620,8 +620,13 @@ export function buildInteractiveRp(
     });
     const allocObj = () => { guids.push(randomBytes(16).toString('hex')); return guids.length; };
     const setObjId = allocObj(), baseViewObjId = allocObj(), childObjIds = specs.map(() => allocObj());
+    const nativeActivation = plan.adaptiveViews.every(view => view.activation === 'native');
+    const baseWidth = nativeActivation ? Math.min(...pagesList.map(p => p.canvas.w)) : 0;
+    if (nativeActivation && (!Number.isFinite(baseWidth) || baseWidth <= 0 || specs.some(view => view.width <= baseWidth))) {
+      throw Object.assign(new Error('Native breakpoints must be wider than the shared Base page width.'), { code: 'E_ADAPTIVE' });
+    }
     const baseView = obj(baseViewObjId, 'Axure:AdaptiveView', [
-      ['Id', id11(baseViewId)], ['Size', dictOf([[str('Width'), f64(0)], [str('Height'), f64(0)]])],
+      ['Id', id11(baseViewId)], ['Size', dictOf([[str('Width'), f64(baseWidth)], [str('Height'), f64(0)]])],
       ['Name', str('')], ['BaseViewId', id11(baseViewId)], ['BaseViewName', str('')], ['ParentAdaptiveViewSet', ref(setObjId)]]);
     const childViews = specs.map((sp, i) => obj(childObjIds[i], 'Axure:AdaptiveView', [
       ['Id', id11(sp.id)], ['Size', dictOf([[str('Width'), f64(sp.width)], [str('Height'), f64(sp.height)]])],
@@ -685,7 +690,9 @@ export function buildInteractiveRp(
     }
   }
 
-  if ((plan.adaptiveViews ?? []).length && !staticMode) {
+  // Mobile-first native views are already selected by Axure. Do not add
+  // hidden viewport formula cases or override the author's page events.
+  if ((plan.adaptiveViews ?? []).some(view => view.activation !== 'native') && !staticMode) {
     const views = plan.adaptiveViews;
     const ordered = views.some(v => v.condition) ? views : [...views].sort((a, b) => b.width - a.width);
     const cases = ordered.map((view, index) => ({

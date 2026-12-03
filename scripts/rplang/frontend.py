@@ -5191,9 +5191,11 @@ class Frontend:
         views = self.spec.get("adaptiveViews", [])
         if not isinstance(views, list):
             fail("E_ADAPTIVE", "/adaptiveViews", "Expected an adaptive view array")
+        activations = set()
+        native_widths = set()
         for i, view in enumerate(views):
             vp = ptr("/adaptiveViews", i)
-            fields(view, {"id", "name", "width", "height", "condition"}, vp)
+            fields(view, {"id", "name", "width", "height", "condition", "activation"}, vp)
             vid = ident(view.get("id", view.get("name")), ptr(vp, "id"))
             if vid in view_ids:
                 fail("E_ADAPTIVE", ptr(vp, "id"), "Duplicate adaptive view ID")
@@ -5205,6 +5207,17 @@ class Frontend:
                         fail("E_SIZE", ptr(vp, key), "Adaptive view width must be positive and height nonnegative")
             if "condition" in view and view["condition"] not in {"<=", ">="}:
                 fail("E_ADAPTIVE", ptr(vp, "condition"), "Expected <= or >=")
+            if "activation" in view and view["activation"] != "native":
+                fail("E_ADAPTIVE", ptr(vp, "activation"), "Expected native or omit activation")
+            activations.add(view.get("activation"))
+            if view.get("activation") == "native":
+                if "condition" in view or view.get("height", 0) != 0:
+                    fail("E_ADAPTIVE", vp, "Native activation uses width only; omit condition and height")
+                if view["width"] in native_widths:
+                    fail("E_ADAPTIVE", ptr(vp, "width"), "Native breakpoint widths must be unique")
+                native_widths.add(view["width"])
+        if len(activations) > 1:
+            fail("E_ADAPTIVE", "/adaptiveViews", "Native activation must be used for every view, or none")
         for page in lowered["pages"]:
             validate_adaptive(page["root"])
         if self.domain_models:

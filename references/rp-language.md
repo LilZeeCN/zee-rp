@@ -374,6 +374,7 @@ python3 scripts/rp_oracle.py examples/rp-language/benchmark_1_smart_cart.json
   顶层声明 `masters: { "app_shell": { "name": "应用公共外壳", "layout": [...] } }`，页面通过 `"master": "app_shell", "slot": { "body": [...] }` 复用公共导航/侧栏外壳，后端生成 `Axure:Master`、`Axure:MasterPackageInfo`、`MasterTreeMap`，每页放置真实 `ReferenceDiagramObject`，共享定义中的导航保留交互。本轮支持文本、按钮、输入等基础元件；包含动态面板或中继器的母版明确拒绝。三页导航已通过保存关闭重开后的真实预览；本轮尚未完成 GUI 手改共享定义后再次预览的验收。
 - **Axure 原生多档自适应视图 (`adaptiveViews` + `widget.adaptive`, P1-3b)**：
   顶层声明 `adaptiveViews: [{ "id": "mobile", "name": "Mobile 390", "width": 390, "condition": "<=" }, { "id": "desktop", "name": "Desktop 1280", "width": 1280, "condition": ">=" }]`，节点支持 `"adaptive": { "mobile": { "w": 342 }, "desktop": { "w": 1200 } }`，后端写入视图集及元件的独立 `AdaptiveStyles`，并在原生 OnLoad/OnResize 中按窗口宽度选择视图。显式条件按声明顺序，未命中时回 Base；无条件列表按宽度降序选择 `>=` 断点。支持页面元件的有限数值 `x/y/w/h`，尺寸非负；母版、面板及中继器模板中的覆盖暂时拒绝。真实预览已验证窗口 390/1280/900 对应元件宽度 342/1000/600（macOS + RP9）。
+  如果 Base 就是手机稿，并希望 Axure 按自身宽度断点切换到桌面稿，对每个子视图设置 `"activation": "native"`，使用大于 Base 画板宽度且互不重复的断点宽度，不写 `condition` 或非零 `height`。生成器不再为这些视图添加页面载入和缩放公式；同一按钮保留同一套可编辑事件。传统显式条件继续使用旧路径。
 
 
 ## `stack` 布局约束：`after` / `afterGap` / `alignX` / `pin`（0.2.1）

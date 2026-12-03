@@ -611,7 +611,7 @@ def language_schema():
         "views": selection_views,
         "rules": either(array(declarative_rule), {"type": "object", "propertyNames": ident, "additionalProperties": declarative_rule}),
         "masters": {"type": "object", "propertyNames": ident, "additionalProperties": master},
-        "adaptiveViews": array(obj({"id": ident, "name": nonempty, "width": {"type": "number", "exclusiveMinimum": 0}, "height": {"type": "number", "minimum": 0}, "condition": {"enum": ["<=", ">="]}}, ["id", "width"]), 1),
+        "adaptiveViews": array(obj({"id": ident, "name": nonempty, "width": {"type": "number", "exclusiveMinimum": 0}, "height": {"type": "number", "minimum": 0}, "condition": {"enum": ["<=", ">="]}, "activation": {"const": "native"}}, ["id", "width"]), 1),
         "components": {"type": "object", "additionalProperties": obj({"params": {"type": "object", "propertyNames": ident, "additionalProperties": ident}, "root": ref("node")}, ["root"])},
         "verify": array({"type": "object"}),
         "pages": array(page, 1)}, ["language"])
