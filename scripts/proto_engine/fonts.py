@@ -398,6 +398,15 @@ def _wrap_shaped_text(raw, max_w, font_size, font_weight):
                 dp[i] = dp[i + 1]
                 choice[i] = (i + 1, None)
                 continue
+            # A sufficiently full final line costs zero. All other
+            # contributions are nonnegative, so evaluating its prefixes cannot
+            # improve the optimum. Prefer one line on a zero-cost tie.
+            tail = "".join(tokens[i:]).rstrip()
+            if len(tail) > 2:
+                tail_w = measure_text(tail, font_size, font_weight)[0]
+                if max_w * 0.16 <= tail_w <= max_w:
+                    choice[i] = (m, tail)
+                    continue
             best_cost = float("inf")
             best_step = None
             acc = ""

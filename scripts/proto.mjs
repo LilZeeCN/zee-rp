@@ -390,7 +390,7 @@ export function buildInteractiveRp(
   planPath,
   outputRpPath,
   { cacheDir = DEFAULT_CACHE_DIR, backend, noInteractions = false, verbose = false, skipBaseline = false, sourcePath = null,
-    buildCacheRoot = null, pageCompileKeys = {}, captureNativeSummary, includeNativeUsage = false } = {}
+    buildCacheRoot = null, pageCompileKeys = {}, captureNativeSummary, includeNativeUsage = false, compiledPlan } = {}
 ) {
   const buildT0 = Date.now();
   const absOut = resolve(outputRpPath);
@@ -398,7 +398,7 @@ export function buildInteractiveRp(
   if (existsSync(absOut)) {
     throw new Error(`Output .rp already exists (refusing to overwrite): ${absOut}`);
   }
-  const plan = JSON.parse(readFileSync(resolve(planPath), 'utf8'));
+  const plan = compiledPlan ?? JSON.parse(readFileSync(resolve(planPath), 'utf8'));
   backend ??= plan.language === 'rp/1' ? 'native' : 'gui';
   if (!['native', 'gui'].includes(backend)) throw new Error('backend must be native or gui');
   const buildStage = (path, prefix) => {
@@ -820,31 +820,32 @@ export function buildInteractiveRp(
       nearbyNames.get(key).push(widget);
     }
   }
-  const wrapperMatchFor = symbol => {
-    const backendName = symbol.nativeName ?? symbol.name;
-    const esc = backendName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pagePrefix = symbol.pageId ? `${symbol.pageId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-` : '(?:[A-Za-z0-9_-]+-)?';
-    const mBgFramePattern = new RegExp(`^${pagePrefix}bg-frame-(${esc}(?:_\\d+)?)$`);
-    const mFramePattern = new RegExp(`^frame-(${esc}(?:_\\d+)?)$`);
-    const mBgBoxPattern = new RegExp(`^bg-(?:box-)?(${esc}(?:_\\d+)?)$`);
-    const mGrpBoxPattern = new RegExp(`^grp-box-(${esc}(?:_\\d+)?)$`);
-    return widgetName => {
-      if (!widgetName || !backendName) return false;
-      if (widgetName === backendName) return { kind: 'primary' };
-      const mBgFrame = widgetName.match(mBgFramePattern);
-      if (mBgFrame) return { kind: 'bg-frame', suffix: mBgFrame[1].slice(backendName.length) };
-      const mFrame = widgetName.match(mFramePattern);
-      if (mFrame) return { kind: 'frame', suffix: mFrame[1].slice(backendName.length) };
-      const mBgBox = widgetName.match(mBgBoxPattern);
-      if (mBgBox) return { kind: 'bg', suffix: mBgBox[1].slice(backendName.length) };
-      const mGrpBox = widgetName.match(mGrpBoxPattern);
-      if (mGrpBox) return { kind: 'grp', suffix: mGrpBox[1].slice(backendName.length) };
-      if (widgetName.startsWith(`__native-slot-${backendName}`)) return { kind: 'slot', suffix: widgetName.slice(`__native-slot-${backendName}`.length) };
-      if (widgetName.startsWith(backendName) && /^-(?:bg|x|cap|l\d+|s\d+)(?:_\d+)?$/.test(widgetName.slice(backendName.length))) {
-        return { kind: 'suffix', suffix: widgetName.slice(backendName.length) };
-      }
-      return false;
+  const wrapperSuffix = /^_\d+$/;
+  const generatedSuffix = /^-(?:bg|x|cap|l\d+|s\d+)(?:_\d+)?$/;
+  const matchWrapperName = (widgetName, backendName, pageId) => {
+    if (!widgetName || !backendName) return false;
+    if (widgetName === backendName) return { kind: 'primary' };
+    const withPrefix = (kind, prefix) => {
+      if (!widgetName.startsWith(prefix + backendName)) return false;
+      const suffix = widgetName.slice(prefix.length + backendName.length);
+      return !suffix || wrapperSuffix.test(suffix) ? { kind, suffix } : false;
     };
+    const frameIndex = widgetName.lastIndexOf('bg-frame-' + backendName);
+    const frameScope = frameIndex < 0 ? null : widgetName.slice(0, frameIndex);
+    const framed = pageId
+      ? withPrefix('bg-frame', pageId + '-bg-frame-')
+      : frameScope !== null && (!frameScope || /^[A-Za-z0-9_-]+-$/.test(frameScope)) &&
+        withPrefix('bg-frame', frameScope + 'bg-frame-');
+    if (framed) return framed;
+    const wrapper = withPrefix('frame', 'frame-') || withPrefix('bg', 'bg-')
+      || withPrefix('bg', 'bg-box-') || withPrefix('grp', 'grp-box-');
+    if (wrapper) return wrapper;
+    const slot = `__native-slot-${backendName}`;
+    if (widgetName.startsWith(slot)) return { kind: 'slot', suffix: widgetName.slice(slot.length) };
+    if (widgetName.startsWith(backendName) && generatedSuffix.test(widgetName.slice(backendName.length))) {
+      return { kind: 'suffix', suffix: widgetName.slice(backendName.length) };
+    }
+    return false;
   };
   const renameSymbols = [...sourceMap]
     .filter(symbol => symbol.display && symbol.display !== symbol.name)
@@ -855,11 +856,10 @@ export function buildInteractiveRp(
     const isInput = symbol.kind === 'input' || symbol.kind === 'textarea';
     const candidates = nearbyNames.get(backendName);
     if (!candidates) continue;
-    const matchesWrapperName = wrapperMatchFor(symbol);
     // Frames and generated backgrounds also appear in OUTLINE; humanize wrapper prefixes cleanly.
     for (const w of candidates) {
       const key = `${w.record}:${w.id}`;
-      const match = !renames.has(key) && matchesWrapperName(w.name);
+      const match = !renames.has(key) && matchWrapperName(w.name, backendName, symbol.pageId);
       if (!match) continue;
       let nextName;
       if (match.kind === 'primary') nextName = symbol.display;

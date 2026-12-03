@@ -31,7 +31,9 @@ import { mergePages } from './merge-pages.mjs';
 import { authoringTools, captureOfficialHtmlScreenshot, isInlineRp1Text, readNativeInteractionSource, recipes, recipeSource, runWorkflow, pythonEnvironment, exportPrototype, verifyOfficialPreview, renamedCompanion, companionRenamedError } from './authoring-workflow.mjs';
 import { importHtmlToRp1Spec, isHtmlInput } from './html-import.mjs';
 import { reviewImageStructure } from './image-structure.mjs';
-import { studioTools, runStudioFixPlanOnRp1 } from '../studio/mcp-adapter.mjs';
+import { studioTools } from '../studio/mcp-contract.mjs';
+import { MCP_PROFILES, resolveMcpProfile } from './mcp-profile.mjs';
+export { MCP_PROFILES, resolveMcpProfile };
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT_DIR = resolve(SCRIPTS_DIR, '..');
@@ -59,38 +61,6 @@ function commandIO(command) {
   if (command.output === 'index:4') return { source: 'target', output: 'output', prefix: 3, external: true };
   if (command.command === 'create-blank-project') return { output: 'output', prefix: 1 };
   return null; // Axvg 的输入输出不是 RP，会话不会改写其参数。
-}
-
-export const MCP_PROFILES = {
-  full: null,
-  core: new Set([
-    'generate_prototype', 'revise_prototype', 'export_prototype', 'verify_prototype',
-    'prototype_recipe', 'diagnose_prototype', 'sync_prototype', 'generate_from_image',
-    'axure_open', 'axure_save', 'rp_inspect', 'rp_patch', 'rp_command',
-    'runtime_info', 'gui_roundtrip', 'jobs',
-  ]),
-  studio: new Set([
-    'studio_open_project', 'studio_describe', 'studio_command', 'studio_inspect',
-    'studio_screenshot', 'studio_export', 'studio_history', 'studio_stage',
-    'studio_design', 'studio_scenario', 'studio_media', 'studio_merge', 'studio_operations',
-    'export_prototype', 'verify_prototype', 'gui_roundtrip', 'runtime_info',
-  ]),
-  author: new Set([
-    'generate_prototype', 'revise_prototype', 'export_prototype', 'verify_prototype',
-    'prototype_recipe', 'diagnose_prototype', 'sync_prototype', 'generate_from_image',
-    'axure_open', 'axure_save', 'runtime_info', 'gui_roundtrip', 'jobs',
-    'studio_open_project', 'studio_describe', 'studio_command', 'studio_inspect',
-    'studio_screenshot', 'studio_export', 'studio_history', 'studio_stage',
-    'studio_design', 'studio_scenario', 'studio_media', 'studio_merge', 'studio_operations',
-  ]),
-};
-
-export function resolveMcpProfile(profile) {
-  const name = String(profile || process.env.ZEE_MCP_PROFILE || 'full').trim().toLowerCase();
-  if (!Object.hasOwn(MCP_PROFILES, name)) {
-    throw Object.assign(new Error(`未知 MCP profile "${name}"；可选：${Object.keys(MCP_PROFILES).join(', ')}`), { code: 'E_MCP_PROFILE' });
-  }
-  return name;
 }
 
 export function listMcpTools({ profile } = {}) {
@@ -1620,14 +1590,14 @@ function behaviorFingerprint(spec, plan, compiled) {
   return createHash('sha256').update(JSON.stringify([source, geometry])).digest('hex');
 }
 
-function publishBuildDirectory(stage, target) {
+function publishBuildDirectory(stage, target, { consumeStage = false } = {}) {
   assertNotProtected(target);
   assertWritable(target);
-  const next = join(dirname(target), '.zee-publish-' + randomUUID());
+  const next = consumeStage ? stage : join(dirname(target), '.zee-publish-' + randomUUID());
   const previous = join(dirname(target), '.zee-publish-' + randomUUID());
   let retired = false;
   try {
-    cpSync(stage, next, { recursive: true, errorOnExist: true });
+    if (!consumeStage) cpSync(stage, next, { recursive: true, errorOnExist: true });
     const rewrite = dir => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
@@ -1778,9 +1748,9 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     unlock = acquireOutputLock(output);
     if (!overwrite && pathExists(output)) throw Object.assign(new Error(`目标已存在：${output}`), { code: 'E_OUTPUT_EXISTS' });
     const publishedAssets = prototypeAssetsDir(output);
-    artifactDir = mkdtempSync(join(tmpdir(), 'zee-build-'));
+    artifactDir = mkdtempSync(join(dirname(output), '.zee-build-'));
     const publish = payload => {
-      publishBuildDirectory(artifactDir, publishedAssets);
+      publishBuildDirectory(artifactDir, publishedAssets, { consumeStage: true });
       return relocateArtifactValue(payload, artifactDir, publishedAssets);
     };
     if (inlineRp1Text !== null) {
@@ -1852,7 +1822,7 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     if (resolvedTpl !== undefined) process.env.AXURE_BLANK_TEMPLATE_RP9 = resolvedTpl;
     let build;
     try {
-      build = buildInteractiveRp(compiled.planPath, staged, { backend: 'native', buildCacheRoot,
+      build = buildInteractiveRp(compiled.planPath, staged, { backend: 'native', buildCacheRoot, compiledPlan: plan,
         pageCompileKeys: compiled.cacheStats?.pageCompileKeys,
         ...(nativeInteractions ? {} : {
           captureNativeSummary: value => { rawNativeSummary = value; }, includeNativeUsage: inspectHandoff,
@@ -3260,6 +3230,7 @@ async function generateFromImageAsync(options = {}) {
     if (options.autoFix === true && prep.ctx.stagedRp) {
       try {
         const initialRp1 = decompileRpFileToDsl(prep.ctx.stagedRp);
+        const { runStudioFixPlanOnRp1 } = await import('../studio/mcp-adapter.mjs');
         const fixRes = await runStudioFixPlanOnRp1({
           rp1: initialRp1,
           projectDir: join(prep.ctx.artifactDir, 'autofix-studio'),

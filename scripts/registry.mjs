@@ -337,6 +337,7 @@ const COMMANDS = [
 
 // 无 CLI 入口（或仅自测 main guard）的库/研究脚本，只参与存在性与 evidence 校验。
 const LIB_SCRIPTS = [
+  { script: "mcp-profile.mjs", summary: "MCP 工作模式及公开工具组", evidence: "internal" },
   { script: "compiler-resident.mjs", summary: "同一精确布局编译器的进程内复用通道", evidence: "internal" },
   { script: "native-project-build.mjs", summary: "事务式原生多页生成，直接构建并写入 .rp 对象图", evidence: "internal" },
   { "script": "prototype-worker.mjs", "summary": "异步原型生成子进程；返回结构化生成结果并保持 MCP 可响应", "evidence": "internal" },

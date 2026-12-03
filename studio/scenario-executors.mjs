@@ -1,12 +1,7 @@
-import { SCENARIO_STEP_SCHEMA } from './runtime.mjs';
+import { SCENARIO_STEP_SCHEMA, BROWSER_SCENARIO_STEP_SCHEMA } from './scenario-contract.mjs';
 import { observeAxure } from '../scripts/preview-runtime.mjs';
 
-export const BROWSER_SCENARIO_STEP_SCHEMA = {
-  ...SCENARIO_STEP_SCHEMA,
-  properties: Object.fromEntries(['action', 'target', 'id', 'fill', 'click', 'value', 'text', 'expect'].map(key => [key,
-    key === 'action' ? { type: 'string', enum: ['click', 'input', 'expect', 'assert'] } :
-    key === 'expect' ? SCENARIO_STEP_SCHEMA.properties.expect : SCENARIO_STEP_SCHEMA.properties[key]])),
-};
+export { BROWSER_SCENARIO_STEP_SCHEMA };
 const ALLOWED_INTERACTION_STEP_KEYS = new Set([...Object.keys(BROWSER_SCENARIO_STEP_SCHEMA.properties), 'page', 'goto']);
 
 // 单次真实指针命中判定：滚动到可见后取 6 个采样点做 elementFromPoint。

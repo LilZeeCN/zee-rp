@@ -1,22 +1,12 @@
-import { SCENARIO_STEP_SCHEMA } from './runtime.mjs';
-import { BROWSER_SCENARIO_STEP_SCHEMA } from './scenario-executors.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { assertNotProtected, assertWritable, resolveWorkDir } from '../scripts/engine.mjs';
 import { importHtmlToRp1Spec, isHtmlInput } from '../scripts/html-import.mjs';
 import { exportPrototype, runWorkflow, verifyOfficialPreview, verifyStepItemsSchema } from '../scripts/authoring-workflow.mjs';
-import { INSTANCE_REGISTRY_PATH, startStudioServer } from './server.mjs';
+import { INSTANCE_REGISTRY_PATH } from './instance-registry-path.mjs';
 import { studioSourceFingerprint } from './source-fingerprint.mjs';
 import { describeAuthoring, AUTHORING_ENTRY } from './authoring-help.mjs';
-import { VALID_COMMAND_TYPES } from './commands.mjs';
-import { StudioOperations, OPERATION_PROPERTIES } from './operations.mjs';
-import {
-  exportProjectBundle,
-  verifyProjectBundle,
-  importProjectBundle,
-  buildBundleCompatibilityReport,
-  compareProjectWithBundle,
-} from './project-bundle.mjs';
+import { StudioOperations } from './operations.mjs';
 
 /** projectDir(绝对路径) -> { kind: 'local', studio } | { kind: 'remote', url } */
 const inProcessServers = new Map();
@@ -535,6 +525,7 @@ export const studioHandlers = {
     }
 
     // 新工程：起独立实例。端口冲突由 server.start() 自动递增，天然得到并行端口。
+    const { startStudioServer } = await import('./server.mjs');
     const { studio } = await startStudioServer({ projectDir: absDir, sourcePath: resolvedSourcePath, name, port: port ?? 4310, domain });
     inProcessServers.set(absDir, { kind: 'local', studio });
     return respond(studio.buildContextPayload(), { authoring: AUTHORING_ENTRY });
@@ -990,6 +981,7 @@ export const studioHandlers = {
 
   // ---- 便携工程包实现(studio_export format:bundle 的主体;保留本地回落) ----
   async _bundle(args = {}) {
+    const { exportProjectBundle, verifyProjectBundle, importProjectBundle, buildBundleCompatibilityReport, compareProjectWithBundle, } = await import('./project-bundle.mjs');
     const action = args.action || 'report';
     if (action === 'verify' && !args.url && !args.port) {
       return verifyProjectBundle({ bundleDir: args.bundleDir || args.outDir });
@@ -1081,318 +1073,11 @@ export const studioHandlers = {
 // studioHandlers 上的旧名键是内部兼容别名,不经 MCP 暴露。
 // ---------------------------------------------------------------------------
 
-const connectionProperties = { url: { type: 'string' }, port: { type: 'integer' }, projectDir: { type: 'string' } };
-export const studioTools = [
-  {
-    name: 'studio_open_project',
-    description: '打开或初始化自由画布工程（支持 RP/1/.rp/HTML）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: { enum: ['open', 'list', 'close', 'close_all'] },
-        projectDir: { type: 'string', minLength: 1 },
-        cwd: { type: 'string' },
-        sourcePath: { type: 'string' },
-        fitCanvas: { enum: ['auto', 'content', 'viewport'] },
-        rp1: { type: 'string' },
-        name: { type: 'string' },
-        domain: { type: 'string', enum: ['mobile', 'web'] },
-        port: { type: 'integer', minimum: 0, maximum: 65535 },
-        url: { type: 'string' },
-      },
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_open_project,
-  },
-  {
-    name: 'studio_describe', readOnly: true,
-    description: '按需查 workflow/rp1/command/node/design/craft 契约。',
-    inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['workflow', 'rp1', 'command', 'node', 'design', 'craft'] }, name: { type: 'string' }, names: { type: 'array', items: { type: 'string' } }, partial: { type: 'boolean' }, fields: { type: 'array', items: { type: 'string' } }, operation: { enum: ['create', 'edit'] }, surface: { enum: ['canvas', 'runtime', 'native', 'full-rp1'] }, intent: { type: 'string', enum: ['editorial', 'task', 'learning'] }, platform: { type: 'string', enum: ['mobile', 'web'] }, guideId: { type: 'string' } }, additionalProperties: false },
-    handler: studioHandlers.studio_describe,
-  },
-  {
-    name: 'studio_command',
-    description: '画布写入口（commands 或 rp1+sourceMode+pageId）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        clientId: { type: 'string' },
-        source: { type: 'string' },
-        pageId: { type: 'string' },
-        documentId: { type: 'string' },
-        label: { type: 'string' },
-        selectionId: { type: 'string' },
-        actor: { type: 'object' },
-        baseRevision: { type: 'integer' },
-        idempotencyKey: { type: 'string' },
-        commands: { type: 'array', minItems: 1, items: { type: 'object', properties: { type: { type: 'string', enum: VALID_COMMAND_TYPES }, as: { type: 'string' } }, required: ['type'] } },
-        rp1: { type: 'string' },
-        sourceMode: { type: 'string', enum: ['insert', 'update'] }, parentId: { type: 'string' }, index: { type: 'integer' },
-        verbose: { type: 'boolean' },
-        includeDoc: { type: 'boolean' },
-        includeScene: { type: 'boolean' },
-        maxBytes: { type: 'integer' },
-      },
-      required: ['baseRevision', 'idempotencyKey'],
-      oneOf: [{ required: ['commands'], not: { required: ['rp1'] } }, { required: ['rp1', 'sourceMode', 'pageId'], not: { required: ['commands'] } }],
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_command,
-  },
-  {
-    name: 'studio_inspect', readOnly: true,
-    description: '只读画布 nodes / context / contracts / full。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        view: { type: 'string', enum: ['nodes', 'authoring', 'full', 'context', 'contracts'] },
-        pageId: { type: 'string' },
-        nodeId: { type: 'string' },
-        type: { type: 'string' },
-        textContains: { type: 'string' },
-        nodeIds: { type: 'array', items: { type: 'string' } },
-        role: { type: 'string' }, within: { type: 'string' },
-        fields: { type: 'array', items: { type: 'string' } },
-        limit: { type: 'integer' }, offset: { type: 'integer' }, cursor: { type: 'string' },
-        verbose: { type: 'boolean' }, includeDoc: { type: 'boolean' }, includeScene: { type: 'boolean' },
-        maxBytes: { type: 'integer' },
-        componentId: { type: 'string' },
-      },
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_inspect,
-  },
-  {
-    name: 'studio_screenshot', readOnly: true,
-    description: '截取指定 revision 画板或节点 PNG（支持 panelStates）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        revision: { type: 'integer' },
-        pageId: { type: 'string' },
-        nodeId: { type: 'string' },
-        panelStates: { type: 'object', additionalProperties: { type: 'string' } },
-        outPath: { type: 'string' },
-        includeImage: { type: 'boolean' },
-        timeoutMs: { type: 'integer' },
-        simulateHang: { type: 'boolean' },
-      },
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_screenshot,
-  },
-  {
-    name: 'studio_export',
-    description: '导出 rp（可选 verify:true）/ rp1 / code / bundle。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        cwd: { type: 'string' },
-        format: { type: 'string', enum: ['rp', 'code', 'bundle', 'rp1'] },
-        outRpPath: { type: 'string' },
-        outRp1Path: { type: 'string' },
-        output: { type: 'string' },
-        outReportPath: { type: 'string' },
-        outDir: { type: 'string' },
-        resetRegistration: { type: 'boolean' },
-        action: { type: 'string', enum: ['report', 'export', 'verify', 'import', 'compare'] },
-        bundleDir: { type: 'string' },
-        targetProjectDir: { type: 'string' },
-        includeVersions: { type: 'boolean' },
-        includeThumbnails: { type: 'boolean' },
-        overwrite: { type: 'boolean' },
-        verify: { type: 'boolean' },
-        verifyEngine: { type: 'string', enum: ['auto', 'official', 'studio-html'] },
-        verifySteps: { type: 'array', items: { type: 'object' } },
-        verifyViewport: { type: 'object' },
-        virtualClock: { type: 'boolean' },
-        includeStoryboard: { type: 'boolean' },
-        includeImage: { type: 'boolean' },
-        ...OPERATION_PROPERTIES,
-      },
-      required: ['format'],
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_export,
-  },
-  {
-    name: 'studio_history',
-    description: '画布历史：undo / redo / list / create / preview / restore。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        action: { type: 'string', enum: ['undo', 'redo', 'list', 'create', 'preview', 'restore'] },
-        clientId: { type: 'string' },
-        expectedRevision: { type: 'integer' },
-        expectedHeadTxId: { type: 'string' },
-        name: { type: 'string' },
-        versionId: { type: 'string' },
-        baseRevision: { type: 'integer' },
-        previewHash: { type: 'string' },
-        idempotencyKey: { type: 'string' },
-        verbose: { type: 'boolean' },
-        includeDoc: { type: 'boolean' },
-        includeScene: { type: 'boolean' },
-        maxBytes: { type: 'integer' },
-      },
-      required: ['action'],
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_history,
-  },
-  {
-    name: 'studio_stage', readOnly: true,
-    description: '按 stage 准备画布上下文与可编辑目标。',
-    inputSchema: { type: 'object', properties: { ...connectionProperties,
-      intent: { type: 'string', enum: ['editorial', 'task', 'learning'] }, platform: { type: 'string', enum: ['mobile', 'web'] },
-      pageId: { type: 'string' },
-      stage: { type: 'string', enum: ['planning', 'skeleton', 'content', 'refine', 'review', 'edit'] },
-      brief: { anyOf: [{ type: 'string' }, { type: 'object', properties: { task: { type: 'string' }, content: { type: 'array' }, states: { type: 'array' }, constraints: { type: 'array' } }, additionalProperties: false }] },
-      target: { type: 'object', properties: { selection: { enum: ['active'] }, clientId: { type: 'string' }, selectionId: { type: 'string' }, pageId: { type: 'string' }, documentId: { type: 'string' }, revision: { type: 'integer' }, contentHash: { type: 'string' }, nodeIds: { type: 'array' }, role: { type: 'string' }, within: { type: 'string' }, textContains: { type: 'string' } }, oneOf: [{ required: ['pageId'], not: { required: ['selection'] } }, { required: ['selection'], not: { required: ['pageId'] } }], additionalProperties: false },
-      referencePackId: { type: 'string' }, referencePageId: { type: 'string' }, includeSource: { type: 'boolean' },
-      maxBytes: { type: 'integer' },
-      includeImages: { type: 'boolean' }, guideId: { type: 'string' }
-    }, additionalProperties: false },
-    handler: studioHandlers.studio_stage,
-  },
-  {
-    name: 'studio_design',
-    description: '设计质量层：metrics / pixel_contrast / anchors / content_plan / fix_plan / explore / review。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        action: { type: 'string', enum: ['metrics', 'pixel_contrast', 'anchors', 'content_plan', 'fix_plan', 'explore', 'review'] },
-        ...OPERATION_PROPERTIES,
-        apply: { type: 'boolean' },
-        idempotencyKey: { type: 'string' },
-        clientId: { type: 'string' },
-        label: { type: 'string' },
-        pageId: { type: 'string' },
-        thresholds: { type: 'object' },
-        pixelTruth: { type: 'boolean' },
-        dpr: { type: 'number' },
-        anchorAction: { type: 'string', enum: ['extract', 'approve', 'list', 'compare'] },
-        mode: { type: 'string', enum: ['append', 'replace'] },
-        includeBelowBar: { type: 'boolean' },
-        pages: { type: 'array', items: { type: 'string' } },
-        approvedBy: { type: 'string' },
-        limit: { type: 'integer' },
-        baseRevision: { type: 'integer' },
-        candidates: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'object', additionalProperties: false, required: ['id', 'commands'], properties: {
-          id: { type: 'string', minLength: 1 }, label: { type: 'string' }, commands: { type: 'array', minItems: 1, items: { type: 'object' } },
-          designIntent: { type: 'object', additionalProperties: false, required: ['reason', 'tradeoff', 'axes'], properties: { reason: { type: 'string' }, tradeoff: { type: 'string' }, axes: { type: 'array', minItems: 1, maxItems: 6, uniqueItems: true, items: { enum: ['structure', 'reading-order', 'typography', 'density', 'imagery', 'interaction'] } } } },
-        } } },
-        states: { type: 'array', maxItems: 6, items: { type: 'object', additionalProperties: false, required: ['id', 'steps'], properties: {
-          id: { type: 'string' }, label: { type: 'string' }, steps: { type: 'array', minItems: 1, items: BROWSER_SCENARIO_STEP_SCHEMA },
-        } } },
-        preserve: { type: 'object', properties: { content: { type: 'boolean' }, interactions: { type: 'boolean' } } },
-        axes: { type: 'object' },
-        reviewId: { type: 'string' },
-        verbose: { type: 'boolean' },
-        compareWithReviewId: { type: 'string' },
-        observations: { type: 'array', minItems: 1, items: { type: 'object', properties: { nodeIds: { type: 'array' }, issue: { type: 'string' }, consequence: { type: 'string' }, decision: { type: 'string' }, preserve: { type: 'string' } }, required: ['nodeIds', 'issue'], additionalProperties: false } },
-      },
-      required: ['action'],
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_design,
-  },
-  {
-    name: 'studio_scenario',
-    description: '隔离运行态交互剧本验证。默认语义执行，不做遮挡/hitTest校验；hitTest:true 走真实浏览器指针与运行态裁切审计。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        acceptance: { type: 'boolean' },
-        startPageId: { type: 'string' },
-        verbose: { type: 'boolean' },
-        reset: { type: 'boolean' },
-        hitTest: { type: 'boolean' },
-        failOnLayoutIssue: { type: 'boolean' },
-        steps: { type: 'array', minItems: 1, items: SCENARIO_STEP_SCHEMA },
-        domain: { type: 'string' },
-        scenarioIds: { type: 'array', items: { type: 'string' } },
-        category: { type: 'string' },
-        impactReport: { type: 'object' },
-        runAll: { type: 'boolean' },
-        layers: { type: 'array', items: { type: 'string' } },
-        axurePreviewUrl: { type: 'string' },
-        faultInjection: { type: 'boolean' },
-        screenshotDir: { type: 'string' },
-        exportDir: { type: 'string' },
-      },
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_scenario,
-  },
-  {
-    name: 'studio_media',
-    description: '按焦点与保护区裁剪摄影素材，返回登记命令。',
-    inputSchema: { type: 'object', properties: { ...connectionProperties, ...OPERATION_PROPERTIES, sourcePath: { type: 'string', minLength: 1 }, credit: { type: 'string' }, crops: { type: 'array', minItems: 1, maxItems: 20, items: {
-      type: 'object', properties: { name: { type: 'string' }, w: { type: 'integer' }, h: { type: 'integer' }, fx: { type: 'number' }, fy: { type: 'number' }, fh: { type: 'number' }, scale: { type: 'integer' }, fadeFrom: { type: 'number' }, fadeToToken: { type: 'string' }, protectedRegion: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } }, required: ['x', 'y', 'w', 'h'], additionalProperties: false } }, required: ['w', 'h'], additionalProperties: false,
-    } } }, required: ['sourcePath', 'crops'], additionalProperties: false },
-    handler: studioHandlers.studio_media,
-  },
-  {
-    name: 'studio_merge',
-    description: '三方合并（kind="merge"）或原生 .rp 修改回填（kind="sync_native"）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...connectionProperties,
-        kind: { type: 'string', enum: ['merge', 'sync_native'] },
-        ...OPERATION_PROPERTIES,
-        mode: { type: 'string', enum: ['preview', 'apply', 'check-external'] },
-        baseRevision: { type: 'integer' },
-        baseVersionId: { type: 'string' },
-        baseDoc: { type: 'object' },
-        oursDoc: { type: 'object' },
-        theirsDoc: { type: 'object' },
-        theirsCommands: { type: 'array' },
-        theirsRp1: { type: 'string' },
-        theirsPageId: { type: 'string' },
-        theirsSourceMode: { type: 'string', enum: ['insert', 'update', 'replace-children'] },
-        theirsParentId: { type: 'string' },
-        externalSourcePath: { type: 'string' },
-        prefer: { type: 'string', enum: ['fail', 'ours', 'theirs', 'studio', 'native'] },
-        resolutions: { type: 'object' },
-        idempotencyKey: { type: 'string' },
-        previewHash: { type: 'string' },
-        rpPath: { type: 'string' },
-        baseRpPath: { type: 'string' },
-        baselinePath: { type: 'string' },
-        allowFormulaOverwrite: { type: 'boolean' },
-        rebuildRp: { type: 'boolean' },
-        outRpPath: { type: 'string' },
-        clientId: { type: 'string' },
-        actor: { type: 'object' },
-        label: { type: 'string' },
-        verbose: { type: 'boolean' },
-        includeDoc: { type: 'boolean' },
-        includeScene: { type: 'boolean' },
-        maxBytes: { type: 'integer' },
-      },
-      additionalProperties: false,
-    },
-    handler: studioHandlers.studio_merge,
-  },
-  {
-    name: 'studio_operations',
-    description: '查询、列出或取消 Studio 长操作。',
-    inputSchema: { type: 'object', properties: { ...connectionProperties, action: { enum: ['get', 'list', 'cancel'] }, id: { type: 'string' }, requestKey: { type: 'string', minLength: 1, maxLength: 200 }, includeResult: { type: 'boolean' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
-    handler: studioHandlers.studio_operations,
-  },
-];
+export { studioTools } from './mcp-contract.mjs';
 
 export async function runStudioFixPlanOnRp1({ rp1 = null, sourcePath = null, projectDir, pageId = null } = {}) {
   mkdirSync(projectDir, { recursive: true });
+  const { startStudioServer } = await import('./server.mjs');
   const { studio, info } = await startStudioServer({
     projectDir,
     ...(rp1 ? { rp1 } : { sourcePath }),

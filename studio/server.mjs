@@ -2,7 +2,6 @@ import { StudioSelections } from './selection.mjs';
 import { studioSourceFingerprint } from './source-fingerprint.mjs';
 import { createServer } from 'node:http';
 import { rmSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -43,7 +42,8 @@ const loadedSourceFingerprint = studioSourceFingerprint();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(HERE, 'web');
-export const INSTANCE_REGISTRY_PATH = join(process.platform === 'win32' ? tmpdir() : '/tmp', 'zee-rp-studio-instances.json');
+import { INSTANCE_REGISTRY_PATH } from './instance-registry-path.mjs';
+export { INSTANCE_REGISTRY_PATH };
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

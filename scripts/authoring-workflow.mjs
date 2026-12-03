@@ -8,8 +8,10 @@ import { promisify } from 'node:util';
 import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
 import { pythonInvocation } from './python.mjs';
 import { appExists, supportedVersions, templateCandidates, tryDetectFileVersion } from './version.mjs';
-import { captureOfficialHtmlScreenshot, previewPrototype, verifyOfficialPreview as replayOfficialPreview } from './preview-runtime.mjs';
-export { captureOfficialHtmlScreenshot };
+export async function captureOfficialHtmlScreenshot(options) {
+  const { captureOfficialHtmlScreenshot } = await import('./preview-runtime.mjs');
+  return captureOfficialHtmlScreenshot(options);
+}
 
 export function verifyOfficialPreview(input, services = { runWorkflow, exportHtml: exportPrototype }) {
   if (input.rp) {
@@ -21,7 +23,7 @@ export function verifyOfficialPreview(input, services = { runWorkflow, exportHtm
       return Promise.resolve({ status: 'failed', code: error.code, message: error.message, nextAction: error.nextAction });
     }
   }
-  return replayOfficialPreview(input, services);
+  return import('./preview-runtime.mjs').then(runtime => runtime.verifyOfficialPreview(input, services));
 }
 import { reviewImageStructure } from './image-structure.mjs';
 import { findChromeExecutable } from '../studio/cdp.mjs';
@@ -662,9 +664,10 @@ export function authoringTools({ generate, sync, listTools }) {
           expect: { type: 'object' },
         }, required: ['action'], additionalProperties: false } },
       }, required: ['source', 'output', 'spaceId', 'steps'], additionalProperties: false },
-      handler: input => {
+      handler: async input => {
         const workDir = resolveWorkDir(input.cwd ?? input.projectDir);
         const resolveInWork = p => (isAbsolute(p) ? p : resolve(workDir, p));
+        const { previewPrototype } = await import('./preview-runtime.mjs');
         return previewPrototype({ ...input, source: resolveInWork(input.source), output: resolveInWork(input.output) }, runWorkflow);
       }, readOnly: false },
     { name: 'prototype_recipe', description: '查看 RP/1 创作范例与语法速查表（只读）。',

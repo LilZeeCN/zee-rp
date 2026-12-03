@@ -3,7 +3,7 @@
 //   A. studio/** 静态 import 图及浏览器字面量动态 import 必须无环
 //   B. web/ 前端(浏览器侧)不得 import Node 内建模块;相对/URL 绝对引用仅指向同构模块
 //   C. 核心层(core)不得反向依赖命令层/服务层/特性层(figcraft L0-L6 方向约束的 JS 落地)
-//   D. scripts/mcp-tools.mjs 对 studio 的引用面冻结在 mcp-adapter 与 schema-validation 两个入口
+//   D. scripts/mcp-tools.mjs 对 studio 的引用面冻结在 mcp-contract（发现）、mcp-adapter（执行）与 schema-validation（校验）
 // 违例即非零退出;新增分层约束先改本文件并说明理由,再进 CI。
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { builtinModules } from 'node:module';
@@ -131,7 +131,7 @@ const mcpToolsPath = join(ROOT, 'scripts', 'mcp-tools.mjs');
 if (existsSync(mcpToolsPath)) {
   for (const imp of importsOf(mcpToolsPath)) {
     if (imp.target && rel(imp.target).startsWith('studio/')) {
-      const allowed = ['studio/mcp-adapter.mjs', 'studio/schema-validation.mjs'];
+      const allowed = ['studio/mcp-contract.mjs', 'studio/mcp-adapter.mjs', 'studio/schema-validation.mjs'];
       if (!allowed.includes(rel(imp.target))) violations.push(`D scripts 越界引用 studio: ${rel(imp.target)}(冻结面:${allowed.join(', ')})`);
     }
   }

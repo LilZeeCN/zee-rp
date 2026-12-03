@@ -3,7 +3,6 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { compilePrototypeInvocation, parseCompileResult } from './proto.mjs';
 import { pythonInvocation } from './python.mjs';
 
 const workerPath = fileURLToPath(new URL('./prototype-compiler-worker.py', import.meta.url));
@@ -41,6 +40,7 @@ export function createResidentCompiler({ timeoutMs = 60_000 } = {}) {
     get closed() { return stopped; },
     async compile(source, dir, options) {
       if (stopped) throw new Error('Prototype compiler is closed');
+      const { compilePrototypeInvocation, parseCompileResult } = await import('./proto.mjs');
       const compileArgs = compilePrototypeInvocation(source, dir, options), requestId = ++id;
       const t0 = Date.now();
       const out = await new Promise((resolve, reject) => {
