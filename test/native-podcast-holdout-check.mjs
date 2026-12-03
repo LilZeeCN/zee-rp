@@ -18,10 +18,13 @@ const enter=click('home/episodes_record_watch_action');
 const steps=[
   page('待上线节目'),text('home/episodes_record_city_detail',hold),
   text('home/episodes_record_watch_deadline','今天 18:00 前完成'),
+  text('home/episodes_record_watch_fact_runtime','成片时长 · 28:40'),
   click('home/episodes_record_coffee_action'),page('咖啡站复核说明'),click('coffee/back'),enter,page('深夜修表质检'),
   text('review/decision_audio_description','填写问题时间点，交给音频编辑检查。'),
+  text('review/context_fact_runtime','28:40'),
   click('review/decision_pass'),page('质检通过'),click('passDone/back'),enter,
   click('review/decision_audio'),page('记录声音问题'),click('audioForm/submit'),
+  text('audioForm/outcomeContext_fact_runtime','28:40'),
   text('audioForm/validation','请填写问题时间点。'),click('audioForm/cancel'),page('深夜修表质检'),
   click('review/decision_captions'),page('记录字幕问题'),click('captionsForm/submit'),
   text('captionsForm/validation','请填写需要改的字幕。'),fill('captionsForm/requirement','开场第一句话\n主持人自我介绍'),
@@ -80,6 +83,7 @@ for(const width of [390,1100]){
 test('handoff reads the canonical record, rejects an unresolved queue and filters actionable records',()=>{
   const spec=load(), source=spec.pages[0].composition.blocks[1];
   source.items[0].detail='更新后的授权跟进信息';
+  source.items.find(r=>r.id==='watch').facts.find(f=>f.id==='runtime').text='33:10';
   const shift=spec.pages.find(p=>p.id==='shift');
   spec.pages.splice(spec.pages.indexOf(shift),1); spec.pages.unshift(shift);
   const rp=join(base,'shared.rp');
@@ -87,6 +91,8 @@ test('handoff reads the canonical record, rejects an unresolved queue and filter
   const doc=readRp(readFileSync(rp));
   for(const title of ['待上线节目','交班概况'])
     assert.equal(doc.pages.find(p=>p.name===title).widgets.find(w=>w.name==='城市与风 S02E07说明').text,'更新后的授权跟进信息');
+  for(const title of ['深夜修表质检','记录声音问题','记录字幕问题'])
+    assert.equal(doc.pages.find(p=>p.name===title).widgets.find(w=>w.name==='成片时长内容').text,'33:10');
   assert.ok(!doc.pages.find(p=>p.name==='交班概况').widgets.some(w=>w.name.includes('深夜修表')));
   shift.composition.blocks[0].queue='typo';
   assert.equal(generatePrototype({spec,cwd:base,output:join(base,'broken.rp'),overwrite:true}).status,'failed');

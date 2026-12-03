@@ -111,6 +111,36 @@ def _route(block, path, roles):
     return out
 
 
+def _decision_facts(key, item, w, c, path, *, compact=False):
+    if "facts" not in item:
+        return []
+    fp = ptr(path, "facts")
+    values = item["facts"]
+    if not isinstance(values, list) or not 1 <= len(values) <= 4:
+        fail("E_COMPOSITION", fp, "Expected one to four decision facts")
+    seen, nodes = set(), []
+    for i, fact in enumerate(values):
+        p = ptr(fp, i)
+        fields(fact, {"id", "label", "text"}, p)
+        fid = ident(fact.get("id"), ptr(p, "id"))
+        if fid in seen:
+            fail("E_COMPOSITION", ptr(p, "id"), "Decision fact ids must be distinct")
+        seen.add(fid)
+        caption = _text(fact.get("label"), ptr(p, "label"))
+        value = _text(fact.get("text"), ptr(p, "text"))
+        prefix = key+"_fact_"+fid
+        if compact:
+            nodes.append(_label(prefix, caption, caption+" · "+value, w, 14, c["muted"]))
+        else:
+            gap = 12
+            label_w = min(112, w//3)
+            nodes.append(_box(prefix+"_row", caption+"资料", w, [
+                _label(prefix+"_label", caption+"标签", caption, label_w, 14, c["muted"], 600),
+                _label(prefix, caption+"内容", value, w-label_w-gap, 15, c["ink"], 600)
+            ], layout="row", align="start", gap=gap))
+    return nodes
+
+
 def _decision_queue(key, block, w, c, path, roles, feedback, *, handoff_view=False):
     """Make the decision order explicit; never infer it from copy or a color."""
     defaults = COMPOSITION_CONTRACT["decisionLabelDefaults"]
@@ -151,7 +181,7 @@ def _decision_queue(key, block, w, c, path, roles, feedback, *, handoff_view=Fal
         if not isinstance(item, dict) or item.get("status") not in ("ready", "blocked", "done"):
             fail("E_COMPOSITION", ptr(p, "status"), "Choose ready, blocked or done")
         status = item["status"]
-        fields(item, {"id", "label", "detail", "status"} | ({"action", "link", "deadline", "priority"} if status == "ready" else set()), p)
+        fields(item, {"id", "label", "detail", "status"} | ({"action", "link", "deadline", "priority", "facts"} if status == "ready" else set()), p)
         iid = ident(item.get("id"), ptr(p, "id"))
         if iid in seen:
             fail("E_COMPOSITION", ptr(p, "id"), "Decision record IDs must be unique within the queue")
@@ -173,6 +203,7 @@ def _decision_queue(key, block, w, c, path, roles, feedback, *, handoff_view=Fal
         description = [
             _label(rid+"_title", label+"标题", label, copy_w, 19 if status == "ready" else 17, c["ink"], 700),
             _label(rid+"_detail", label+"说明", detail, copy_w, 15, c["muted"]),
+            *_decision_facts(rid,item,copy_w,c,p,compact=True),
         ]
         if "deadline" in item:
             deadline = _text(item["deadline"], ptr(p, "deadline"))
@@ -252,6 +283,7 @@ def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False, 
             deadline = _text(record["deadline"], bp)
             nodes.append(_label(key+"_deadline", "答复时限", deadline, inner, 15, colors["accent"], 700))
         nodes.append(_label(key+"_detail", "审核前已知信息", status, inner, 15, colors["muted"]))
+        nodes.extend(_decision_facts(key,record,inner,colors,bp))
         return _box(key, "本次申请摘要", w, nodes, gap=6, padding=16,
                     fill=colors["emphasis"], stroke=colors["rule"], radius=10)
     if role == "summary":

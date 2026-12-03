@@ -40,12 +40,24 @@
               {
                 "id": "watch",
                 "label": "深夜修表 EP18",
-                "detail": "成片 28:40，字幕和封面已到。",
+                "detail": "按成片、字幕和封面核对。",
                 "deadline": "今天 18:00 前完成",
                 "action": "开始质检",
                 "link": "review",
                 "priority": "urgent",
-                "status": "ready"
+                "status": "ready",
+                "facts": [
+                  {
+                    "id": "runtime",
+                    "label": "成片时长",
+                    "text": "28:40"
+                  },
+                  {
+                    "id": "materials",
+                    "label": "已收材料",
+                    "text": "字幕和封面"
+                  }
+                ]
               },
               {
                 "id": "light",
@@ -56,12 +68,19 @@
               {
                 "id": "coffee",
                 "label": "咖啡站 EP31",
-                "detail": "成片 19:12，仅需复核封面。",
+                "detail": "仅需复核封面。",
                 "deadline": "明天 10:00 前完成",
                 "action": "查看复核说明",
                 "link": "coffee",
                 "priority": "normal",
-                "status": "ready"
+                "status": "ready",
+                "facts": [
+                  {
+                    "id": "runtime",
+                    "label": "成片时长",
+                    "text": "19:12"
+                  }
+                ]
               },
               {
                 "id": "rain",

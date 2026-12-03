@@ -469,6 +469,7 @@ def language_schema():
         obj({
             "id": ident, "label": nonempty, "detail": nonempty, "status": {"const": status},
             **({"action": nonempty, "link": ident, "deadline": nonempty,
+                "facts": {**array(obj({"id": ident, "label": nonempty, "text": nonempty}, ["id", "label", "text"]), 1), "maxItems": 4},
                 "priority": {"enum": ["urgent", "normal"]}} if status == "ready" else {}),
         }, ["id", "label", "detail", "status", *(["action", "link"] if status == "ready" else [])])
         for status in ("ready", "blocked", "done")

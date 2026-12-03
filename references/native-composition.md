@@ -99,3 +99,5 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 字段需要写长说明时，在 `requireText` 或普通 `input` 块中写 `"multiline":true`，生成 Axure 原生多行框。[播客质检范例](../examples/composition/podcast-quality-desk.json) 用单行收时间点、用多行收有问题的字幕。
 
 涉及取舍而资料需要一直可见时，用 `composition.layout:"decision"`。宽屏把操作放左侧、资料放在固定右栏；由该页生成的补资料页沿用这个布局。可以为每个选项写 `description`，在点之前说明后果、需要补什么或由谁处理。窄屏仍按原顺序纵排；所有说明和按钮都是独立可编辑的原生元件。
+
+可办记录有时含片长、物料、参考编号等需要扫描的信息，在同一条记录下加 `facts:[{"id":"runtime","label":"成片时长","text":"28:40"}]`（最多四个）。队列显示精简标签和值，决策和补资料页引用同一记录，显示成对、可分别编辑的原生元件；改定稿一处即可更新各页面。不要在 `detail` 里再抄这些值。
