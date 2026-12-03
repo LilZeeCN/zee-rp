@@ -1,0 +1,284 @@
+{
+  "language": "rp/1",
+  "target": 9,
+  "domain": "test",
+  "theme": "mobile-lowfi",
+  "name": "设备借用审核",
+  "statecharts": {
+    "review": {
+      "initial": "待审核",
+      "states": [
+        "待审核",
+        "待补资料",
+        "已批准"
+      ],
+      "bind": {
+        "variable": "ReviewStage",
+        "pages": {
+          "待审核": "review",
+          "待补资料": "revision",
+          "已批准": "approved"
+        },
+        "events": {
+          "action": "review/action",
+          "submit": "revision/submit",
+          "finish": "approved/reset"
+        }
+      },
+      "transitions": [
+        {
+          "from": "待审核",
+          "to": "待审核",
+          "on": "action",
+          "label": "原因未填：提醒填写",
+          "guard": "=@note == \"\"",
+          "actions": [
+            {
+              "type": "set-text",
+              "target": "feedback",
+              "text": "请先输入审核意见。"
+            }
+          ]
+        },
+        {
+          "from": "待审核",
+          "to": "已批准",
+          "on": "action",
+          "label": "同意：进入批准结果",
+          "guard": "=@note == \"同意\"",
+          "witness": {
+            "review/note": "同意"
+          }
+        },
+        {
+          "from": "待审核",
+          "to": "待补资料",
+          "on": "action",
+          "label": "有修改意见：退回补资料",
+          "witness": {
+            "review/note": "缺少日期"
+          }
+        },
+        {
+          "from": "待补资料",
+          "to": "待审核",
+          "on": "submit",
+          "label": "资料补齐：重新审核"
+        },
+        {
+          "from": "已批准",
+          "to": "待审核",
+          "on": "finish",
+          "label": "结束本单：回到审核页"
+        }
+      ]
+    }
+  },
+  "pages": [
+    {
+      "id": "review",
+      "name": "01 审核",
+      "canvas": {
+        "w": 468,
+        "h": 740
+      },
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "审核借用申请布局",
+        "w": "fill",
+        "h": "hug",
+        "layout": "column",
+        "padding": 32,
+        "gap": 14,
+        "fill": "#FFFFFF",
+        "children": [
+          {
+            "type": "label",
+            "id": "eyebrow",
+            "name": "设备服务 / 01",
+            "text": "设备服务 / 01",
+            "w": "fill",
+            "h": 22,
+            "fontSize": 13,
+            "color": "#215CA3"
+          },
+          {
+            "type": "label",
+            "id": "title",
+            "name": "审核借用申请",
+            "text": "审核借用申请",
+            "w": "fill",
+            "h": 42,
+            "fontSize": 30,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "intro",
+            "name": "填写「同意」可批准，填写其他内容退回补资料。",
+            "text": "填写「同意」可批准，填写其他内容退回补资料。",
+            "w": "fill",
+            "h": 28,
+            "fontSize": 14
+          },
+          {
+            "type": "label",
+            "id": "item",
+            "name": "投影仪 · 1 台",
+            "text": "投影仪 · 1 台",
+            "w": "fill",
+            "h": 40,
+            "fontSize": 22,
+            "fontWeight": 700
+          },
+          {
+            "type": "input",
+            "id": "note",
+            "name": "审核意见输入框",
+            "w": "fill",
+            "h": 42,
+            "value": ""
+          },
+          {
+            "type": "label",
+            "id": "feedback",
+            "name": "等待审核",
+            "text": "等待审核",
+            "w": "fill",
+            "h": 36,
+            "fontSize": 15,
+            "color": "#215CA3"
+          },
+          {
+            "type": "button",
+            "id": "action",
+            "name": "提交审核",
+            "text": "提交审核",
+            "w": "fill",
+            "h": 44,
+            "variant": "primary"
+          }
+        ]
+      }
+    },
+    {
+      "id": "revision",
+      "name": "02 补资料",
+      "canvas": {
+        "w": 468,
+        "h": 740
+      },
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "待补资料布局",
+        "w": "fill",
+        "h": "hug",
+        "layout": "column",
+        "padding": 32,
+        "gap": 14,
+        "fill": "#FFFFFF",
+        "children": [
+          {
+            "type": "label",
+            "id": "eyebrow",
+            "name": "设备服务 / 02",
+            "text": "设备服务 / 02",
+            "w": "fill",
+            "h": 22,
+            "fontSize": 13,
+            "color": "#215CA3"
+          },
+          {
+            "type": "label",
+            "id": "title",
+            "name": "待补资料",
+            "text": "待补资料",
+            "w": "fill",
+            "h": 42,
+            "fontSize": 30,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "intro",
+            "name": "在重新提交前请补充借用时间。",
+            "text": "在重新提交前请补充借用时间。",
+            "w": "fill",
+            "h": 28,
+            "fontSize": 14
+          },
+          {
+            "type": "button",
+            "id": "submit",
+            "name": "资料已补齐",
+            "text": "资料已补齐",
+            "w": "fill",
+            "h": 44,
+            "variant": "primary"
+          }
+        ]
+      }
+    },
+    {
+      "id": "approved",
+      "name": "03 批准",
+      "canvas": {
+        "w": 468,
+        "h": 740
+      },
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "申请已批准布局",
+        "w": "fill",
+        "h": "hug",
+        "layout": "column",
+        "padding": 32,
+        "gap": 14,
+        "fill": "#FFFFFF",
+        "children": [
+          {
+            "type": "label",
+            "id": "eyebrow",
+            "name": "设备服务 / 03",
+            "text": "设备服务 / 03",
+            "w": "fill",
+            "h": 22,
+            "fontSize": 13,
+            "color": "#215CA3"
+          },
+          {
+            "type": "label",
+            "id": "title",
+            "name": "申请已批准",
+            "text": "申请已批准",
+            "w": "fill",
+            "h": 42,
+            "fontSize": 30,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "intro",
+            "name": "设备管理员将联系申请人。",
+            "text": "设备管理员将联系申请人。",
+            "w": "fill",
+            "h": 28,
+            "fontSize": 14
+          },
+          {
+            "type": "button",
+            "id": "reset",
+            "name": "处理下一单",
+            "text": "处理下一单",
+            "w": "fill",
+            "h": 44,
+            "variant": "primary"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -18,6 +18,8 @@ description: Reconstruct screenshots as editable Axure layouts, compile RP/1 spe
 
 ## MCP 创作与交付
 
+从空白做多步业务原型时，优先用 [RP/1 状态图绑定](examples/bound-flows/README.md) 把业务流程写一次，画面和交互分开。生成器负责原生状态、条件、跳页和可运行的验证路径。保持视觉自由；用另外写的真实任务和预期结果验收可用性。
+
 **交付给人继续改的 Axure 工程**：默认给关键页面、输入框、动作触发元件写业务名；用 RP/1 JSON 的分支 `label` 写清条件和结果。优先使用原生控件、条件和动作，让维护者从发生交互的控件就能找到逻辑。验证时打开 .rp，看右侧交互，分别记录原生编辑器保存重开和官方预览结果。没有验证过人手改动的类型不要一并承诺。[最小完整示例](examples/handoff/README.md)。
 
 用 `prototype_recipe` 找可执行的范例。同步生成时传 `includeImage:true`，可在 MCP 回包中直接检查页面总览。交付浏览器原型时沿 `nextActions` 调用 `export_prototype`，再用 `verify_prototype` 在零依赖无头 Chrome 中直接点击、滑动、拖动并断言状态与坐标（或打开官方播放器手工验证）。同步轮播指示器、有界滑块拼图吸附和手势范例可从 `carousel-slider-captcha` 或 `native-gestures` 起步。见 [MCP 工作流](references/mcp-prototype.md)。

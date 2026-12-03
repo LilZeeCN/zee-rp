@@ -2587,6 +2587,8 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         compile_plan["variables"] = language_ir["variables"]
         compile_plan["sourceMap"] = language_ir["symbols"]
         compile_plan["semanticHash"] = language_ir["semanticHash"]
+        if language_ir.get("boundFlows"):
+            compile_plan["boundFlows"] = language_ir["boundFlows"]
 
     plan_path = os.path.join(out_dir, "compile-plan.json")
     audit_path = os.path.join(out_dir, "audit-report.json")

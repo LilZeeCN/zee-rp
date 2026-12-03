@@ -329,7 +329,7 @@ RP/1 支持在顶层或 `product` 内声明通用产品语义核心（由 [`rp_p
 
 - `entities`：声明业务实体字段（支持领域类型與 `ref<Entity>` 外键）、主键 `key`、状态字段 `statusField` 及初始行 `rows`。
 - `computed`：声明响应式派生聚合与公式变量，如 `{"op":"sum"|"count","dataset":"...","field":"=item.price * item.qty","where":"..."}` 或表达式公式，当底层 Repeater 发生 `data-add/update/delete` 或关联变量变更时自动按拓扑序重算并刷新绑定视图。
-- `statecharts`：声明有限状态机（`initial`、`states`、`transitions: [{from, to, on, guard}]`），编译时校验声明形状、初始状态及 from/to 状态引用，并保留到 IR 的 statecharts 元数据。此声明不会自动生成原生事件或执行状态转移；运行期行为须显式声明变量更新与事件动作，不声称自动检查状态不变量。
+- `statecharts`：声明有限状态机（`initial`、`states`、`transitions: [{from, to, on, guard}]`），编译时校验声明形状、初始状态及 from/to 状态引用，并保留到 IR 的 statecharts 元数据。默认只记录定义；带 `bind` 的顶层状态图会生成原生点击 Case、状态值和跨页跳转，并输出可运行的验证路径。详见[测验与审核流程](../examples/bound-flows/README.md)。不声称自动检查任意状态不变量。
 - `transactions`：声明多步原子事务（`guard`、`errorTarget`、`errorMessage`、`steps`、`onSuccess`），自动展开为带前置守卫拦截与原子回滚保护的 Case 动作链。
 - `invariants`：声明形式化业务不变量（如 `var.total_credits <= 18` 或守恒律），在 `explore` / `verify_invariants` 状态空间搜索中对每个可达状态自动证明。
 - `views` 与多端外壳 `shell`：支持 `list, detail, form, wizard, master-detail, kanban, shuttle, cart` 视图及 `--shell mobile-stack | tablet-split | web-console` 一份源码三端自适应编译。

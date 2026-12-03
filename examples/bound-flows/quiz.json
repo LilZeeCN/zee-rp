@@ -1,0 +1,231 @@
+{
+  "language": "rp/1",
+  "target": 9,
+  "domain": "test",
+  "theme": "mobile-lowfi",
+  "name": "操作培训 · 小测",
+  "statecharts": {
+    "quiz": {
+      "initial": "答题中",
+      "states": [
+        "答题中",
+        "待继续",
+        "已完成"
+      ],
+      "bind": {
+        "variable": "QuizStage",
+        "pages": {
+          "答题中": "quiz",
+          "待继续": "quiz",
+          "已完成": "done"
+        },
+        "events": {
+          "check": "quiz/check",
+          "finish": "quiz/next",
+          "restart": "done/restart"
+        }
+      },
+      "transitions": [
+        {
+          "from": "答题中",
+          "to": "待继续",
+          "on": "check",
+          "label": "答对：解锁下一步",
+          "guard": "=@answer == \"12\"",
+          "actions": [
+            {
+              "type": "set-text",
+              "target": "feedback",
+              "text": "回答正确，可以继续。"
+            }
+          ],
+          "witness": {
+            "quiz/answer": "12"
+          }
+        },
+        {
+          "from": "答题中",
+          "to": "答题中",
+          "on": "check",
+          "label": "答错：留在题目",
+          "actions": [
+            {
+              "type": "set-text",
+              "target": "feedback",
+              "text": "再想想：6 × 2 等于多少？"
+            }
+          ]
+        },
+        {
+          "from": "待继续",
+          "to": "已完成",
+          "on": "finish",
+          "label": "完成测验：打开总结"
+        },
+        {
+          "from": "已完成",
+          "to": "答题中",
+          "on": "restart",
+          "label": "重新开始：清除进度"
+        }
+      ]
+    }
+  },
+  "pages": [
+    {
+      "id": "quiz",
+      "name": "01 答题",
+      "canvas": {
+        "w": 468,
+        "h": 740
+      },
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "操作培训小测布局",
+        "w": "fill",
+        "h": "hug",
+        "layout": "column",
+        "padding": 32,
+        "gap": 14,
+        "fill": "#FFFFFF",
+        "children": [
+          {
+            "type": "label",
+            "id": "eyebrow",
+            "name": "上手练习 / 01",
+            "text": "上手练习 / 01",
+            "w": "fill",
+            "h": 22,
+            "fontSize": 13,
+            "color": "#215CA3"
+          },
+          {
+            "type": "label",
+            "id": "title",
+            "name": "操作培训小测",
+            "text": "操作培训小测",
+            "w": "fill",
+            "h": 42,
+            "fontSize": 30,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "intro",
+            "name": "请先提交答案，再继续。",
+            "text": "请先提交答案，再继续。",
+            "w": "fill",
+            "h": 28,
+            "fontSize": 14
+          },
+          {
+            "type": "label",
+            "id": "question",
+            "name": "6 × 2 等于多少？",
+            "text": "6 × 2 等于多少？",
+            "w": "fill",
+            "h": 40,
+            "fontSize": 22,
+            "fontWeight": 700
+          },
+          {
+            "type": "input",
+            "id": "answer",
+            "name": "答案输入框",
+            "w": "fill",
+            "h": 42,
+            "value": ""
+          },
+          {
+            "type": "label",
+            "id": "feedback",
+            "name": "等待回答",
+            "text": "等待回答",
+            "w": "fill",
+            "h": 38,
+            "fontSize": 15,
+            "color": "#215CA3"
+          },
+          {
+            "type": "button",
+            "id": "check",
+            "name": "检查答案",
+            "text": "检查答案",
+            "w": "fill",
+            "h": 44,
+            "variant": "primary"
+          },
+          {
+            "type": "button",
+            "id": "next",
+            "name": "完成测验",
+            "text": "完成测验",
+            "w": "fill",
+            "h": 44,
+            "variant": "primary"
+          }
+        ]
+      }
+    },
+    {
+      "id": "done",
+      "name": "02 总结",
+      "canvas": {
+        "w": 468,
+        "h": 740
+      },
+      "root": {
+        "type": "box",
+        "id": "root",
+        "name": "已完成练习布局",
+        "w": "fill",
+        "h": "hug",
+        "layout": "column",
+        "padding": 32,
+        "gap": 14,
+        "fill": "#FFFFFF",
+        "children": [
+          {
+            "type": "label",
+            "id": "eyebrow",
+            "name": "上手练习 / 02",
+            "text": "上手练习 / 02",
+            "w": "fill",
+            "h": 22,
+            "fontSize": 13,
+            "color": "#215CA3"
+          },
+          {
+            "type": "label",
+            "id": "title",
+            "name": "已完成练习",
+            "text": "已完成练习",
+            "w": "fill",
+            "h": 42,
+            "fontSize": 30,
+            "fontWeight": 700
+          },
+          {
+            "type": "label",
+            "id": "intro",
+            "name": "你可以重新开始再试一次。",
+            "text": "你可以重新开始再试一次。",
+            "w": "fill",
+            "h": 28,
+            "fontSize": 14
+          },
+          {
+            "type": "button",
+            "id": "restart",
+            "name": "重新开始",
+            "text": "重新开始",
+            "w": "fill",
+            "h": 44,
+            "variant": "primary"
+          }
+        ]
+      }
+    }
+  ]
+}

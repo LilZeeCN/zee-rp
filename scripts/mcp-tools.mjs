@@ -1956,7 +1956,12 @@ export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program,
       for (let n = 2; ; n++) if (!pathExists(`${stem}-gui-${n}.rp`)) return `${stem}-gui-${n}.rp`;
     })();
     if (buildCacheRoot) pruneBuildCache(buildCacheRoot);
+    const flowPlan = plan.boundFlows ? join(artifactDir, 'flow-verification.json') : null;
+    const flowScenarios = Object.values(plan.boundFlows ?? {}).flatMap(flow => flow.scenarios);
+    if (flowPlan) writeFileSync(flowPlan, JSON.stringify(plan.boundFlows, null, 2) + '\n', { flag: 'wx' });
     const summary = { source: resolvedSourceFile ?? source, baseline: outputBaseline, verification,
+      ...(flowPlan ? { flowVerification: { plan: flowPlan,
+        ready: flowScenarios.filter(s => s.status === 'ready-to-run').length, total: flowScenarios.length } } : {}),
       timings: { compileMs, nativeAssemblyMs: build.elapsedMs },
       cacheStats: { ...compiled.cacheStats, reusedNativePages: build.reusedNativePages },
       ...(nativeInteractions ? { interactionSource: publishedInteractions ?? nativeInteractions.path,
@@ -3844,6 +3849,7 @@ export const sessionTools = [
         domain: { type: 'string', enum: ['mobile', 'web', 'doc', 'test'] },
         theme: { type: 'string' }, palette: { type: 'object' }, tokens: { type: 'object' },
         components: { oneOf: [{ type: 'object' }, { type: 'array' }] },
+        statecharts: { type: 'object' },
         variables: { oneOf: [{ type: 'object' }, { type: 'array' }] },
         pages: { type: 'array', minItems: 1, items: { type: 'object', properties: { id: { type: 'string', minLength: 1 }, name: { type: 'string' }, root: { type: 'object' } }, required: ['id'] } },
       }, required: ['pages'] }] },
@@ -3975,6 +3981,32 @@ export const sessionTools = [
           }
           if (!verify) {
             return images.length ? { ...result, mcpImages: images } : result;
+          }
+          if (result.flowVerification?.plan && verifySteps === undefined && !result.verifySteps?.length) {
+            const suite = JSON.parse(readFileSync(result.flowVerification.plan, 'utf8'));
+            const scenarios = Object.values(suite).flatMap(flow => flow.scenarios);
+            const replayed = [];
+            for (const scenario of scenarios) {
+              if (scenario.status !== 'ready-to-run') {
+                replayed.push({ transition: scenario.transition, label: scenario.label, status: 'not-run' });
+                continue;
+              }
+              const checked = await verifyOfficialPreview({
+                rp: result.output, source: result.source, cwd: input.cwd, projectDir: input.projectDir,
+                engine: 'official', page: scenario.start, steps: scenario.steps, proofDirectory: false,
+                compact: true, viewport: verifyViewport, noCache: input.noCache,
+              }, { runWorkflow, exportHtml: exportPrototype });
+              replayed.push({ transition: scenario.transition, label: scenario.label, status: checked.status,
+                passed: checked.passed, total: checked.total,
+                ...(checked.status !== 'completed' ? { diagnostics: checked.diagnostics?.slice(0, 2) } : {}) });
+            }
+            const failed = replayed.filter(s => s.status !== 'completed' && s.status !== 'not-run').length;
+            const passed = replayed.filter(s => s.status === 'completed').length;
+            const checks = { status: failed ? 'failed' : passed === scenarios.length ? 'completed' : 'partial',
+              engine: 'official', passed, failed, total: scenarios.length, scenarios: replayed };
+            return { ...result, status: failed ? 'failed' : 'completed',
+              verification: { ...result.verification, preview: checks.status === 'completed' },
+              behaviorVerification: checks, ...(images.length ? { mcpImages: images } : {}) };
           }
           const bv = await verifyOfficialPreview({
             rp: result.output,
