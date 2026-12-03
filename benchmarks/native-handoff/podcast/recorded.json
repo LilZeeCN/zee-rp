@@ -755,6 +755,97 @@
         }
       },
       "normalizedAuditIdentical": true
+    },
+    "latestCleanSource": {
+      "code": "9a4fa6c",
+      "conditions": "Fresh MCP process and archived project source without project bytecode; installed runtime library allowed; no prototype reuse",
+      "trials": {
+        "coldMs": 441.86,
+        "warmMs": 188.28,
+        "rows": [
+          {
+            "trial": 1,
+            "mode": "cold",
+            "ms": 449.74,
+            "compileMs": 167,
+            "nativeAssemblyMs": 116
+          },
+          {
+            "trial": 1,
+            "mode": "warm",
+            "ms": 185.21,
+            "compileMs": 75,
+            "nativeAssemblyMs": 86
+          },
+          {
+            "trial": 2,
+            "mode": "cold",
+            "ms": 437.94,
+            "compileMs": 162,
+            "nativeAssemblyMs": 113
+          },
+          {
+            "trial": 2,
+            "mode": "warm",
+            "ms": 187.38,
+            "compileMs": 76,
+            "nativeAssemblyMs": 88
+          },
+          {
+            "trial": 3,
+            "mode": "cold",
+            "ms": 438.54,
+            "compileMs": 160,
+            "nativeAssemblyMs": 113
+          },
+          {
+            "trial": 3,
+            "mode": "warm",
+            "ms": 191.59,
+            "compileMs": 75,
+            "nativeAssemblyMs": 90
+          },
+          {
+            "trial": 4,
+            "mode": "cold",
+            "ms": 441.94,
+            "compileMs": 164,
+            "nativeAssemblyMs": 115
+          },
+          {
+            "trial": 4,
+            "mode": "warm",
+            "ms": 190.28,
+            "compileMs": 76,
+            "nativeAssemblyMs": 90
+          },
+          {
+            "trial": 5,
+            "mode": "cold",
+            "ms": 441.86,
+            "compileMs": 164,
+            "nativeAssemblyMs": 114
+          },
+          {
+            "trial": 5,
+            "mode": "warm",
+            "ms": 188.28,
+            "compileMs": 76,
+            "nativeAssemblyMs": 88
+          }
+        ]
+      },
+      "timedTrial": 3,
+      "accepted": {
+        "native": "accepted",
+        "handoff": "passed",
+        "official": {
+          "status": "completed",
+          "passed": 102,
+          "total": 102,
+          "failedSteps": []
+        }
+      }
     }
   },
   "podcast": {
