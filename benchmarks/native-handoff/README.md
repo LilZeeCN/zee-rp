@@ -49,3 +49,22 @@ inspect its three cases, change the accepted value from `Ink213` to
 `Ink325`, save as a copy, reopen and rerun the unchanged plan with only that
 expected code changed. Also test the old code now fails, the empty field still
 has its own message, and the other 5 forms still accept their own codes.
+
+## Resident compiler and measured design changes
+
+The same Python compiler can now stay loaded in the MCP process, independent
+of the current plan. The fast inline structured request chooses this execution
+path; exports, source files, variants, and programs keep their existing paths.
+The worker clears plan-specific text measurements before each request; both
+plans alternate into unused output paths with `noCache: true`. An installation
+can disable the resident worker with `ZEE_DISABLE_RESIDENT_COMPILER=1`.
+
+- Public stdio benchmark: earlier-plan warm median **0.317 s**, new night-school design plan median **0.390 s** (five runs each). First earlier-plan request took **0.541 s** after initial connection, or **0.803 s** including connection and process startup. Against the previous same-plan 51.523 s functional/structural first draft, the warm result is **about 163×**; whole startup is **about 64×**. Independent behavior tests are excluded from both clocks. Do not use these numbers as a universal end-to-end or human-design improvement claim.
+- Files produced by the measured public MCP requests were separately accepted by official Axure and passed **102/102** browser steps each, with editable controls and no native handoff findings.
+- On [the frozen design review plan](frozen-night-school-design.json), night-school vocabulary, readable list columns and native TextBox focus were adopted. Three source-hidden model reviews preferred the newer versions for specific tasks, not by a whole design tier. The receipt variant that caused harder scanning was discarded. Real editor save/reopen is still a distinct check.
+
+Reproduce through the actual public MCP client, using an empty existing output directory:
+
+    node benchmarks/native-handoff/resident-replay.mjs <empty-output-dir> <timings.json>
+
+See [timings and blind reviews](recorded-resident-and-design.json).
