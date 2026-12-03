@@ -27,6 +27,8 @@ test('a single editable repair flow reflows the same widgets and native cases', 
   const widgets = actual.pages.find(p => p.name === '报修登记').widgets;
   assert.equal(widgets.filter(w => w.name === '取件号' && w.type === 'TextBox').length, 1);
   assert.equal(widgets.filter(w => w.name === '核对并登记' && w.interactions.length === 1).length, 1);
+  const build = JSON.parse(readFileSync(join(cwd, 'service.assets/build-report.json')));
+  assert.equal(build.nativeAssembly, 'shared-graph');
   const bounds = JSON.parse(readFileSync(join(cwd, 'service.assets/compile-plan.json'))).pages;
   assert.deepEqual(bounds[0].adaptiveOverrides['inp-reference'].desk, { x: 470, y: 208, w: 366, h: 50 });
   assert.equal(bounds[1].adaptiveOverrides['btn-back'].desk.w, 832);

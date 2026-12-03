@@ -602,8 +602,11 @@ export function buildInteractiveRp(
   }
 
   if ((plan.adaptiveViews ?? []).length) {
-    const recs = readRecords(currentBuf), doc = recs.find(r => r.className === 'Axure:DesignDocument'), g = parsePayload(doc);
-    const strings = [...doc.strings], guids = g.roots.find(n => n.tag === 0x1e).values;
+    const recs = flatProject?.records ?? readRecords(currentBuf);
+    const doc = recs.find(r => r.className === 'Axure:DesignDocument');
+    const g = flatProject?.graphs.get(doc.index) ?? parsePayload(doc);
+    const strings = flatProject ? doc.strings : [...doc.strings];
+    const guids = g.roots.find(n => n.tag === 0x1e).values;
     const str = t => { let i = strings.indexOf(t); if (i < 0) { i = strings.length; strings.push(t); } return { tag: 8, value: i + 1, text: t }; };
     const id11 = v => ({ tag: 0x11, value: v }), f64 = v => ({ tag: 6, value: v }), ref = v => ({ tag: 3, value: v });
     const int = v => ({ tag: 5, value: v }), bool = v => ({ tag: 0x19, value: v });
@@ -638,11 +641,13 @@ export function buildInteractiveRp(
     field(docObj.body, 'AdaptiveViewSets').items.push(ref(set.id));
     const sitemapAt = g.roots.findIndex(n => n.tag === 9 && n.className === 'Axure:SiteTreeMap');
     g.roots.splice(sitemapAt >= 0 ? sitemapAt : g.roots.length - 1, 0, set, baseView, ...childViews);
-    const edits = [{ record: doc, raw: encodeRecord(doc, strings, encodePayload(g.roots)) }];
+    const edits = flatProject ? null : [{ record: doc, raw: encodeRecord(doc, strings, encodePayload(g.roots)) }];
     const pageRecords = recs.filter(r => r.className === 'Axure:Page');
     for (const [pageIdx, r] of pageRecords.entries()) {
       const pageAdaptive = pagesList[pageIdx]?.adaptiveOverrides ?? {};
-      const pg = parsePayload(r), pstr = [...r.strings], pgGuids = pg.roots.find(n => n.tag === 0x1e).values;
+      const pg = flatProject?.graphs.get(r.index) ?? parsePayload(r);
+      const pstr = flatProject ? r.strings : [...r.strings];
+      const pgGuids = pg.roots.find(n => n.tag === 0x1e).values;
       const ps = t => { let i = pstr.indexOf(t); if (i < 0) { i = pstr.length; pstr.push(t); } return { tag: 8, value: i + 1, text: t }; };
       const po = [...pg.objects.values()].find(o => o.className === 'Axure:Page');
       const miField = po && field(po.body, 'AdaptiveViewMatchInfos');
@@ -685,9 +690,9 @@ export function buildInteractiveRp(
           addStyle(widget, 'Axure:Style', props, base);
         }
       }
-      edits.push({ record: r, raw: encodeRecord(r, pstr, encodePayload(pg.roots)) });
+      if (edits) edits.push({ record: r, raw: encodeRecord(r, pstr, encodePayload(pg.roots)) });
     }
-    currentBuf = replaceRecords(currentBuf, edits);
+    if (edits) currentBuf = replaceRecords(currentBuf, edits);
   }
 
   // Mobile-first native views are already selected by Axure. Do not add

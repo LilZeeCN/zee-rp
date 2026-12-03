@@ -14,7 +14,7 @@ import { synthesizeNativeFormWidgetGraph } from './native-widget-synthesizer.mjs
 import { writeTextBlock } from './set-widget-text.mjs';
 
 export function supportsFlatNativeProject(plan, pages) {
-  return plan.language === 'rp/1' && !plan.masters?.length && !plan.adaptiveViews?.length
+  return plan.language === 'rp/1' && !plan.masters?.length && (plan.adaptiveViews ?? []).every(v => v.activation === 'native')
     && !Object.keys(plan.variables ?? {}).length
     && pages.every(page => !page.dynamicPanels?.length && !page.repeaters?.length
       && !page.nativeStyles?.length && !page.masters?.length);
