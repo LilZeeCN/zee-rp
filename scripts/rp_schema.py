@@ -452,12 +452,22 @@ def language_schema():
     composition_case = obj({"label": nonempty, "when": ref("value"), "else": {"const": True},
         "goto": ident, "feedback": obj({"id": ident, "text": nonempty}, ["id", "text"])}, ["label"])
     composition_case["anyOf"] = [{"required": ["goto"]}, {"required": ["feedback"]}]
+    decision_items = [
+        obj({
+            "id": ident, "label": nonempty, "detail": nonempty, "status": {"const": status},
+            **({"action": nonempty, "link": ident, "deadline": nonempty,
+                "priority": {"enum": ["urgent", "normal"]}} if status == "ready" else {}),
+        }, ["id", "label", "detail", "status", *(["action", "link"] if status == "ready" else [])])
+        for status in ("ready", "blocked", "done")
+    ]
     composition_kinds = {
         "nonempty": nonempty, "text": text, "optional-text": text, "optional-name": nonempty, "optional-id": ident,
         "optional-cases": array(composition_case, 1), "node": ref("node"),
         "optional-style": {"enum": COMPOSITION_CONTRACT["styles"]},
         "optional-collection-labels": obj({key: nonempty for key in COMPOSITION_CONTRACT["collectionLabelDefaults"]}),
         "optional-summary-size": {"enum": ["normal", "prominent"]},
+        "optional-decision-labels": obj({key: nonempty for key in COMPOSITION_CONTRACT["decisionLabelDefaults"]}),
+        "decision-items": {**array({"oneOf": decision_items}), "maxItems": 24},
         "summary-items": {**array(obj({"id": ident, "label": nonempty, "text": nonempty}, ["id", "label", "text"]), 1), "maxItems": 4},
         "items": array(obj({"id": ident, "label": nonempty, "subtitle": nonempty, "detail": nonempty,
             "link": ident}, ["id", "label", "subtitle", "detail", "link"]), 1),

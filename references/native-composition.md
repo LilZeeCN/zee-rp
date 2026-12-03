@@ -52,3 +52,19 @@ node scripts/compile-catalog-intent.mjs plan.json output.rp
 可以在普通 `composition` 页面单独用 `collection`（每条含 `id,label,subtitle,detail,link`）和 `status`（含 `text`）。目录页加 `layout:"catalog"`，回执页加 `layout:"receipt"`。需要排版审阅图片时设置 `ZEE_INTENT_SHEETS=1`。无图模式仍做最终原生交接检查，两种模式输出相同类型的 Axure 文件，独立视觉验收都应从成品出发。
 
 当前计划入口只保证这条流程类别；含支付、库存扣减、跨用户后台和权限决策的产品不能直接套用。
+
+## 审核、分诊与交接队列
+
+给 `composition` 的 `decisionQueue` 块一组有业务状态的记录，而不是自己排卡片：
+
+```json
+{"role":"decisionQueue","id":"queue","items":[
+  {"id":"lights","label":"舞台灯","detail":"今日 15:00 前答复","status":"ready","action":"开始审核","link":"review"},
+  {"id":"tents","label":"帐篷","detail":"等待补交保管人姓名","status":"blocked"},
+  {"id":"booth","label":"展位桌椅","detail":"已通知明早领取","status":"done"}
+]}
+```
+
+手机先展示可办项，再展示卡住和已结束的项；版心至少 800px 时，将等待和办结放到旁边，以便同时看清工作和阻碍。可办项可选填 `deadline` 和 `priority:"urgent"`；显式紧急项先显示且按钮更突出，其余同组保持计划顺序，不从文案或日期猜紧急程度。可办项必须提供动作和页目标；其他项不可带假按钮。`labels` 可覆盖 `ready`、`blocked`、`done`、`empty`，无待办时也会用结构化空态明确说明。每个可办项都生成单独命名的原生 Axure 按钮与打开链接动作，验收定位符为 `pageId/queueId_record_itemId_action`。只处理这份计划的固定快照，不会自动更新业务状态、持久化或判断权限。
+
+见[完整审核原型](../examples/composition/review-desk.json)：打开两条申请之一，回放通过、缺材料报错、退回和无待办四类结果。单一画布按宽度选择横排或竖排，这不是实时自适应视图。

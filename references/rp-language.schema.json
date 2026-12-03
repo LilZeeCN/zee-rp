@@ -82229,6 +82229,15 @@
           "type": "string",
           "minLength": 1
         },
+        "layout": {
+          "enum": [
+            "default",
+            "catalog",
+            "task",
+            "receipt",
+            "handoff"
+          ]
+        },
         "blocks": {
           "type": "array",
           "items": {
@@ -82623,6 +82632,157 @@
                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
                   },
                   "role": {
+                    "const": "decisionQueue"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "detail": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "status": {
+                              "const": "ready"
+                            },
+                            "action": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "link": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                            },
+                            "deadline": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "priority": {
+                              "enum": [
+                                "urgent",
+                                "normal"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "detail",
+                            "status",
+                            "action",
+                            "link"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "detail": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "status": {
+                              "const": "blocked"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "detail",
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "detail": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "status": {
+                              "const": "done"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "detail",
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 24
+                  },
+                  "labels": {
+                    "type": "object",
+                    "properties": {
+                      "ready": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "blocked": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "done": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "empty": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "id",
+                  "role",
+                  "items"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                  },
+                  "role": {
                     "const": "summary"
                   },
                   "label": {
@@ -82676,15 +82836,6 @@
           },
           "minItems": 0,
           "maxItems": 48
-        },
-        "layout": {
-          "enum": [
-            "default",
-            "catalog",
-            "task",
-            "receipt",
-            "handoff"
-          ]
         }
       },
       "required": [

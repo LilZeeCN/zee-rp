@@ -107,6 +107,89 @@ def _route(block, path, roles):
     return out
 
 
+def _decision_queue(key, block, w, c, path, roles, feedback):
+    """Make the decision order explicit; never infer it from copy or a color."""
+    defaults = COMPOSITION_CONTRACT["decisionLabelDefaults"]
+    custom = block.get("labels", {})
+    lp = ptr(path, "labels")
+    fields(custom, set(defaults), lp)
+    labels = {**defaults, **{k: _text(v, ptr(lp, k)) for k, v in custom.items()}}
+    if len({labels[s] for s in ("ready", "blocked", "done")}) != 3:
+        fail("E_COMPOSITION", lp, "Give decision states distinct labels")
+    ip = ptr(path, "items")
+    items = block.get("items")
+    if not isinstance(items, list) or len(items) > 24:
+        fail("E_COMPOSITION", ip, "Expected zero to 24 queue records")
+    rail = w >= 800 and any(isinstance(item, dict) and item.get("status") in ("blocked", "done") for item in items)
+    rail_w = int(w * .34) if rail else 0
+    column_gap = 24
+    ready_w = w - rail_w - column_gap if rail else w
+    widths = {"ready": ready_w, "blocked": rail_w or w, "done": rail_w or w}
+    groups, seen = {"ready": [], "blocked": [], "done": []}, set()
+    for i, item in enumerate(items):
+        p = ptr(ip, i)
+        if not isinstance(item, dict) or item.get("status") not in ("ready", "blocked", "done"):
+            fail("E_COMPOSITION", ptr(p, "status"), "Choose ready, blocked or done")
+        status = item["status"]
+        fields(item, {"id", "label", "detail", "status"} | ({"action", "link", "deadline", "priority"} if status == "ready" else set()), p)
+        iid = ident(item.get("id"), ptr(p, "id"))
+        if iid in seen:
+            fail("E_COMPOSITION", ptr(p, "id"), "Decision record IDs must be unique within the queue")
+        seen.add(iid)
+        label = _text(item.get("label"), ptr(p, "label"))
+        detail = _text(item.get("detail"), ptr(p, "detail"))
+        priority = item.get("priority", "normal")
+        if priority not in ("normal", "urgent"):
+            fail("E_COMPOSITION", ptr(p, "priority"), "Choose urgent or normal")
+        urgent = priority == "urgent"
+        # Prefix record and group IDs separately, including when a record is named "ready".
+        rid = key + "_record_" + iid
+        width = widths[status]
+        pad = 16 if status != "ready" else 20
+        rw = width - 2 * pad
+        horizontal = status == "ready" and rw >= 450
+        action_w = min(200, rw * 2 // 5) if horizontal else rw
+        copy_w = rw - action_w - 16 if horizontal else rw
+        description = [
+            _label(rid+"_title", label+"标题", label, copy_w, 19 if status == "ready" else 17, c["ink"], 700),
+            _label(rid+"_detail", label+"说明", detail, copy_w, 15, c["muted"]),
+        ]
+        if "deadline" in item:
+            deadline = _text(item["deadline"], ptr(p, "deadline"))
+            description.insert(1, _label(rid+"_deadline", label+"答复时限", deadline, copy_w, 14,
+                                         c["accent"] if urgent else c["ink"], 700))
+        body = [_box(rid+"_copy", label+"信息", copy_w, description, gap=4)]
+        if status == "ready":
+            caption = _text(item.get("action"), ptr(p,"action"))
+            target = ident(item.get("link"), ptr(p, "link"))
+            button = _block({"id": rid+"_action", "role": "action", "label": caption,
+                             "goto": target, "style": "primary" if urgent else "secondary"}, action_w, c, p, roles, feedback)
+            button["name"] = caption+" · "+label
+            body.append(button)
+        layout = {"layout": "row", "align": "center"} if horizontal else {}
+        record = _box(rid, label+"记录", width, body, **layout, padding=pad,
+                                   gap=16 if horizontal else 10, radius=10,
+                                   fill=c["surface"] if status == "ready" else c["paper"], stroke=c["accent"] if urgent else c["rule"])
+        groups[status].append((not urgent, record))
+    sections = []
+    for status, ranked in groups.items():
+        records = [record for _, record in sorted(ranked, key=lambda pair: pair[0])]
+        if not records and status != "ready":
+            continue
+        gid = key + "_group_" + status
+        name = labels[status]
+        width = widths[status]
+        heading = _label(gid+"_title", name+"分组标题", f"{name} · {len(records)}", width, 20,
+                         c["accent"] if status == "ready" and records else c["ink"], 700)
+        if status == "ready" and not records:
+            records = [_label(gid+"_empty", name+"空状态", labels["empty"], width, 15, c["muted"])]
+        sections.append(_box(gid, name+"分组", width, [heading, *records], gap=8))
+    if rail:
+        reference = _box(key+"_reference", "等待与办结", rail_w, sections[1:], gap=24)
+        return _box(key, "处理队列", w, [sections[0], reference], layout="row", align="start", gap=column_gap)
+    return _box(key, "处理队列", w, sections, gap=24)
+
+
 def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False):
     role, key = block["role"], block["id"]
     if role in {"lead", "note", "feedback"}:
@@ -124,6 +207,8 @@ def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False):
     if role == "status":
         value = _text(block.get("text"), ptr(bp, "text"))
         return _label(key, "处理状态", value, w, 21 if on_receipt else 15, colors["accent"], 700)
+    if role == "decisionQueue":
+        return _decision_queue(key, block, w, colors, bp, roles, feedback_variants)
     if role == "summary":
         caption = _text(block.get("label"), ptr(bp,"label"))
         values = block.get("items")

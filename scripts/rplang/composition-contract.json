@@ -41,6 +41,10 @@
     "status": {
       "text": "nonempty"
     },
+    "decisionQueue": {
+      "items": "decision-items",
+      "labels": "optional-decision-labels"
+    },
     "summary": {
       "label": "nonempty",
       "items": "summary-items",
@@ -72,5 +76,11 @@
     "action": "操作",
     "verb": "预约",
     "compactAction": "预约此项"
+  },
+  "decisionLabelDefaults": {
+    "ready": "待处理",
+    "blocked": "暂不能处理",
+    "done": "已处理",
+    "empty": "没有待处理的事项"
   }
 }
