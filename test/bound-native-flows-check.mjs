@@ -76,6 +76,9 @@ test('unreachable states, lost refs, competing writes, and shadowed transitions 
         click: [{ type:'set-variable', variable:'QuizStage', value:'已完成' }]
       };
     }],
+    ['Page link bypasses flow', spec => {
+      spec.pages[0].root.children.find(w => w.id === 'question').on = { click: [{ goto: 'done' }] };
+    }],
     ['shadowed', spec => { const list = spec.statecharts.quiz.transitions; [list[0], list[1]] = [list[1], list[0]]; }],
   ];
   for (const [i, [reason, corrupt]] of cases.entries()) {

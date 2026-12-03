@@ -10,6 +10,8 @@ from rp_language import (
     CARD_CONTENT_KEYS, CARD_CONTENT_OPTIONS, BOX_TEXT_STYLE_KEYS, BOX_TEXT_CONTAINER_KEYS, NODE_SOURCE_ALIASES,
 )
 
+from rplang.composition import COMPOSITION_CONTRACT
+
 
 def language_schema():
     def ref(name):
@@ -447,14 +449,33 @@ def language_schema():
     selection_views = either(array(selection_view), {"type": "object", "propertyNames": ident, "additionalProperties": selection_view})
     master_ref = either(ident, obj({"master": ident, "id": ident, "x": number, "y": number}))
     palette_spec = {"type": "object", "additionalProperties": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}}
+    composition_case = obj({"label": nonempty, "when": ref("value"), "else": {"const": True},
+        "goto": ident, "feedback": obj({"id": ident, "text": nonempty}, ["id", "text"])}, ["label"])
+    composition_case["anyOf"] = [{"required": ["goto"]}, {"required": ["feedback"]}]
+    composition_kinds = {
+        "nonempty": nonempty, "text": text, "optional-text": text, "optional-name": nonempty, "optional-id": ident,
+        "optional-cases": array(composition_case, 1), "node": ref("node"),
+        "optional-style": {"enum": COMPOSITION_CONTRACT["styles"]},
+    }
+    block_shapes = [
+        obj({"id": ident, "role": {"const": role},
+             **{field: composition_kinds[kind] for field, kind in props.items()}},
+            ["id", "role", *[field for field, kind in props.items() if not kind.startswith("optional-")]])
+        for role, props in COMPOSITION_CONTRACT["roles"].items()
+    ]
+    defs["composition"] = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
+        "title": nonempty, "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])
     page = obj({"id": ident, "name": text, "device": {"enum": sorted(DEVICE_CANVAS_PRESETS)}, "shell": {"enum": sorted(DEVICE_CANVAS_PRESETS)},
                 "domain": {"enum": ["web", "mobile", "doc", "test"]},
                 "canvas": either(obj({"w": {"type": "number", "exclusiveMinimum": 0}, "h": {"type": "number", "exclusiveMinimum": 0}}, ["w", "h"]), {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2}),
-                "root": ref("node"), "on": ref("events"), "onLoad": event_value,
+                "root": ref("node"), "composition": ref("composition"), "on": ref("events"), "onLoad": event_value,
                 "layout": either(ref("node"), array(ref("node"))), "slot": special["slots"], "views": selection_views,
                 "master": master_ref, "masters": either(ident, array(master_ref)),
                 "bindings": array(obj({"dataset": ident, "key": ident, "variable": ident, "targets": {"type": "object", "minProperties": 1, "additionalProperties": text}}, ["dataset", "key", "variable", "targets"]))}, ["id"])
-    page["anyOf"] = [{"required": [key]} for key in ("root", "layout", "slot")]
+    page["anyOf"] = [{"required": [key]} for key in ("root", "layout", "slot", "composition")]
+    page["allOf"] = [{"if": {"required": ["composition"]}, "then": {"not": {"anyOf": [
+        {"required": [key]} for key in ("root", "layout", "master", "masters", "slot", "device", "shell")
+    ]}}}]
     master = obj({"name": text, "w": {"type": "number", "exclusiveMinimum": 0}, "h": {"type": "number", "exclusiveMinimum": 0},
         "direction": {"enum": ["horizontal", "vertical"]}, "root": ref("node"), "layout": array(ref("node"))})
     master["anyOf"] = [{"required": ["root"]}, {"required": ["layout"]}]

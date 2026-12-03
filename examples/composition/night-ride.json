@@ -1,0 +1,36 @@
+{
+  "language":"rp/1",
+  "name":"街角骑行",
+  "pages":[
+    {"id":"start","name":"车况确认","composition":{
+      "look":"night","brand":"街角骑行 / 夜间服务","title":"车辆 B-614",
+      "blocks":[
+        {"role":"fact","id":"station","label":"当前位置","text":"滨江驿站 · 21:10"},
+        {"role":"section","id":"safety","label":"先把车停稳","text":"夜间请站到安全区域，再检查或拍摄车辆情况。"},
+        {"role":"action","id":"report","label":"上报故障","goto":"issue"},
+        {"role":"action","id":"ok","label":"车辆正常","style":"secondary","goto":"close"}
+      ]
+    }},
+    {"id":"issue","name":"故障描述","composition":{
+      "look":"night","brand":"街角骑行 / 夜间报修","title":"哪里出了问题？",
+      "blocks":[
+        {"role":"lead","id":"intro","text":"写下你看到的问题，例如刹车失灵或车灯不亮。"},
+        {"role":"input","id":"detail","label":"故障描述"},
+        {"role":"feedback","id":"feedback","name":"报修表单反馈","text":""},
+        {"role":"action","id":"send","label":"提交报修","cases":[
+          {"label":"未填写故障：提示补充","when":"=@detail == \"\"","feedback":{"id":"feedback","text":"请描述发现的问题"}},
+          {"label":"已填写故障：完成处理","else":true,"goto":"close"}
+        ]},
+        {"role":"action","id":"back","label":"返回","style":"secondary","goto":"start"}
+      ]
+    }},
+    {"id":"close","name":"本次已处理","composition":{
+      "look":"night","brand":"街角骑行 / 已完成","title":"本次已处理",
+      "blocks":[
+        {"role":"lead","id":"done","text":"现在可以退出。谢谢你花时间检查车况。"},
+        {"role":"section","id":"reminder","label":"有故障？请勿继续骑行","text":"请把故障车停在驿站或其他不挡路的安全位置。"},
+        {"role":"action","id":"reset","label":"重新开始","style":"secondary","goto":"start"}
+      ]
+    }}
+  ]
+}

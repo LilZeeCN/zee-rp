@@ -20,7 +20,7 @@ import { setWidgetRichText } from './set-widget-richtext.mjs';
 import { setWidgetNames } from './name-widget.mjs';
 import { listCustomStyles, renameCustomStyle, rebindWidgets, widgetSelector } from './custom-styles.mjs';
 import { EVENTS, addInteractionsBatch, loadBaselineMap, resolveBaselineTarget } from './ix-actions.mjs';
-import { lintInteractionSpecs, lintNativeInteractions } from './interaction-lint.mjs';
+import { auditNativeHandoff, lintInteractionSpecs, lintNativeInteractions } from './interaction-lint.mjs';
 import { bindNativeSymbols, nativeWidgetIdentities, officialIdOf, readSourceBaseline, saveIdentityBaseline } from './native-widget-identity.mjs';
 import { patchNativeProgram } from './native-program-patch.mjs';
 import { compilePrototype, buildInteractiveRp, reportPrototypeProgress } from './proto.mjs';
@@ -38,6 +38,8 @@ const SKILL_ROOT_DIR = resolve(SCRIPTS_DIR, '..');
 const TRACE_PY = join(SCRIPTS_DIR, 'trace.py');
 const PROTO_PY = join(SCRIPTS_DIR, 'proto.py');
 const RP_LANG_CLI = join(SCRIPTS_DIR, 'rp_language_cli.py');
+const semanticCompositionSchema = { type: 'object', required: ['title', 'blocks'],
+  description: 'Template-free native layout. See prototype_recipe("semantic-screen").' };
 const resolveInWork = (p, explicitDir) => {
   if (typeof p !== 'string' || !p) return p;
   return isAbsolute(p) ? p : resolve(resolveWorkDir(explicitDir), p);
@@ -1652,7 +1654,7 @@ function publishBuildDirectory(stage, target) {
   }
 }
 
-export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false }, { beforePublish, cacheRoot } = {}) {
+export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
   let spec = { language: 'rp/1', target: 9 };
   let unlock = null;
   let stage = 'validation', output, artifactDir, source, resolvedSourceFile = null, inlineCompilePath = null, plan;
@@ -1850,10 +1852,20 @@ export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program,
       writeFileSync(tempBaseline, JSON.stringify(data, null, 2) + '\n');
     }
     stage = 'structure';
-    const rp = readRp(readFileSync(staged), { path: output });
+    const handoffMode = nativeHandoff ?? (spec.pages?.some?.(p => p.composition) ? 'strict' : 'off');
+    if (!['off', 'report', 'strict'].includes(handoffMode))
+      throw new Error('nativeHandoff 仅接受 off / report / strict');
+    const inspectHandoff = handoffMode !== 'off';
+    const rp = readRp(readFileSync(staged), { path: output,
+      ...(inspectHandoff ? { includeUsage: true, includeMasterWidgets: true } : {}) });
     const structure = zerosOf(rp);
     if (Object.values(structure).some(Boolean) || build.eventCoverage.declared !== build.eventCoverage.materialized)
       throw new Error('原生结构或事件覆盖检查失败。');
+    const editorHandoff = inspectHandoff ? auditNativeHandoff(rp) : null;
+    if (handoffMode === 'strict' && editorHandoff.status !== 'passed') {
+      stage = 'native-handoff';
+      throw Object.assign(new Error('Axure 右侧交互可读性检查未通过，保留原文件。'), { diagnostics: editorHandoff.findings });
+    }
     const pages = plan.pages.map(p => {
       const native = rp.pages.find(page => page.name === p.pageName);
       if (!native) throw new Error(`缺少生成页面：${p.pageName}`);
@@ -1960,6 +1972,7 @@ export function generatePrototype({ rp1: inlineRp1Arg, spec: inputSpec, program,
     const flowScenarios = Object.values(plan.boundFlows ?? {}).flatMap(flow => flow.scenarios);
     if (flowPlan) writeFileSync(flowPlan, JSON.stringify(plan.boundFlows, null, 2) + '\n', { flag: 'wx' });
     const summary = { source: resolvedSourceFile ?? source, baseline: outputBaseline, verification,
+      ...(editorHandoff ? { editorHandoff: { ...editorHandoff, mode: handoffMode } } : {}),
       ...(flowPlan ? { flowVerification: { plan: flowPlan,
         ready: flowScenarios.filter(s => s.status === 'ready-to-run').length, total: flowScenarios.length } } : {}),
       timings: { compileMs, nativeAssemblyMs: build.elapsedMs },
@@ -3839,7 +3852,7 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '生成原生 RP9 .rp（rp1/spec/source/recipe）并写出 .baseline.json。',
+    description: '生成可接手的 RP9 .rp；简单页面用 composition 写内容和规则，复杂画布用 root。',
     inputSchema: { type: 'object', properties: {
       recipe: { type: 'string', enum: recipes.map(recipe => recipe.id) },
       rp1: { type: 'string' },
@@ -3851,7 +3864,7 @@ export const sessionTools = [
         components: { oneOf: [{ type: 'object' }, { type: 'array' }] },
         statecharts: { type: 'object' },
         variables: { oneOf: [{ type: 'object' }, { type: 'array' }] },
-        pages: { type: 'array', minItems: 1, items: { type: 'object', properties: { id: { type: 'string', minLength: 1 }, name: { type: 'string' }, root: { type: 'object' } }, required: ['id'] } },
+        pages: { type: 'array', minItems: 1, items: { type: 'object', properties: { id: { type: 'string', minLength: 1 }, name: { type: 'string' }, root: { type: 'object' }, composition: semanticCompositionSchema }, required: ['id'] } },
       }, required: ['pages'] }] },
       source: { type: 'string' },
       sourcePath: { type: 'string' },
@@ -3875,6 +3888,7 @@ export const sessionTools = [
       fitCanvas: { enum: ['auto', 'content', 'viewport'] },
       verify: { type: 'boolean' },
       verifyMode: { enum: ['fast', 'full'] },
+      nativeHandoff: { enum: ['off', 'report', 'strict'] },
       noCache: { type: 'boolean' },
       verifyEngine: { type: 'string', enum: ['auto', 'official', 'studio-html'] },
       verifySteps: { type: 'array' },

@@ -1,0 +1,40 @@
+# 从空白生成可接手的 Axure 页面
+
+如果页面主要由标题、说明、资料、填写和按钮组成，先写业务，不写每个控件的坐标。用 `pages[].composition` 代替 `root`；页面可以与低层 `root` 页面混用。桌面宽、内容与操作都多时自动双栏，窄屏按输入顺序排。没有来自其他原型的页面。所有文字、输入、按钮、条件和跳转都是 Axure 原生对象。
+
+## 一屏规格
+
+```json
+{
+  "language":"rp/1",
+  "name":"设备预约",
+  "pages":[
+    {"id":"home","name":"预约设备","canvas":[402,874],"composition":{
+      "look":"paper","brand":"设备服务","title":"借一台投影仪",
+      "blocks":[
+        {"role":"lead","id":"summary","text":"提交后到设备处领取。"},
+        {"role":"fact","id":"time","label":"领取时间","text":"今天 17:00 前"},
+        {"role":"input","id":"phone","label":"手机号"},
+        {"role":"feedback","id":"msg","text":""},
+        {"role":"action","id":"submit","label":"提交借用","cases":[
+          {"label":"手机号为空：提醒填写","when":"=@phone == \"\"","feedback":{"id":"msg","text":"请填写手机号"}},
+          {"label":"已填写：查看领取地点","else":true,"goto":"done"}
+        ]}
+      ]
+    }},
+    {"id":"done","name":"预约完成","composition":{
+      "look":"paper","brand":"设备服务","title":"预约成功",
+      "blocks":[
+        {"role":"section","id":"pick","label":"领取地点","text":"综合楼 101，携带校园卡。"},
+        {"role":"action","id":"back","label":"返回","style":"secondary","goto":"home"}
+      ]
+    }}
+  ]
+}
+```
+
+`look` 选 `paper`（暖白、绿）、`night`（深底、亮绿）或 `clear`（浅底、蓝）。不指定画布时为 402×874。角色：`lead` 和 `note` 放 `text`；`fact` 与 `section` 放 `label,text`；`input` 放 `label` 和可选 `value`；`feedback` 放初始 `text`（可空）；介绍、说明与反馈可加 `name` 指定 Axure 看到的元件名，和当前文案独立。`action` 放 `label` 和 `goto`，或按优先顺序放带业务名字的 `cases`，一支可以改本页反馈、跳页或两者都做。用 `native` + `node` 插入标准 RP/1 控件（`node.id` 必须与块相同）。每个 `id` 稳定，浏览器验证用 `pageId/blockId`。
+
+调用 `generate_prototype({spec,output,verify:true,verifyEngine:"official",verifySteps})`。不要把自动生成、按钮能点、或截图差不多当作交接通过。另写验收步骤，至少覆盖空值、错误、正确、返回等真实路径。组合页面默认 `nativeHandoff:"strict"`，在临时 .rp 写好后读回交互：实际元件无名、多分支只用编号、条件只能读公式、动作落入临时引用的常见问题会退回。如需修改模式，`nativeHandoff` 是工具参数，不写进 `spec` 或 `source.json`。一般 RP/1 可显式开启 `nativeHandoff:"report"` 或 `"strict"`，复杂公式需要保留时不应硬说已经达到直白可接手的门槛。
+
+这道门不判断视觉好不好，也不证明所有 Axure 交互都和真人一致。实际结果仍须在编辑器选控件，核对右侧能看到触发、条件及原生动作。

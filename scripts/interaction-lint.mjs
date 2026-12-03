@@ -221,3 +221,53 @@ export function lintNativeInteractions(owners, variables, version) {
       firstRead: read[0] ?? null, firstWrite: write[0] ?? null };
   }) };
 }
+
+// Inspect the written file, not the author's declared source. This guard is
+// intentionally narrower than an editor usability test: it detects common
+// machine-only encodings, not whether a human calls the copy good.
+export function auditNativeHandoff(rp) {
+  const widgets = new Map();
+  for (const page of rp.pages) {
+    for (const w of page.widgets) widgets.set(`${page.record}:${w.id}`,{...w,page:page.name});
+  }
+  const recordNames = new Map(rp.pages.map(p=>[p.record,p.name]));
+  for (const w of rp.containedWidgets) {
+    const id = `${w.record}:${w.id}`;
+    if (w.interactions?.length || !widgets.has(id))
+      widgets.set(id,{ ...w, page:recordNames.get(w.record) ?? w.container?.[0]?.name ?? null });
+  }
+  const owners = [
+    ...rp.pages.map(p=>({page:p.name,name:p.name,interactions:p.interactions})),
+    ...widgets.values()
+  ];
+  const findings = [];
+  let events = 0, cases = 0;
+  for (const owner of owners) {
+    for (const event of owner.interactions ?? []) {
+      if (event.disabled) continue;
+      events++;
+      const context = { pageName:owner.page, widgetName:owner.name, event:event.event };
+      const add = (code, message, place = {}) => findings.push({ severity:'error',...context,...place,code,message });
+      if (!owner.name?.trim() || /^__(?:rp1|native|zee)/i.test(owner.name))
+        add('E_HANDOFF_OWNER','交互挂在匿名或内部元件上，接手的人找不到。');
+      const active=event.cases.filter(c=>!c.disabled);
+      const names=new Set();
+      for (const [index,c] of active.entries()) {
+        cases++;
+        const caption=c.description?.trim() ?? '';
+        const place={caseIndex:index+1,case:caption};
+        if (active.length>1 && (!caption || /^(?:(?:case|用例)\s*\d+|case)$/i.test(caption) || names.has(caption)))
+          add('E_HANDOFF_CASE_NAME','多分支需要各自独立的业务名称，不能只有编号或重名。',place);
+        names.add(caption);
+        if ((c.usage?.expressions ?? []).length)
+          add('E_HANDOFF_FORMULA_CONDITION','条件只能靠读公式理解，不能在右侧逐项看懂。尽量改用 Axure 的原生比较项。',place);
+        for (const [i,a] of c.actions.entries()) {
+          if (a.disabled) continue;
+          if ((a.usage?.expressions ?? []).some(e => /\bLVAR\d+\b/i.test(e.expression)))
+            add('E_HANDOFF_FORMULA_ACTION','动作引用了 Axure 临时变量；不适合直接交接，需拆为具名原生动作。',{...place,actionIndex:i+1});
+        }
+      }
+    }
+  }
+  return { status:findings.length?'needs-review':'passed', events,cases,findings };
+}

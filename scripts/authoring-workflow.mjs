@@ -132,6 +132,9 @@ const loadedFiles = implementation();
 const loadedFingerprint = digest(JSON.stringify(loadedFiles));
 
 export const recipes = [
+  { id: 'semantic-screen', name: '从意图生成可接手的表单与跨页原型', file: '../composition/workshop.json', pages: ['home', 'receipt'],
+    scenario: '自动排版 → 空值提示 → 预约码条件分支 → 返回',
+    customize: ['pages[].composition：只写内容角色，不写坐标', '按钮写 goto 或具名 cases', 'nativeHandoff 工具参数不写进 spec'] },
   { id: 'mobile-cards', name: '移动学习卡片', file: 'mobile-cards.rp1', pages: ['today', 'review', 'stats'],
     scenario: '今日计划 → 翻卡自测 → 标记掌握 → 跨页进度',
     customize: ['应用标题：/name', '主题色：/palette/brand', '卡片内容：/components/StudyCard/root'] },

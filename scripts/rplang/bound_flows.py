@@ -34,8 +34,8 @@ def declare_flow_variables(spec):
     return bound
 
 
-def _check_existing_writes(pages, owners):
-    for page in pages.values():
+def _check_existing_writes(pages, owners, flow_pages):
+    for pid, page in pages.items():
         for binding in page["interactions"]:
             for event in binding["events"]:
                 for case in event["cases"]:
@@ -44,11 +44,20 @@ def _check_existing_writes(pages, owners):
                         if var in owners and binding.get("boundFlow") != owners[var]:
                             fail("E_STATECHART", binding.get("sourcePointer", "/statecharts"),
                                  f"'{var}' is owned by flow '{owners[var]}'; change state through that flow")
+                        if action["type"] != "link" or action.get("page") == page["name"]:
+                            continue
+                        for flow, mapping in flow_pages.items():
+                            if pid in mapping and action.get("page") in mapping.values() and binding.get("boundFlow") != flow:
+                                fail("E_STATECHART", binding.get("sourcePointer", "/statecharts"),
+                                     f"Page link bypasses flow '{flow}'; route between its pages through an owned transition")
 
 
 def verify_flow_ownership(frontend, pages):
     if frontend.bound_flows:
-        _check_existing_writes(pages, {chart["bind"]["variable"]: name for name, chart in frontend.bound_flows.items()})
+        owners = {chart["bind"]["variable"]: name for name, chart in frontend.bound_flows.items()}
+        mapped = {name: {pid: pages[pid]["name"] for pid in chart["bind"]["pages"].values()}
+                  for name, chart in frontend.bound_flows.items()}
+        _check_existing_writes(pages, owners, mapped)
 
 
 def _scenarios(initial, start_page, variable, edges, pages):

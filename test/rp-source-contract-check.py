@@ -22,7 +22,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_complete_documented_sources_compile(self):
         checked = 0
-        for relative in ("SKILL.md", "references/rp-language.md"):
+        for relative in ("SKILL.md", "references/rp-language.md", "references/native-composition.md"):
             doc = (ROOT / relative).read_text(encoding="utf-8")
             for match in re.finditer(r"^```[^\n]*\n(.*?)^```\s*$", doc, re.M | re.S):
                 body = match[1].strip()
@@ -40,6 +40,14 @@ class SourceContractTests(unittest.TestCase):
                             compile_language(entry)
                         checked += 1
         self.assertGreater(checked, 0)
+
+    def test_semantic_composition_fixtures_match_source_schema(self):
+        validator = Draft202012Validator(language_schema())
+        for source in (ROOT / "examples/composition").glob("*.json"):
+            with self.subTest(source=source):
+                spec = read_source(source)
+                validator.validate(spec)
+                compile_language(spec)
 
     def test_native_gesture_fixture_matches_source_schema(self):
         spec = read_source(ROOT / "examples/rp-language/native-gestures.rp1")

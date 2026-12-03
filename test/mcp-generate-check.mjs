@@ -48,6 +48,17 @@ try {
     assert(tool.inputSchema.properties.spec.oneOf.some(s => s.type === 'string'));
     assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
   });
+  await check('one MCP call expands semantic pages and verifies actual native handoff', async () => {
+    const semantic = JSON.parse(readFileSync(join(root, 'examples/composition/workshop.json')));
+    const result = await call('generate_prototype', { spec: semantic, output: join(work,'semantic.rp') });
+    assert.equal(result.status,'completed');
+    assert.equal(result.editorHandoff.mode,'strict');
+    assert.equal(result.editorHandoff.status,'passed');
+    const native = await readRpViaMcp(result.output);
+    const control = native.pages[0].widgets.find(w=>w.name==='确认预约');
+    assert.equal(control.interactions[0].cases[0].description,'未填写：提示输入');
+    assert.equal(result.verification.axureOpened,false);
+  });
   await check('one MCP call builds three pages, shared components and cross-page data actions', async () => {
     const supplied = structuredClone(spec); delete supplied.language; delete supplied.target;
     generated = await call('generate_prototype', { spec: supplied, output: join(work, 'three-pages.rp'), compact: false });

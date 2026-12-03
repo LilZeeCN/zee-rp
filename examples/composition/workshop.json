@@ -1,0 +1,31 @@
+{
+  "language": "rp/1",
+  "name": "周末工作坊预约",
+  "pages": [
+    {"id":"home","name":"选择工作坊","canvas":[1120,760],"composition":{
+      "look":"paper","brand":"社区文化站 · 手作计划 01","title":"冬日丝网印刷",
+      "blocks":[
+        {"role":"lead","id":"intro","text":"第一次来，也能印出自己的作品。材料已包含，下课把一张亲手印的作品带回家。"},
+        {"role":"fact","id":"time","label":"开课时间","text":"周六 14:30–16:00"},
+        {"role":"fact","id":"place","label":"活动地点","text":"创客教室 A"},
+        {"role":"fact","id":"price","label":"费用与对象","text":"¥48 / 成人"},
+        {"role":"input","id":"code","label":"报名码"},
+        {"role":"feedback","id":"feedback","name":"报名校验反馈","text":"请输入报名码"},
+        {"role":"action","id":"book","label":"确认预约","cases":[
+          {"label":"未填写：提示输入","when":"=@code == \"\"","feedback":{"id":"feedback","text":"请填写报名码"}},
+          {"label":"报名码正确：完成预约","when":"=@code == \"INK24\"","goto":"receipt"},
+          {"label":"报名码无效：提示重试","else":true,"feedback":{"id":"feedback","text":"报名码不正确"}}
+        ]}
+      ]
+    }},
+    {"id":"receipt","name":"预约成功","canvas":[1120,760],"composition":{
+      "look":"paper","brand":"社区文化站 · 预约已确认","title":"周六见！",
+      "blocks":[
+        {"role":"lead","id":"confirmation","text":"你已预约「冬日丝网印刷」。材料和工具都已为你准备好。"},
+        {"role":"fact","id":"visit","label":"到场时间与地点","text":"周六 14:30 · 创客教室 A"},
+        {"role":"section","id":"prepare","label":"参加前请准备","text":"建议提前 10 分钟到场，穿不怕沾颜料的衣服。"},
+        {"role":"action","id":"back","label":"返回首页","goto":"home"}
+      ]
+    }}
+  ]
+}
