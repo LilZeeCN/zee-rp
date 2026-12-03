@@ -73,6 +73,8 @@ export function catalogIntentToSpec(plan) {
   });
   const theme=plan.visual?.theme ?? 'paper';
   if (!['paper','night','clear'].includes(theme)) bad('/visual/theme','select a supported design system');
+  const resultLayout=plan.visual?.receiptStyle ?? 'receipt';
+  if (!['receipt','handoff'].includes(resultLayout)) bad('/visual/receiptStyle','use receipt for confirmation, handoff for a physical pickup or next-owner document');
   const page=(id,name,head,blocks,layout)=>({id,name,canvas,
     composition:{look:theme,brand:title,title:head,blocks,...(layout ? {layout}: {})}});
   // Role-based layouts are centrally styled and emitted as real native widgets.
@@ -102,7 +104,7 @@ export function catalogIntentToSpec(plan) {
       {...essential,size:'prominent'},
       section('care',captions.careHeading,r.care),
       go(done.resetId,done.resetText,catalog.id,'secondary'),
-    ],'receipt'));
+    ],resultLayout));
   }
   return {language:'rp/1',target:9,name:title,pages:output};
 }

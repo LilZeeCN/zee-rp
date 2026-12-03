@@ -82667,7 +82667,8 @@
             "default",
             "catalog",
             "task",
-            "receipt"
+            "receipt",
+            "handoff"
           ]
         }
       },

@@ -61,7 +61,8 @@
     "default",
     "catalog",
     "task",
-    "receipt"
+    "receipt",
+    "handoff"
   ],
   "collectionLabelDefaults": {
     "group": "可预约器材",

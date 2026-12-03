@@ -107,7 +107,7 @@ def _route(block, path, roles):
     return out
 
 
-def _block(block, w, colors, bp, roles, feedback_variants):
+def _block(block, w, colors, bp, roles, feedback_variants, *, on_receipt=False):
     role, key = block["role"], block["id"]
     if role in {"lead", "note", "feedback"}:
         body = _text(block.get("text"), ptr(bp, "text"), empty=(role == "feedback"))
@@ -123,13 +123,13 @@ def _block(block, w, colors, bp, roles, feedback_variants):
         return node
     if role == "status":
         value = _text(block.get("text"), ptr(bp, "text"))
-        return _label(key, "处理状态", value, w, 15, colors["accent"], 700)
+        return _label(key, "处理状态", value, w, 21 if on_receipt else 15, colors["accent"], 700)
     if role == "summary":
         caption = _text(block.get("label"), ptr(bp,"label"))
         values = block.get("items")
         if not isinstance(values,list) or not 1 <= len(values) <= 4:
             fail("E_COMPOSITION", ptr(bp,"items"), "Expected one to four important facts")
-        inner = w - 40
+        inner = w if on_receipt else w - 40
         size = block.get("size", "normal")
         if size not in ("normal", "prominent"):
             fail("E_COMPOSITION", ptr(bp,"size"), "Expected normal or prominent")
@@ -151,7 +151,10 @@ def _block(block, w, colors, bp, roles, feedback_variants):
         if columns > 1:
             facts = [{"type":"box","layout":"row","id":key+"_rows","name":caption+"栏目",
                       "w":inner,"h":"hug","gap":16,"align":"start","children":facts}]
-        head = _label(key+"_head",caption+"标题",caption,inner,15,colors["accent"],700)
+        head = _label(key+"_head",caption+"标题",caption,inner,15,
+                      colors["muted"] if on_receipt else colors["accent"],700)
+        if on_receipt:
+            return _box(key,caption,w,[head,*facts],gap=8)
         return _box(key,caption,w,[head,*facts],gap=10,padding=20,
                     fill=colors["emphasis"],stroke=colors["rule"],radius=10)
     if role == "collection":
@@ -206,6 +209,11 @@ def _block(block, w, colors, bp, roles, feedback_variants):
             if _width(cta, 16, 600) > limit - 32:
                 cta = copy["compactAction"]
             if list_mode:
+                # Center the compact single-line rows. When content wraps,
+                # align the first lines so one tall fact cannot move its neighbors.
+                wrapped = (_lines(title, name_w, 18, 600) > 1
+                           or _lines(subtitle, site_w, 15, 400) > 1
+                           or _lines(detail, time_w, 15, 400) > 1)
                 button = _block({"id": iid, "role": "action", "label": cta,
                                 "goto": item.get("link"), "style": "secondary"}, action_w, colors, ip, roles, feedback_variants)
                 button["name"] = (copy["verb"] if custom else "选择设备") + " · " + title
@@ -214,7 +222,7 @@ def _block(block, w, colors, bp, roles, feedback_variants):
                     _label(iid + "_site", copy["location"], subtitle, site_w, 15, colors["ink"]),
                     _label(iid + "_slot", copy["time"], detail, time_w, 15, colors["muted"]), button,
                 ]
-                row = {"type":"box", "layout":"row", "align":"center", "id":iid+"_row",
+                row = {"type":"box", "layout":"row", "align":"start" if wrapped else "center", "id":iid+"_row",
                        "name":title+"记录", "w":w, "h":"hug", "gap":gap, "children":cells}
                 line={"type":"box","children":[],"id":iid+"_rule","name":"行分隔线",
                       "w":w,"h":1,"fill":colors["rule"]}
@@ -238,7 +246,7 @@ def _block(block, w, colors, bp, roles, feedback_variants):
             rows.append({"type": "box", "layout": "row", "id": f"{key}_row{i//columns+1}",
                          "name": f"{copy['group'] if custom else '器材目录'}第 {i//columns+1} 组", "w": w, "h": "hug",
                          "gap": gap, "children": panels[i:i+columns]})
-        return _box(key, "可预约器材", w, rows, gap=gap)
+        return _box(key, copy["group"], w, rows, gap=gap)
     if role == "native":
         node = block.get("node")
         if not isinstance(node, dict) or node.get("id") != key:
@@ -280,6 +288,67 @@ def _block(block, w, colors, bp, roles, feedback_variants):
     if cases:
         node["on"] = {"click": {"cases": cases}}
     return node
+
+
+def _is_task_workflow(entries):
+    """Keep author order and fallback for arbitrary/custom block mixes."""
+    kinds = [block["role"] for block, _ in entries]
+    knobs = {"input", "feedback", "action"}
+    first = next((i for i, role in enumerate(kinds) if role in knobs), len(kinds))
+    actions = [block.get("style", "primary") for block, _ in entries[first:] if block["role"] == "action"]
+    return (first > 0 and kinds[first:first+2] == ["input", "feedback"]
+            and all(role == "action" for role in kinds[first+2:])
+            and actions == ["primary", "secondary"])
+
+
+def _workflow_content(layout, entries, make, hero, colors, main, total, split):
+    # Structure follows the reader's job: read prerequisites, act, recover.
+    # Secondary navigation never competes with the actual submit control.
+    if layout == "task" and _is_task_workflow(entries):
+        first = next(i for i, (b, _) in enumerate(entries) if b["role"] == "input")
+        facts, form, back = entries[:first], entries[first:-1], entries[-1]
+        controls_w = min(356, int(total * 0.47)) if split else main
+        gap = 24
+        story_w = total - controls_w - gap if split else main
+        pad = 16 if controls_w < 320 else 24
+        action_w = controls_w - 2 * pad
+        if _width(_text(form[-1][0].get("label"), ptr(form[-1][1], "label")), 16, 600) > action_w - 32:
+            return None  # The original layout may fit a long localized action.
+        story = _box("CompositionStory", "操作前须知", story_w,
+                     [make(e, story_w) for e in facts], gap=16)
+        form_nodes = [make(e, action_w) for e in form]
+        # The feedback strip is inside the form, directly below its owner.
+        card = _box("CompositionControls", "主要操作与反馈", controls_w, form_nodes,
+                    gap=8, padding=pad, fill=colors["surface"], stroke=colors["rule"], radius=16)
+        back_node = make(back, controls_w)
+        actions = _box("CompositionTaskActions", "主要操作与返回", controls_w, [card, back_node], gap=12)
+        children = [story, actions]
+        return [
+            _box("CompositionHeadline", "页眉与标题", total if split else main, hero, gap=8),
+            {"type": "box", "id": "CompositionContent", "name": "须知与操作", "layout": "row" if split else "column",
+             "align": "start", "w": total if split else main, "h": "hug", "gap": gap, "children": children},
+        ]
+    if layout == "handoff" and [b["role"] for b, _ in entries][:2] == ["status", "summary"] and len(entries) >= 3:
+        last = entries[-1]
+        if last[0]["role"] != "action" or last[0].get("style", "primary") != "secondary":
+            return None
+        if any(b["role"] not in {"section", "note"} for b, _ in entries[2:-1]):
+            return None
+        # Use one receipt for status, handoff facts and instructions, in
+        # their source order. Return stays outside the confirmation itself.
+        pad = 16 if main < 480 else 24
+        inner = main - pad * 2
+        status, facts, *guidance = [make(e, inner, on_receipt=True) for e in entries[:-1]]
+        rule = {"type": "box", "children": [], "id": "CompositionReceiptRule", "name": "凭证与详情的分隔线",
+                "w": inner, "h": 1, "fill": colors["rule"], "strokeWidth": 0}
+        body = [status, rule, facts, *guidance]
+        result = _box("CompositionReceiptBody", "处理结果与下一步", main, body, gap=16,
+                      padding=pad, fill=colors["surface"], stroke=colors["rule"], radius=16)
+        return [
+            _box("CompositionHeadline", "页眉与标题", main, hero, gap=8),
+            result, make(last, main),
+        ]
+    return None
 
 
 def expand_composition_pages(spec):
@@ -344,11 +413,11 @@ def expand_composition_pages(spec):
                 fail("E_COMPOSITION", ptr(p, "blocks"), "Block id collides with generated group or label for " + key)
         c = PALETTES[mood]
         wide = w >= 760
-        margin = min(88, max(48, w // 12)) if wide else 24
+        margin = min(88, max(48, 8 * (w // 96))) if wide else 24
         total = w - 2 * margin
         left = [(b, bp) for b, bp in entries if b["role"] not in {"input", "feedback", "action"}]
         right = [(b, bp) for b, bp in entries if b["role"] in {"input", "feedback", "action"}]
-        split = wide and layout not in ("catalog", "receipt") and len(left) >= 2 and len(right) >= 2
+        split = wide and layout not in ("catalog", "receipt", "handoff") and len(left) >= 2 and len(right) >= 2
         gap = 48
         side = min(400, int(total * 0.42)) if split else 0
         main = total - side - gap if split else total if layout == "catalog" else min(total, 680)
@@ -360,8 +429,11 @@ def expand_composition_pages(spec):
             {"type": "box", "children": [], "id": "CompositionAccent", "name": "标题强调线", "w": 48, "h": 4, "fill": c["accent"]},
             _label("CompositionTitle", "页面主标题", title, heading_w, 44 if wide else 34, c["ink"], 700),
         ]
-        make = lambda e, width: _block(e[0], width, c, e[1], roles, feedback_variants)
-        if split:
+        make = lambda e, width, **style: _block(e[0], width, c, e[1], roles, feedback_variants, **style)
+        workflow = _workflow_content(layout, entries, make, hero, c, main, total, split)
+        if workflow is not None:
+            content = workflow
+        elif split:
             col = _box("CompositionStory", "页面内容", main, ([] if full_header else hero) + [make(e, main) for e in left], gap=20)
             panel = _box("CompositionControls", "操作区", side, [make(e, side - 48) for e in right],
                          gap=12, padding=24, fill=c["surface"], stroke=c["rule"], radius=16)
@@ -371,7 +443,7 @@ def expand_composition_pages(spec):
                 content.insert(0,_box("CompositionHeadline","页眉与标题",total,hero,gap=8))
         else:
             content = [_box("CompositionStory", "页面内容与操作", main, hero + [make(e, main) for e in entries], gap=12 if is_catalog else 16)]
-        root = _box(EDITOR_LAYOUT_ID, "页面排版", w, content, gap=20 if full_header else 0, padding=[32 if (is_catalog or full_header) and wide else (48 if wide else 32), margin], fill=c["paper"])
+        root = _box(EDITOR_LAYOUT_ID, "页面排版", w, content, gap=20 if full_header or workflow is not None else 0, padding=[32 if (is_catalog or full_header) and wide else (48 if wide else 32), margin], fill=c["paper"])
         # Keep background full-height while allowing native page scroll for long content.
         background = {"type": "box", "children": [], "id": "CompositionBackground", "name": "页面背景", "x": 0, "y": 0,
                       "w": w, "h": h, "fill": c["paper"], "strokeWidth": 0}

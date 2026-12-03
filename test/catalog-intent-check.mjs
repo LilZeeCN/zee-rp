@@ -126,3 +126,33 @@ test('business words flow through catalog, controls and receipts and focus belon
   assert.equal(property(focused,15).value,2);
   assert.equal((field(property(focused,8),'fill-color').value>>>0),0xffc6fa83);
 });
+
+test('a physical handoff and a simple confirmation keep the same native logic with different visual hierarchy', () => {
+  const plan = load();
+  plan.canvas = [390, 780];
+  plan.devices = [plan.devices[1]];
+  const standard = catalogIntentToSpec(plan);
+  plan.visual.receiptStyle = 'handoff';
+  const handoff = catalogIntentToSpec(plan);
+  const toDesign = (spec, label) => {
+    const built = generatePrototype({ spec, output: join(temp, `${label}.rp`), cwd: temp,
+      noCache: true, nativeHandoff: 'strict', verifyMode: 'fast' });
+    assert.equal(built.status, 'completed', JSON.stringify(built.diagnostics));
+    return readRp(readFileSync(built.output), { includeUsage: true });
+  };
+  const plain = toDesign(standard, 'plain-confirmation');
+  const ticket = toDesign(handoff, 'physical-handoff');
+  const pick = (page, name) => page.widgets.find(w => w.name === name);
+  assert.equal(plain.counts.interactions, ticket.counts.interactions);
+  assert.ok(!pick(plain.pages[2], '凭证与详情的分隔线'));
+  assert.ok(pick(ticket.pages[2], '凭证与详情的分隔线'));
+  const form = ticket.pages[1];
+  const field = pick(form, plan.copy.codeLabel);
+  const feedback = pick(form, plan.copy.feedbackName);
+  const primary = pick(form, plan.copy.submitText);
+  const secondary = pick(form, plan.copy.returnText);
+  assert.equal(field.type, 'TextBox');
+  assert.ok(field.y + field.h <= feedback.y && feedback.y + feedback.h <= primary.y);
+  assert.ok(primary.y + primary.h <= secondary.y && primary.y + primary.h <= plan.canvas[1]);
+  assert.deepEqual(primary.interactions[0].cases.map(c => c.description), plan.screens.request.labels);
+});
