@@ -37,6 +37,8 @@ jobs:
       - run: npm run test:native-edit-workflow
       - run: npm run test:project-tabs
       - run: npm run test:layers
+      - run: npm run test:artifacts
+      - run: npm run test:doc-integrity
       - run: npm run test:studio-editing
         env:
           CHROME_BIN: /usr/bin/google-chrome

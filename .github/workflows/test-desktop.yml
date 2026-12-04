@@ -33,6 +33,8 @@ jobs:
         timeout-minutes: 6
       - run: node --test test/studio-startup-normalization-check.mjs
       - run: npm run test:layers
+      - run: npm run test:artifacts
+      - run: npm run test:doc-integrity
       - run: npm run test:studio-parity
       - run: npm run test:native-edit-workflow
       - run: npm run test:project-tabs

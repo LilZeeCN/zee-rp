@@ -96,6 +96,8 @@
     "test:studio-parity": "node --test test/studio-command-parity-check.mjs test/studio-doc-contract-parity-check.mjs",
     "test:20261114": "node --test --test-concurrency=1 test/mcp-convergence-and-workdir-check.mjs test/studio-workflow-contract-20261114-check.mjs test/html-and-interop-check.mjs",
     "test:layers": "node tools/check-layers.mjs",
+    "test:artifacts": "node tools/check-tracked-artifacts.mjs",
+    "test:doc-integrity": "node tools/check-doc-integrity.mjs",
     "test:diff-rp": "node --test test/diff-rp-check.mjs",
     "test:browser-core": "node --test test/browser-core-check.mjs",
     "test:repair-rp": "node --test test/repair-rp-check.mjs",
@@ -830,7 +832,9 @@
     "test/composition-check.mjs",
     "test/catalog-intent-check.mjs",
     "test/design-contract-check.mjs",
-    "test/native-edit-benchmark-check.mjs"
+    "test/native-edit-benchmark-check.mjs",
+    "tools/check-tracked-artifacts.mjs",
+    "tools/check-doc-integrity.mjs"
   ],
   "repository": {
     "type": "git",
