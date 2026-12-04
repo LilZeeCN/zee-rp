@@ -337,6 +337,19 @@ const COMMANDS = [
 
 // 无 CLI 入口（或仅自测 main guard）的库/研究脚本，只参与存在性与 evidence 校验。
 const LIB_SCRIPTS = [
+  { script: "catalog-intent.mjs", summary: "匹配原生原型的目录意图", evidence: "internal" },
+  { script: "compile-catalog-intent.mjs", summary: "将目录意图编译为原生原型", evidence: "internal" },
+  { script: "design-audition.mjs", summary: "实验性设计稿的验证和匿名比较素材", evidence: "internal" },
+  { script: "design-contract.mjs", summary: "实验性设计任务约束与原生交互绑定", evidence: "internal" },
+  { script: "native-condition.mjs", summary: "表示及处理原生交互条件", evidence: "internal" },
+  { script: "native-edit-benchmark.mjs", summary: "比较原生编辑结果与指定基准", evidence: "internal" },
+  { script: "preview-compare.mjs", summary: "对比原生预览的相同操作序列", evidence: "internal" },
+  { script: "preview-issue-client.mjs", summary: "预览问题的采集客户端", evidence: "internal" },
+  { script: "preview-issue.mjs", summary: "预览问题的记录和回放", evidence: "internal" },
+  { script: "release-candidate.mjs", summary: "本地构建并验证 npm 发布候选", evidence: "internal" },
+  { script: "reuse-native-flow.mjs", summary: "复用原生页面图并保留段内和段外跳转", evidence: "internal" },
+  { script: "reuse-native-page.mjs", summary: "复用一个原生页面生成可编辑变体", evidence: "internal" },
+  { script: "scoped-native-edit.mjs", summary: "对原生工程执行有范围约束的编辑", evidence: "internal" },
   { script: "mcp-profile.mjs", summary: "MCP 工作模式及公开工具组", evidence: "internal" },
   { script: "compiler-resident.mjs", summary: "同一精确布局编译器的进程内复用通道", evidence: "internal" },
   { script: "native-project-build.mjs", summary: "事务式原生多页生成，直接构建并写入 .rp 对象图", evidence: "internal" },

@@ -455,7 +455,6 @@
     "test/reuse-native-flow-check.mjs",
     "test/scoped-native-edit-check.mjs",
     "test/preview-compare-check.mjs",
-    "test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs",
     "test/mcp-generate-check.mjs",
     "test/mcp-jobs-check.mjs",
     "test/native-acceptance-check.mjs",
@@ -817,7 +816,19 @@
     "scripts/rplang/functions.json",
     "scripts/rplang/capabilities.py",
     "test/discoverability-gate-f-check.mjs",
-    "test/native-idiomatic-capabilities-check.py"
+    "test/native-idiomatic-capabilities-check.py",
+    "scripts/compiler-resident.mjs",
+    "scripts/mcp-profile.mjs",
+    "scripts/native-project-build.mjs",
+    "scripts/prototype-compiler-worker.py",
+    "studio/instance-registry-path.mjs",
+    "studio/mcp-contract.mjs",
+    "studio/operation-contract.mjs",
+    "studio/scenario-contract.mjs",
+    "test/composition-check.mjs",
+    "test/catalog-intent-check.mjs",
+    "test/design-contract-check.mjs",
+    "test/native-edit-benchmark-check.mjs"
   ],
   "repository": {
     "type": "git",
