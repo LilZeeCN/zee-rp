@@ -140,10 +140,15 @@ node scripts/proto.mjs build-rp --plan ./bundle/compile-plan.json --out ./anothe
 
 - 页面文本在载入时计算。语言动作修改相关变量或文本后，当前页的依赖文本按顺序刷新，包括间接依赖。
 - 读取原生输入的绑定附加 `OnTextChange` 刷新，遵循 Axure 的原生事件触发方式。自动化只设置 DOM 值不能替代真实键盘事件。
+- 在 Repeater 上声明 `+onItemLoad:`（JSON：`on.itemload`）可执行原生行载入动作，读取 `item.field` 并更新本行模板元件；不要用它当作只会触发一次的页面载入事件。参见 [行载入示例](../examples/rp-language/native-repeater-itemload.rp1)。
 - 行文本在 Repeater `OnItemLoad` 时计算。数据增删改、筛选、排序、翻页触发行装载时更新；外部变量改变不自动强制所有行重新装载。
 - 显式 `set-text` 可暂时覆盖一个绑定目标；下次依赖变化或载入时重新求值。现有页面 `bindings` 仍只在页面载入时执行。
 
 这些规则是编译到原生事件的刷新契约，不是独立浏览器响应式框架。
+
+### 手动切换自适应视图（Axure RP9）
+
+将 `{"type":"set-adaptive-view","view":"compact"}` 放入事件动作，`view` 可填写已声明的视图 ID、唯一显示名或 `base`。未声明或歧义的目标在编译期报错。在 [示例](../examples/rp-language/native-adaptive-switch.rp1) 中，Axure 原生预览实际切换了标题宽度。该动作不会切换 Studio 预览视口，也不承诺恢复原生 Auto 模式。
 
 ## 原生 Repeater
 

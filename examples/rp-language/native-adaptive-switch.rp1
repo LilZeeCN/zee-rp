@@ -1,0 +1,10 @@
+rp/1 target=9 name="自适应视图动作探针" domain=mobile
+adaptive-view #mobile name="Compact 600" width=600 activation=native
+adaptive-view #desktop name="Desktop 1280" width=1280 activation=native
+page #probe name="自适应" canvas=[402,360]
+  box #root [402x360] layout=column padding=20 gap=12 fill=$bg
+    label #title name="标题" [fillxhug] "自适应视图" fontSize=18 fontWeight=700 adaptive={"mobile":{"w":240}}
+    button #to_mobile name="切到移动" [fillx44] "切到移动视图"
+      +onClick [{"type":"set-adaptive-view","view":"mobile"}]
+    button #to_base name="回到基础视图" [fillx44] "回到基础视图"
+      +onClick [{"type":"set-adaptive-view","view":"base"}]

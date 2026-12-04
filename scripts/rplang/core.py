@@ -646,8 +646,10 @@ EVENTS = {
     "move": "OnMove", "show": "OnShow", "hide": "OnHide", "rotate": "OnRotate",
     "scroll": "OnScroll", "scrolldown": "OnScrollDown", "scrollup": "OnScrollUp",
     "resize": "OnResize", "adaptiveviewchange": "OnAdaptiveViewChange",
+    "itemload": "OnItemLoad",
 }
 ACTION_PROPS = {
+    "set-adaptive-view": {"view"},
     "set-text": {"target", "text"},
     "set-variable": {"variable", "value"},
     "set-panel-state": {"target", "state", "mode", "loop", "repeatInterval", "repeatSkipFirst",
@@ -720,6 +722,7 @@ EVENT_SHORTHANDS = {
     "onDragStart": "dragstart", "onDrag": "drag", "onDragDrop": "dragdrop",
     "onScroll": "scroll", "onScrollUp": "scrollup", "onScrollDown": "scrolldown",
     "onResize": "resize", "onAdaptiveViewChange": "adaptiveviewchange",
+    "onItemLoad": "itemload",
 }
 # Source contracts are shared with the editor schema; expansion must not erase input.
 MACRO_COMMON_PROPS = {"type", "id", "name", "on", "size", "slots", "when", "visible", "hidden"} | GEOMETRY | set(EVENT_SHORTHANDS)

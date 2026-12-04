@@ -3424,7 +3424,15 @@ class Frontend:
             for event in source["on"]:
                 if event in {"change", "OnTextChange", "statechange", "OnPanelStateChange"}:
                     fail("E_EVENT", ptr(ptr(path, "on"), event), "Repeater does not own input or panel-state events")
-            self.pending.append((logical, scope, self.expression(source["on"], env, ptr(path, "on")), ptr(path, "on")))
+            event_path = ptr(path, "on")
+            row_events = {key: value for key, value in source["on"].items()
+                          if EVENTS.get(key, key) == "OnItemLoad"}
+            widget_events = {key: value for key, value in source["on"].items() if key not in row_events}
+            if widget_events:
+                self.pending.append((logical, scope, self.expression(widget_events, env, event_path), event_path))
+            if row_events:
+                row_env = {**env, "_repeater_shadows_item": True}
+                self.pending.append((logical, logical + "/item", self.expression(row_events, row_env, event_path), event_path))
         return result
 
     def data_action(self, action, scope, path):
@@ -3858,11 +3866,31 @@ class Frontend:
             if action.get("window", "current") not in ("current", "new"):
                 fail("E_ENUM", ptr(path, "window"), "Expected current or new")
             out["type"] = "link"
+        if kind == "set-adaptive-view":
+            view = action.get("view")
+            if not isinstance(view, str) or not view:
+                fail("E_ACTION", ptr(path, "view"), "Expected a view ID, display name, or base")
+            views = self.spec.get("adaptiveViews", [])
+            if not isinstance(views, list) or not views:
+                fail("E_ADAPTIVE", ptr(path, "view"), "Declare adaptive views before switching views")
+            if view.casefold() in {"base", "基本"}:
+                out["view"] = "base"
+            else:
+                candidates = [entry.get("name") or entry.get("id") for entry in views
+                              if isinstance(entry, dict) and view in (entry.get("id"), entry.get("name"))]
+                if len(candidates) != 1:
+                    fail("E_ADAPTIVE", ptr(path, "view"), f"Unknown or ambiguous adaptive view '{view}'")
+                if sum(isinstance(entry, dict) and (entry.get("name") or entry.get("id")) == candidates[0]
+                       for entry in views) != 1:
+                    fail("E_ADAPTIVE", ptr(path, "view"), f"Adaptive view display name '{candidates[0]}' is not unique")
+                out["view"] = candidates[0]
         if kind == "raise-event" and "event" in out:
             event = out["event"]
             if not isinstance(event, str) or event.lower().removeprefix("on") not in EVENTS:
                 fail("E_EVENT", ptr(path, "event"), "Expected a named RP/1 event such as click or change")
             out["event"] = EVENTS[event.lower().removeprefix("on")]
+            if out["event"] == "OnItemLoad":
+                fail("E_EVENT_TARGET", ptr(path, "event"), "OnItemLoad is dispatched by the Repeater, not raised manually")
         if kind == "wait":
             self.typecheck(action.get("ms"), "number", ptr(path, "ms"))
             if type(action["ms"]) is not int or action["ms"] < 0:
@@ -4666,6 +4694,8 @@ class Frontend:
                 elif trigger_kind in OPTION_KINDS: native = "OnSelectionChange"
             if not native or (page and event not in PAGE_EVENTS and native not in PAGE_EVENTS.values()):
                 fail("E_EVENT", ep, f"Unsupported event '{event}'")
+            if native == "OnItemLoad" and trigger_symbol.get("kind") != "repeater":
+                fail("E_EVENT_TARGET", ep, "OnItemLoad requires a Repeater")
             if native in PANEL_GESTURES.values() and trigger_symbol.get("kind") != "dynamic-panel":
                 fail("E_EVENT_TARGET", ep, "Swipe and drag events require a dynamic panel")
             if native in names:
