@@ -44,6 +44,6 @@ page #detail name="详情" device=iphone-17
 
 
 ## Use proved native behavior before inventing interactions
-- If the brief needs shared Kanban columns, query `prototype_recipe({ capability: "shared-repeater-views", includeSource: true })`. For other native requirements, list `nativeAuthoringOptions` from `prototype_recipe({})`.
+- If the brief needs shared Kanban columns, query `prototype_recipe({ capability: "shared-repeater-views", includeSource: true })`. Use `native-adaptive-switch` for a named view/Base switch and `native-repeater-itemload` for per-row rendering. List `nativeAuthoringOptions` from `prototype_recipe({})` for other needs.
 - Only reuse a native recipe marked `official-reference-passed` for the matching need. The proof covers the shipped example, not the new project. Do not quietly substitute `not-eligible` experiments.
 - After adapting a recipe, express the product's behavior checks using its actual widget IDs. Use `verify_prototype` with the official engine for a claim of native behavior; report source diagnosis, native assembly, and real player results separately. Do not add interactions the brief does not need.

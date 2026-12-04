@@ -692,7 +692,7 @@ export function authoringTools({ generate, sync, listTools }) {
         return previewPrototype({ ...input, source: resolveInWork(input.source), output: resolveInWork(input.output) }, runWorkflow);
       }, readOnly: false },
     { name: 'prototype_recipe', description: '按业务需求选择经过官方 Axure 播放器验证的原生做法，或查看 RP/1 范例（只读）。',
-      inputSchema: { type: 'object', properties: { recipe: { type: 'string', enum: recipes.map(r => r.id) },
+      inputSchema: { type: 'object', properties: { recipe: { type: 'string' },
         capability: { type: 'string' },
         includeSource: { type: 'boolean' } }, additionalProperties: false },
       handler: recipeCatalog, readOnly: true },

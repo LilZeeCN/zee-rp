@@ -4038,7 +4038,7 @@ export const sessionTools = [
             page: referenceProof?.arguments.page,
             steps: verifySteps ?? referenceProof?.arguments.steps ?? result.verifySteps,
             viewport: verifyViewport ?? referenceProof?.arguments.viewport,
-            virtualClock,
+            virtualClock: virtualClock ?? referenceProof?.arguments.virtualClock,
             compact: input.compact !== false,
             includeStoryboard,
             proofStoryboard: true,

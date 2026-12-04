@@ -1,0 +1,18 @@
+rp/1 target=9 name="中继器行事件探针" domain=mobile
+var $count: number = 0
+var $last: text = ""
+model Item id=id title=text
+dataset items model=Item
+  - id=A title="甲"
+  - id=B title="乙"
+page #probe name="行事件" canvas=[402,360]
+  box #root [402x360] layout=column padding=20 gap=10 fill=$bg
+    label #summary name="汇总" [fillxhug] "='行数=' + text(var.count) + ' 末行=' + var.last" fontSize=14
+    repeater #rep name="清单" [fillxhug] dataset=items rowHeight=44
+      +onItemLoad:
+        set $count = "=var.count + 1"
+        set $last = "=item.title"
+        set @row_title = "=item.title + '!'"
+      :template
+        box #row [fillxhug] layout=row padding=8 gap=8 fill=$surface radius=10
+          label #row_title [fillxhug] "=item.title" fontSize=13

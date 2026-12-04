@@ -99,6 +99,12 @@ try {
     assert(result.eventCoverage.declared > 0);
   });
   await check('authoring routes to a proved shared board and carries the official replay', async () => {
+    for (const capability of ['native-adaptive-switch', 'native-repeater-itemload']) {
+      const routed = await call('prototype_recipe', { capability, includeSource: true });
+      assert(routed.recipes[0].sourceText.includes('rp/1'));
+      assert.equal(routed.recipes[0].verify.arguments.viewport.width, 1400);
+      assert.equal(routed.recipes[0].verify.arguments.virtualClock, true);
+    }
     const refused = await call('prototype_recipe', { capability: 'typed-native-fcalls' });
     assert.equal(refused.nativeAuthoring.state, 'not-eligible');
     assert.deepEqual(refused.recipes, []);

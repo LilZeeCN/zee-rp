@@ -32,6 +32,44 @@ export const nativeAuthoringProfiles = [
     ],
   },
   {
+    capability: 'native-adaptive-switch',
+    title: '原生命名自适应视图切换',
+    appliesWhen: '用户需要手动从当前原型切到另一种屏幕布局，或回到 Base。',
+    state: 'official-reference-passed',
+    recipe: 'native-adaptive-switch',
+    file: 'examples/rp-language/native-adaptive-switch.rp1',
+    pages: ['probe'],
+    use: ['声明 adaptive-view，并用 set-adaptive-view 指定视图 ID 或 Base。'],
+    boundary: '验证的是显式切换和显式回到 Base，不承诺恢复自动断点模式。',
+    evidence: { engine: 'official', target: 9, scope: 'reference-fixture', stepsPassed: 5 },
+    viewport: { width: 1400, height: 900 }, virtualClock: true,
+    steps: [
+      { action: 'expect', target: 'probe/title', expect: { text: '自适应视图', width: 362 } },
+      click('probe/to_mobile'),
+      { action: 'expect', target: 'probe/title', expect: { width: 240 } },
+      click('probe/to_base'),
+      { action: 'expect', target: 'probe/title', expect: { width: 362 } },
+    ],
+  },
+  {
+    capability: 'native-repeater-itemload',
+    title: '中继器逐行加载回调',
+    appliesWhen: '新呈现的每一行需要读取自己的字段并更新行内展示。',
+    state: 'official-reference-passed',
+    recipe: 'native-repeater-itemload',
+    file: 'examples/rp-language/native-repeater-itemload.rp1',
+    pages: ['probe'],
+    use: ['把 onItemLoad 放在 repeater 上；使用 item.field 读取当前行。'],
+    boundary: '不要在行加载里修改触发它的共享数据集，以免递归刷新。',
+    evidence: { engine: 'official', target: 9, scope: 'reference-fixture', stepsPassed: 4 },
+    viewport: { width: 1400, height: 900 }, virtualClock: true,
+    steps: [
+      { action: 'expect', expect: { variable: 'count', equals: '2' } },
+      { action: 'expect', expect: { variable: 'last', equals: '乙' } },
+      expect('probe/rep[0]/row_title', '甲!'), expect('probe/rep[1]/row_title', '乙!'),
+    ],
+  },
+  {
     capability: 'typed-native-fcalls',
     title: 'Axure 新增类型判断函数',
     state: 'not-eligible',
@@ -65,7 +103,9 @@ export function nativeReferenceVerification(recipe, rp) {
   if (item?.state !== 'official-reference-passed') return null;
   return {
     tool: 'verify_prototype',
-    arguments: { rp, engine: 'official', page: item.pages[0], steps: item.steps },
+    arguments: { rp, engine: 'official', page: item.pages[0], steps: item.steps,
+      ...(item.viewport ? { viewport: item.viewport } : {}),
+      ...(item.virtualClock ? { virtualClock: true } : {}) },
   };
 }
 

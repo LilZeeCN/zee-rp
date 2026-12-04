@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from rp_language import compile_language
+from rp_language import LanguageError, ReferenceRuntime, compile_language
 from rp_schema import authoring_token_catalog, language_schema
 from rp_language_cli import read_source
 from rp_dsl import dsl_to_spec
@@ -72,6 +72,35 @@ class SourceContractTests(unittest.TestCase):
         self.assertFalse(validator.is_valid({**action, "state": "first"}))
         self.assertFalse(validator.is_valid({**action, "repeatSkipFirst": True}))
         self.assertFalse(validator.is_valid({**action, "mode": "current", "loop": True}))
+
+    def test_named_adaptive_view_action_resolves_id_and_base(self):
+        spec = read_source(ROOT / "examples/rp-language/native-adaptive-switch.rp1")
+        schema = language_schema()
+        Draft202012Validator(schema).validate(spec)
+        ir = compile_language(spec)[1]
+        actions = [a for p in ir["pages"] for i in p["interactions"]
+                   for e in i["events"] for c in e["cases"] for a in c["actions"]
+                   if a["type"] == "set-adaptive-view"]
+        self.assertEqual([a["view"] for a in actions], ["Compact 600", "base"])
+        validator = Draft202012Validator({"$ref": "#/$defs/action", "$defs": schema["$defs"]})
+        self.assertFalse(validator.is_valid({"type": "set-adaptive-view", "auto": True}))
+        missing = copy.deepcopy(spec)
+        missing["adaptiveViews"][0]["id"] = "unrelated"
+        with self.assertRaisesRegex(LanguageError, "Unknown or ambiguous adaptive view"):
+            compile_language(missing)
+
+    def test_repeater_item_load_runs_in_the_owning_row(self):
+        spec = read_source(ROOT / "examples/rp-language/native-repeater-itemload.rp1")
+        Draft202012Validator(language_schema()).validate(spec)
+        runtime = ReferenceRuntime(compile_language(spec))
+        state = runtime.snapshot()
+        self.assertEqual(state["variables"]["count"], 2)
+        self.assertEqual(state["variables"]["last"], "乙")
+        self.assertEqual(state["rowWidgets"]["rep"]["0"]["row_title"]["text"], "甲!")
+        self.assertEqual(state["rowWidgets"]["rep"]["1"]["row_title"]["text"], "乙!")
+        invalid = dsl_to_spec("rp/1 target=9\npage #page\n  button #bad [64x40] \"Bad\"\n    +onItemLoad [{\"type\":\"wait\",\"ms\":1}]")
+        with self.assertRaisesRegex(LanguageError, "OnItemLoad requires a Repeater"):
+            compile_language(invalid)
 
     def test_schema_and_compiler_acceptance(self):
         cases = [

@@ -95,4 +95,4 @@
 
 ## 规范动作
 
-`bring-to-front`、`close-current`、`data-add`、`data-clear-filter`、`data-clear-sort`、`data-delete`、`data-filter`、`data-page`、`data-sort`、`data-update`、`disable`、`enable`、`focus`、`hide`、`link`、`move`、`open-link`、`raise-event`、`rotate`、`scroll-to`、`send-to-back`、`set-check`、`set-image`、`set-opacity`、`set-option`、`set-panel-state`、`set-selected`、`set-size`、`set-text`、`set-variable`、`show`、`toggle`、`wait`
+`bring-to-front`、`close-current`、`data-add`、`data-clear-filter`、`data-clear-sort`、`data-delete`、`data-filter`、`data-page`、`data-sort`、`data-update`、`disable`、`enable`、`focus`、`hide`、`link`、`move`、`open-link`、`raise-event`、`rotate`、`scroll-to`、`send-to-back`、`set-adaptive-view`、`set-check`、`set-image`、`set-opacity`、`set-option`、`set-panel-state`、`set-selected`、`set-size`、`set-text`、`set-variable`、`show`、`toggle`、`wait`

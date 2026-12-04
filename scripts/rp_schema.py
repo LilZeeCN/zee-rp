@@ -116,7 +116,7 @@ def language_schema():
     common = {"id": ident, "name": text, "on": ref("events"), "font": nonempty, "when": ref("value"), "adaptive": adaptive,
               "goto": ident, "link": ident, "navigate": ident,
               "size": ref("sizePair"),
-              **{k: event_value for k, event in EVENT_SHORTHANDS.items() if event not in PANEL_GESTURES},
+              **{k: event_value for k, event in EVENT_SHORTHANDS.items() if event not in PANEL_GESTURES and event != "itemload"},
               **{k: ref("size") if k in {"w", "h"} else string_expr if k == "anchor" else ref("coordExpr") if k in {"x", "y", "right", "bottom"} else numeric for k in GEOMETRY}}
     defs["panelState"] = {
         "type": "object",
@@ -216,6 +216,8 @@ def language_schema():
         props = {**props, "visible": boolean_t, "hidden": boolean_t}
         if kind in {"dynamic-panel", "panel", "use"}:
             props.update({key: event_value for key, event in EVENT_SHORTHANDS.items() if event in PANEL_GESTURES})
+        if kind in {"repeater", "use"}:
+            props["onItemLoad"] = event_value
         props.update({alias: props[canonical] for alias, canonical in NODE_SOURCE_ALIASES.items() if canonical in props})
         standard = obj({"type": {"const": kind}, **props}, ["type", "id", *required])
         shorthand_props = {k: v for k, v in props.items() if k != "type"}
@@ -386,6 +388,8 @@ def language_schema():
             optional = {"window"}
         if kind == "raise-event":
             optional = {"event"}
+        if kind == "set-adaptive-view":
+            props["view"] = nonempty
         if kind == "scroll-to":
             props["direction"] = {"enum": ["horizontal", "vertical", "both"]}
             props["duration"] = {"type": "number", "minimum": 0}
