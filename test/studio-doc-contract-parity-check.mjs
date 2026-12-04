@@ -20,17 +20,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ACTIVE_DOC_PATHS = [
   'SKILL.md',
   'studio/authoring-help.mjs',
-  'docs/studio-ai-authoring.md',
-  'docs/studio-design-workflow.md',
-  'docs/studio-stages.md',
-  'docs/studio-node-capabilities.md',
-  'docs/studio-native-roundtrip.md',
-  'docs/architecture.md',
   'docs/gaps.md',
-  'docs/blind-test-t01-20261126.md',
-  'references/mcp-prototype.md',
-  'references/authoring-workflow.md',
-  'references/custom-styles.md',
+  'references/capabilities.md',
+  'references/rp-language.md',
 ];
 
 const BANNED_LEGACY_BARE_NAMES = [

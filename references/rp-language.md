@@ -2,7 +2,7 @@
 
 RP/1 用一份严格 JSON 源码描述页面、组件、数据、状态和交互，编译为可编辑的 Axure RP 9 工程。它有独立类型检查、稳定的逻辑身份、语义 IR、编辑器 Schema 和原生后端。旧版无 `language` 的 Spec 继续使用原入口。
 
-首次使用先读 [AI 生成速查](rp-ai-quickstart.md)，包含 Sugar、业务宏、正式工具和修改示例。本手册保留标准 AST 的详细契约。
+首次使用先读 [SKILL.md](../SKILL.md) 速查，本手册保留标准 AST 与缩进 `.rp1` 的详细契约。
 
 当前契约：`language: "rp/1"`，`target: 9`，`irVersion: 2`。语言标识保持兼容，IR 版本随编译器能力演进。RP/1 是本项目的语言，不是 Axure 官方产品。
 
@@ -65,7 +65,7 @@ node scripts/proto.mjs build-rp --plan ./bundle/compile-plan.json --out ./anothe
 
 ## 身份与引用
 
-页面至少声明 `id,root`；省略 name 时取 id。省略 canvas 时，声明 device 的页面采用对应屏幕尺寸，例如 iphone-17 为 402×874；没有 device 时 web/doc 默认 1440×900，其他领域默认 375×812。canvas 也接受 `[w,h]`，值为内容尺寸。设备外框和 `(20,20)` 装配偏移见 [手机布局速查](mobile-layout.md)。标准节点使用 `id,type`，Sugar 可用元件名键同时声明二者。标识符匹配 `[A-Za-z_][A-Za-z0-9_-]*`。
+页面至少声明 `id,root`；省略 name 时取 id。省略 canvas 时，声明 device 的页面采用对应屏幕尺寸，例如 iphone-17 为 402×874；没有 device 时 web/doc 默认 1440×900，其他领域默认 375×812。canvas 也接受 `[w,h]`，值为内容尺寸（设备外框带 `(20,20)` 装配偏移）。标准节点使用 `id,type`，Sugar 可用元件名键同时声明二者。标识符匹配 `[A-Za-z_][A-Za-z0-9_-]*`。
 
 普通布局容器不引入作用域。组件实例、编译期重复项、面板状态和运行期行模板分别引入作用域。`{"ref":"status"}` 从当前作用域逐级向外查找；完整路径例如 `{"ref":"home/editor/editing/field"}`。
 
@@ -255,17 +255,17 @@ node scripts/proto.mjs build-rp --plan ./bundle/compile-plan.json --out ./anothe
 
 ## 原生表单与状态样式
 
-`radio`、`checkbox`、`combobox`（别名 `droplist`）、`listbox` 已接入完整 RP/1 原生生成。`@radio` / `@checkbox` 读布尔勾选态，`@combobox` / `@listbox` 读首个选项文字。`set-check`、普通元件 `set-selected`、列表 `set-option` 分别修改对应状态。`styles` 支持 hover/selected/disabled/focused 原生样式。精确字段、例子与验证范围见 [原生表单](native-forms.md)。Studio 局部 RP/1 和任意 GUI 修改导回不据此扩展。
+`radio`、`checkbox`、`combobox`（别名 `droplist`）、`listbox` 已接入完整 RP/1 原生生成。`@radio` / `@checkbox` 读布尔勾选态，`@combobox` / `@listbox` 读首个选项文字。`set-check`、普通元件 `set-selected`、列表 `set-option` 分别修改对应状态。`styles` 支持 hover/selected/disabled/focused 原生样式。Studio 局部 RP/1 和任意 GUI 修改导回不据此扩展。
 
 ## 后端与验证范围
 
-大工程可对 `generate_prototype` / `revise_prototype` 传 `async:true`，再用 `jobs_get({id})` 读取进度。重建时 `phase` 会区分 `compile`、`assemble-pages`、`merge-pages`、`bind-interactions`、`validate-native`；`progress` 包含当前阶段的 `completed/total/updatedAt`。这是阶段内工作量，不能把某一阶段100%当成整个任务完成；最终看 `status` 与验证结果。
+大工程可对 `generate_prototype` / `revise_prototype` 传 `async:true`，再用 `jobs({action:"get", id})` 读取进度。重建时 `phase` 会区分 `compile`、`assemble-pages`、`merge-pages`、`bind-interactions`、`validate-native`；`progress` 包含当前阶段的 `completed/total/updatedAt`。这是阶段内工作量，不能把某一阶段100%当成整个任务完成；最终看 `status` 与验证结果。
 
 2026-11-03 写侧改用一次装配内的记录/页面/状态上下文缓存，全部交互绑定后按脏记录一次编码压缩并修正manifest偏移，保留完整三零、事件覆盖与基线。读取缓存不跨工程共享；失败的交互批次不能提交。独立编辑入口 `add_interaction` 的逐次事务语义保留。
 
 RP/1 默认 `native`；旧 Spec 默认 `gui`，可用 `--backend native|gui` 显式选择。原生路径直接构造 Layer、VectorShape、RichTextBlock 和内嵌 ImageBox，递归装配面板、原生 TextBox 和 Repeater，然后写入事件。
 
-生成依赖 Node、Python/Pillow、字体、本机 RP 9 空白模板；面板、输入和 Repeater 按需使用 RP 9 安装资源。生成不需要运行 Axure、剪贴板、Swift 或 Stage 缓存；真实预览和原生编辑仍使用 Axure。原生图形不是通用 Axvg 导入器，任意自定义路径、效果、渐变和不等角圆角仍受对应后端限制。节点 `rotation`（度）已支持；TextBox 使用原生加载旋转动作，详见 [输入框旋转](native-forms.md#输入框旋转)。
+生成依赖 Node、Python/Pillow、字体、本机 RP 9 空白模板；面板、输入和 Repeater 按需使用 RP 9 安装资源。生成不需要运行 Axure、剪贴板、Swift 或 Stage 缓存；真实预览和原生编辑仍使用 Axure。原生图形不是通用 Axvg 导入器，任意自定义路径、效果、渐变和不等角圆角仍受对应后端限制。节点 `rotation`（度）已支持；TextBox 使用原生加载旋转动作。
 
 ```sh
 npm run test:language
@@ -331,7 +331,7 @@ RP/1 支持在顶层或 `product` 内声明通用产品语义核心（由 [`rp_p
 
 - `entities`：声明业务实体字段（支持领域类型與 `ref<Entity>` 外键）、主键 `key`、状态字段 `statusField` 及初始行 `rows`。
 - `computed`：声明响应式派生聚合与公式变量，如 `{"op":"sum"|"count","dataset":"...","field":"=item.price * item.qty","where":"..."}` 或表达式公式，当底层 Repeater 发生 `data-add/update/delete` 或关联变量变更时自动按拓扑序重算并刷新绑定视图。
-- `statecharts`：声明有限状态机（`initial`、`states`、`transitions: [{from, to, on, guard}]`），编译时校验声明形状、初始状态及 from/to 状态引用，并保留到 IR 的 statecharts 元数据。默认只记录定义；带 `bind` 的顶层状态图会生成原生点击 Case、状态值和跨页跳转，并输出可运行的验证路径。详见[测验与审核流程](../examples/bound-flows/README.md)。不声称自动检查任意状态不变量。
+- `statecharts`：声明有限状态机（`initial`、`states`、`transitions: [{from, to, on, guard}]`），编译时校验声明形状、初始状态及 from/to 状态引用，并保留到 IR 的 statecharts 元数据。默认只记录定义；带 `bind` 的顶层状态图会生成原生点击 Case、状态值和跨页跳转，并输出可运行的验证路径（示例见 `examples/bound-flows/`）。不声称自动检查任意状态不变量。
 - `transactions`：声明多步原子事务（`guard`、`errorTarget`、`errorMessage`、`steps`、`onSuccess`），自动展开为带前置守卫拦截与原子回滚保护的 Case 动作链。
 - `invariants`：声明形式化业务不变量（如 `var.total_credits <= 18` 或守恒律），在 `explore` / `verify_invariants` 状态空间搜索中对每个可达状态自动证明。
 - `views` 与多端外壳 `shell`：支持 `list, detail, form, wizard, master-detail, kanban, shuttle, cart` 视图及 `--shell mobile-stack | tablet-split | web-console` 一份源码三端自适应编译。

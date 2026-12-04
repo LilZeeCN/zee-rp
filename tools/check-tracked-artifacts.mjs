@@ -10,6 +10,8 @@ const ALLOWED_FONTS = new Set(['test/fixtures/fonts/studio-test-sans.ttf']);
 const BINARY_RE = /\.(?:rp|rplib|dll|exe|dylib|so|node)$/i;
 const FONT_RE = /\.(?:ttf|otf|woff2?)$/i;
 const SECRET_OR_CACHE_RE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|__pycache__\/|node_modules\/|\.DS_Store)$|\.(?:pem|key|p12|sqlite|db)$/i;
+const TEMP_BUILD_RE = /(?:^|\/)\.tmp-[^/]+(?:\/|$)|(?:^|\/)(?:compile-plan|audit-report|language-ir)\.json$|\.axvg\.json$/i;
+const ALLOWED_AXVG_PREFIXES = ['assets/', 'examples/', 'test/fixtures/'];
 
 function listRepoFiles() {
   if (existsSync(join(ROOT, '.git'))) {
@@ -38,6 +40,9 @@ for (const rel of files) {
   else if (BINARY_RE.test(rel)) violations.push(`Forbidden native/Axure binary artifact: ${rel}`);
   else if (FONT_RE.test(rel) && !ALLOWED_FONTS.has(rel)) violations.push(`Unapproved font file: ${rel}`);
   else if (SECRET_OR_CACHE_RE.test(rel)) violations.push(`Forbidden secret/cache file: ${rel}`);
+  else if (TEMP_BUILD_RE.test(rel) && !ALLOWED_AXVG_PREFIXES.some(p => rel.startsWith(p))) {
+    violations.push(`Forbidden temporary compile/build artifact: ${rel}`);
+  }
 }
 
 if (violations.length) {

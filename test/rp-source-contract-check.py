@@ -34,7 +34,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_complete_documented_sources_compile(self):
         checked = 0
-        for relative in ("SKILL.md", "references/rp-language.md", "references/native-composition.md"):
+        for relative in ("SKILL.md", "references/rp-language.md"):
             doc = (ROOT / relative).read_text(encoding="utf-8")
             for match in re.finditer(r"^```[^\n]*\n(.*?)^```\s*$", doc, re.M | re.S):
                 body = match[1].strip()

@@ -33,8 +33,6 @@ Studio is a free canvas for people and agents. Let AI build the first draft, the
 **You refine.** Double-click text, Shift-drag a marquee, hold Option / Alt to measure, undo and redo.<br>
 **Verify together.** Inspect real screenshots and exercise interactions before delivery.
 
-[Studio workflow](docs/studio-design-workflow.md)　↗　[AI authoring](docs/studio-ai-authoring.md)
-
 <br>
 
 <a id="rp1"></a>
@@ -58,7 +56,7 @@ page #notes name="Journal" device=iphone-17-pro
 
 Grow a page into a complete flow, revise with `revise_prototype`, and merge supported native edits back into source.
 
-[RP/1 reference](references/rp-language.md)　↗　[Examples](examples/authoring/mobile-cards.rp1)　↗　[Native roundtrip](docs/studio-native-roundtrip.md)
+[RP/1 reference](references/rp-language.md)　↗　[Examples](examples/authoring/mobile-cards.rp1)
 
 <br>
 
@@ -74,7 +72,7 @@ Generate a native **`.rp`** and continue editing supported text, controls and la
 | **The browser** | Drag/swipe/timer previews; run cross-platform Chrome verification without Axure via `verify_prototype(engine:"studio-html")` |
 | **HTML / URL / Image** | Pass local `.html`, `http(s)://` URLs or UI screenshots to `studio_open_project` / `generate_prototype` / `generate_from_image` |
 
-[Native export and sync](docs/studio-native-roundtrip.md)　↗　[HTML / URL import](references/html-workflow.md)　↗　[Code export](docs/studio-code-export.md)　↗　[Blind test report](docs/blind-test-t01-20261126.md)　↗　[Gaps ledger](docs/gaps.md)　↗　[40-second workflow animation](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
+[Capabilities](references/capabilities.md)　↗　[Gaps ledger](docs/gaps.md)　↗　[40-second workflow animation](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
 
 <br>
 
@@ -203,7 +201,7 @@ Agents start with `studio_describe({"topic":"workflow"})`. Use `sourcePath` in `
 
 Native generation targets RP9; file tools handle RP9 / RP11 by version. Host evidence mainly covers macOS + Axure RP9. Some effects use embedded raster assets; fonts and previews depend on the host. Fractional-zoom sharpness and very large single boards remain bounded.
 
-Structure, browser behavior and Axure save/reopen are separate checks. [Capabilities](references/capabilities.md) · [Acceptance layers](docs/studio-acceptance.md) · [Troubleshooting](references/troubleshooting.md)
+Structure, browser behavior and Axure save/reopen are separate checks. [Capabilities](references/capabilities.md) · [Versioned capabilities](references/versioned-capabilities.md)
 
 </details>
 
@@ -211,6 +209,6 @@ Structure, browser behavior and Axure save/reopen are separate checks. [Capabili
 
 ---
 
-[Agent Skill](SKILL.md)　/　[Contributing](CONTRIBUTING.md)　/　[Changelog](CHANGELOG.md)　/　[MIT License](LICENSE)
+[Agent Skill](SKILL.md)　/　[Contributing](CONTRIBUTING.md)　/　[MIT License](LICENSE)
 
 <sub>Independently built by LilZee · Unaffiliated with Axure · Third-party photography retains its own credits and licenses</sub>

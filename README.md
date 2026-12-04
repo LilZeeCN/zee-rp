@@ -33,8 +33,6 @@ Studio 是一块 AI 和人都能编辑的自由画布。让 Agent 搭好第一�
 **人来精修。** 双击改字、Shift 框选、Option / Alt 悬停测距，撤销重做。<br>
 **一起验证。** 查看真实截图、运行交互场景，再交付原型。
 
-[画室工作流](docs/studio-design-workflow.md)　↗　[AI 创作指南](docs/studio-ai-authoring.md)
-
 <br>
 
 <a id="rp1"></a>
@@ -58,7 +56,7 @@ page #notes name="手记" device=iphone-17-pro
 
 从一个页面到完整流程，`revise_prototype` 继续改稿；已有原生修改也能在支持范围内合并回源码。
 
-[RP/1 手册](references/rp-language.md)　↗　[完整示例](examples/authoring/mobile-cards.rp1)　↗　[原生往返](docs/studio-native-roundtrip.md)
+[RP/1 手册](references/rp-language.md)　↗　[完整示例](examples/authoring/mobile-cards.rp1)
 
 <br>
 
@@ -74,7 +72,7 @@ page #notes name="手记" device=iphone-17-pro
 | **浏览器** | 运行拖拽/滑动/定时切态预览；免装 Axure 即可用 `verify_prototype(engine:"studio-html")` 真机验收 |
 | **网页 / 截图** | 直接传本地 `.html` 或 `http(s)://` URL 给 `studio_open_project` / `generate_prototype`，一步提取排版与表单进画布 |
 
-[原生导出与回填](docs/studio-native-roundtrip.md)　↗　[HTML / URL 导入](references/html-workflow.md)　↗　[代码导出](docs/studio-code-export.md)　↗　[盲测实录](docs/blind-test-t01-20261126.md)　↗　[缺口台账](docs/gaps.md)　↗　[40 秒流程动画](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
+[能力范围](references/capabilities.md)　↗　[缺口台账](docs/gaps.md)　↗　[40 秒流程动画](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
 
 <br>
 
@@ -86,7 +84,7 @@ page #notes name="手记" device=iphone-17-pro
 
 ### 已有原型哪里不对？直接点给 AI 看
 
-用 `zee-rp preview-issue record <文件.rp>` 打开本地 Axure 官方预览，录下点击路径、写一句问题，再复制给 AI。也能把同一段操作重放在改稿副本上。[录制与回放指南](docs/preview-issue.md) · [复用、局部改稿与对照](docs/native-edit-workflow.md)
+用 `zee-rp preview-issue record <文件.rp>` 打开本地 Axure 官方预览，录下点击路径、写一句问题，再复制给 AI。也能把同一段操作重放在改稿副本上。
 
 ### 一条命令安装（直接来自 GitHub）
 
@@ -207,7 +205,7 @@ Agent 从 `studio_describe({"topic":"workflow"})` 开始。导入已有 RP/1 可
 
 原生生成当前以 RP9 为目标，RP9 / RP11 文件工具按版本处理。宿主证据主要来自 macOS + Axure RP9；部分效果采用嵌入位图，字体和预览可能受宿主影响。任意小数缩放清晰度、单画板海量节点仍有边界。
 
-结构检查、浏览器行为与 Axure 保存重开分别验证。[能力范围](references/capabilities.md) · [验收层级](docs/studio-acceptance.md) · [故障排查](references/troubleshooting.md)
+结构检查、浏览器行为与 Axure 保存重开分别验证。[能力范围](references/capabilities.md) · [版本词表](references/versioned-capabilities.md)
 
 </details>
 
@@ -215,6 +213,6 @@ Agent 从 `studio_describe({"topic":"workflow"})` 开始。导入已有 RP/1 可
 
 ---
 
-[Agent Skill](SKILL.md)　/　[贡献指南](CONTRIBUTING.md)　/　[变更记录](CHANGELOG.md)　/　[MIT License](LICENSE)
+[Agent Skill](SKILL.md)　/　[贡献指南](CONTRIBUTING.md)　/　[MIT License](LICENSE)
 
 <sub>由 LilZee 独立开发 · 与 Axure 无隶属关系 · 第三方案例照片按各自许可与署名使用</sub>
