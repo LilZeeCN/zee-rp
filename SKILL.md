@@ -41,3 +41,9 @@ page #detail name="详情" device=iphone-17
   - Compile & build `.rp`: `node scripts/proto.mjs generate --spec <file.rp1> --out-dir <dir> --out-rp <out.rp>` (or `node scripts/proto.mjs check --spec <file.rp1>`).
   - Structural verify: `node scripts/rp-read.mjs <out.rp> --json` (must report `problems: 0`, `danglingRefs: 0`).
   - Self-discover syntax/functions: `python3 scripts/rp_workflow.py` (`capabilities` / `diagnose`) or `python3 scripts/rp_language_cli.py --help`.
+
+
+## Use proved native behavior before inventing interactions
+- If the brief needs shared Kanban columns, query `prototype_recipe({ capability: "shared-repeater-views", includeSource: true })`. For other native requirements, list `nativeAuthoringOptions` from `prototype_recipe({})`.
+- Only reuse a native recipe marked `official-reference-passed` for the matching need. The proof covers the shipped example, not the new project. Do not quietly substitute `not-eligible` experiments.
+- After adapting a recipe, express the product's behavior checks using its actual widget IDs. Use `verify_prototype` with the official engine for a claim of native behavior; report source diagnosis, native assembly, and real player results separately. Do not add interactions the brief does not need.

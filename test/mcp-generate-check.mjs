@@ -98,11 +98,20 @@ try {
     assert.equal(result.eventCoverage.declared, result.eventCoverage.materialized);
     assert(result.eventCoverage.declared > 0);
   });
-  await check('shared board builds four native projections from one dataset', async () => {
-    const rp1 = readFileSync(join(root, 'test/fixtures/rp1-shared-board.rp1'), 'utf8');
+  await check('authoring routes to a proved shared board and carries the official replay', async () => {
+    const refused = await call('prototype_recipe', { capability: 'typed-native-fcalls' });
+    assert.equal(refused.nativeAuthoring.state, 'not-eligible');
+    assert.deepEqual(refused.recipes, []);
+    const catalog = await call('prototype_recipe', { capability: 'shared-repeater-views', includeSource: true });
+    assert.equal(catalog.nativeAuthoring.evidence.scope, 'reference-fixture');
+    assert.match(catalog.recipes[0].sourceText, /dataset tasks model=Task shared=true/);
+    assert.equal(catalog.recipes[0].verify.arguments.engine, 'official');
     const result = await call('generate_prototype', {
-      rp1, output: join(work, 'shared-board.rp'), nativeHandoff: 'strict', noCache: true, compact: false,
+      recipe: catalog.recipes[0].id, output: join(work, 'shared-board.rp'), nativeHandoff: 'strict', noCache: true, compact: false,
     });
+    assert.equal(result.nativeAcceptance.status, 'not-run');
+    assert.equal(result.nativeAcceptance.nextAction.arguments.rp, result.output);
+    assert.deepEqual(result.nativeAcceptance.nextAction.arguments.steps, catalog.recipes[0].verify.arguments.steps);
     assert.equal(result.status, 'completed', JSON.stringify(result));
     assert.equal(result.editorHandoff.status, 'passed');
     const assetDir = result.output.replace(/\.rp$/, '.assets');

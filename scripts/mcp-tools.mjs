@@ -1,3 +1,4 @@
+import { nativeReferenceVerification } from './native-authoring-profiles.mjs';
 import { validateInput } from '../studio/schema-validation.mjs';
 export { validateInput } from '../studio/schema-validation.mjs';
 import { spawnSync } from 'node:child_process';
@@ -3893,6 +3894,10 @@ export const sessionTools = [
     handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
       const rawHtmlCandidate = input.source ?? input.sourcePath;
       const htmlMode = isHtmlInput(rawHtmlCandidate);
+      const referenceProof = nativeReferenceVerification(input.recipe, input.output);
+      const addNativeAcceptance = result => referenceProof && result.status === 'completed'
+        ? { ...result, nativeAcceptance: { status: 'not-run', scope: 'this-artifact',
+          nextAction: nativeReferenceVerification(input.recipe, result.output) } } : result;
       if (!verify && !htmlMode) {
         const finish = result => {
           if (result.status !== 'completed') return result;
@@ -3910,7 +3915,8 @@ export const sessionTools = [
               result.previewImage = 'use-preview-paths';
             }
           }
-          return images.length ? { ...result, mcpImages: images } : result;
+          const withProof = addNativeAcceptance(result);
+          return images.length ? { ...withProof, mcpImages: images } : withProof;
         };
         const args = { ...input, verifySteps };
         if (compiler && input.verifyMode === 'fast' && input.spec && typeof input.spec === 'object'
@@ -4028,9 +4034,10 @@ export const sessionTools = [
             source: result.source ?? genInput.source ?? genInput.sourcePath,
             cwd: input.cwd,
             projectDir: input.projectDir,
-            engine: verifyEngine ?? result.interactionEngine,
-            steps: verifySteps ?? result.verifySteps,
-            viewport: verifyViewport,
+            engine: verifyEngine ?? referenceProof?.arguments.engine ?? result.interactionEngine,
+            page: referenceProof?.arguments.page,
+            steps: verifySteps ?? referenceProof?.arguments.steps ?? result.verifySteps,
+            viewport: verifyViewport ?? referenceProof?.arguments.viewport,
             virtualClock,
             compact: input.compact !== false,
             includeStoryboard,
@@ -4214,7 +4221,7 @@ export const sessionTools = [
   },
   {
     name: 'rp_command',
-    description: '受控底层原生命令入口（折叠全部注册表 CLI 命令）：action="describe" 查用法与 schema；action="run" 执行（自动接续活动会话）；add-interaction 支持 action="preflight"。',
+    description: '查用法或运行已注册的原生命令；add-interaction 支持预检。',
     inputSchema: {
       type: 'object',
       properties: {

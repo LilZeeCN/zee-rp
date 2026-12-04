@@ -37,6 +37,8 @@ const RECIPE_DIR = join(ROOT, 'examples/authoring');
 const ASSEMBLY_BRIDGE = 'tools/native-assembly/bridge.mjs';
 const ASSEMBLY_WORKER = 'tools/native-assembly/Worker.cs';
 import { acquireOutputLock } from './file-lock.mjs';
+import { findNativeAuthoringProfile, nativeAuthoringProfiles, nativeReferenceVerification,
+  publicNativeAuthoringProfile } from './native-authoring-profiles.mjs';
 
 const invoke = promisify(execFile);
 
@@ -114,6 +116,7 @@ export const packageVersion = JSON.parse(readFileSync(join(ROOT, 'package.json')
 function implementation() {
   const sourceDirs = ['scripts', 'bin', 'studio', 'examples/authoring'];
   const files = ['package.json', 'references/rp-language.schema.json', ...sourceDirs.flatMap(listImplementationFiles),
+    ...nativeAuthoringProfiles.filter(item => item.state === 'official-reference-passed').map(item => item.file),
     ...['scripts/surface-capabilities.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
       'examples/rp-language/native-gestures.rp1', 'examples/rp-language/carousel-slider-captcha.rp1'].filter(path => existsSync(join(ROOT, path)))];
   const packsRoot = join(ROOT, 'examples/studio/reference-packs');
@@ -134,6 +137,10 @@ const loadedFiles = implementation();
 const loadedFingerprint = digest(JSON.stringify(loadedFiles));
 
 export const recipes = [
+  ...nativeAuthoringProfiles.filter(item => item.state === 'official-reference-passed').map(item => ({
+    id: item.recipe, name: item.title, file: `../../${item.file}`, pages: item.pages,
+    scenario: item.appliesWhen, customize: item.use, capability: item.capability,
+  })),
   { id: 'podcast-quality-desk', name: '播客质检与稳定的交班视图', file: '../composition/podcast-quality-desk.json',
     pages: ['home', 'review', 'audioForm', 'captionsForm', 'passDone', 'audioDone', 'captionsDone', 'coffee', 'shift'],
     scenario: '找今日排期 → 根据结果进入单行时间点或多行字幕 → 交班保持跟进记录位置',
@@ -231,10 +238,19 @@ export function readNativeInteractionSource(source) {
   return { path, items: data.items ?? [], program: data.program, programs: data.programs, steps: data.steps };
 }
 
-export function recipeCatalog({ recipe, includeSource = false } = {}) {
-  const selection = recipe ? recipes.filter(r => r.id === recipe) : recipes;
-  if (!selection.length) recipeSource(recipe);
-  return { status: 'completed', recipes: selection.map(r => ({ ...r, source: recipeSource(r.id),
+export function recipeCatalog({ recipe, capability, includeSource = false } = {}) {
+  if (recipe && capability) throw Object.assign(new Error('请用 recipe 或 capability 查询，不要同时传两者。'), { code: 'E_RECIPE_INPUT' });
+  const choice = capability ? findNativeAuthoringProfile({ capability }) : null;
+  if (capability && !choice) throw Object.assign(new Error(`未知需求 ${capability}`), { code: 'E_RECIPE' });
+  if (choice?.state === 'not-eligible')
+    return { status: 'completed', nativeAuthoring: publicNativeAuthoringProfile(choice), recipes: [] };
+  const selectedRecipe = recipe ?? choice?.recipe;
+  const selection = selectedRecipe ? recipes.filter(r => r.id === selectedRecipe) : recipes;
+  if (!selection.length) recipeSource(selectedRecipe);
+  return { status: 'completed',
+    ...(choice ? { nativeAuthoring: publicNativeAuthoringProfile(choice) }
+      : !recipe ? { nativeAuthoringOptions: nativeAuthoringProfiles.map(publicNativeAuthoringProfile) } : {}),
+    recipes: selection.map(r => ({ ...r, source: recipeSource(r.id),
     ...(includeSource ? { sourceText: readFileSync(recipeSource(r.id), 'utf8') } : {}),
     ...(r.nativeInteractions ? {
       interactionSource: `${recipeSource(r.id)}.interactions.json`,
@@ -242,13 +258,15 @@ export function recipeCatalog({ recipe, includeSource = false } = {}) {
       verify: { tool: 'verify_prototype', arguments: { rp: `${r.id}.rp`, engine: 'official',
         steps: readNativeInteractionSource(recipeSource(r.id)).steps } },
     } : {}),
+    ...(r.capability ? { nativeAuthoring: publicNativeAuthoringProfile(findNativeAuthoringProfile({ capability: r.capability })),
+      verify: nativeReferenceVerification(r.id, `${r.id}.rp`) } : {}),
     generate: { tool: 'generate_prototype', arguments: { recipe: r.id, output: `${r.id}.rp` } },
   })), cheatsheet: AUTHORING_CHEATSHEET, tokens: AUTHORING_TOKENS, gotchas: AUTHORING_GOTCHAS,
   workflow: ['选范例或提交 RP/1 源码（善用 [fillxhug]、stat-row、list-item、card 简写与顶层 tab-bar）',
     '复杂交互可通过 program 编写条件、循环及可复用过程，先查看 native-calculator 范例',
     '调用 generate_prototype 一次生成并直接查看 contactSheet / statesSheet 拼图',
     '使用 revise_prototype 按逻辑 ID 改属性或增删改节点（支持直接传 .rp1 片段）',
-    '需要官方 HTML 时，把生成结果的 output 作为 export_prototype.rp；用真实浏览器验收交互'], guide: join(ROOT, 'references/authoring-workflow.md') };
+    '需要官方 HTML 时，把生成结果的 output 作为 export_prototype.rp；用真实浏览器验收交互'], guide: join(ROOT, 'references/rp-language.md') };
 }
 
 export function runWorkflow(command, source, extra = {}) {
@@ -283,6 +301,7 @@ export function runtimeInfo(toolList) {
         calculator: { tool: 'prototype_recipe', arguments: { recipe: 'native-calculator', includeSource: true } },
         listDetail: { tool: 'prototype_recipe', arguments: { recipe: 'list-detail', includeSource: true } },
         stepForm: { tool: 'prototype_recipe', arguments: { recipe: 'step-form', includeSource: true } },
+        nativeAuthoring: { tool: 'prototype_recipe', arguments: { capability: 'shared-repeater-views', includeSource: true } },
         studioCanvas: { tool: 'studio_describe', arguments: { topic: 'workflow' } },
       },
       hardBoundaries: [
@@ -653,7 +672,7 @@ export function authoringTools({ generate, sync, listTools }) {
         steps: { type: 'array', minItems: 0, maxItems: 120, description: '验收步骤（≤120）', items: compactVerifyStepSchema },
       }, additionalProperties: false },
       handler: input => verifyOfficialPreview({ compact: true, ...input }, { runWorkflow, exportHtml: exportPrototype }), readOnly: false },
-    { name: 'preview_prototype', description: '在 ego lite 空间验证真实 Axure 预览（优先使用 export_prototype + verify_prototype 做无头 Chrome 验收）。',
+    { name: 'preview_prototype', description: '在 ego lite 空间验证真实 Axure 预览。',
       inputSchema: { type: 'object', properties: {
         source: { type: 'string' }, output: { type: 'string' },
         cwd: { type: 'string' },
@@ -672,8 +691,10 @@ export function authoringTools({ generate, sync, listTools }) {
         const { previewPrototype } = await import('./preview-runtime.mjs');
         return previewPrototype({ ...input, source: resolveInWork(input.source), output: resolveInWork(input.output) }, runWorkflow);
       }, readOnly: false },
-    { name: 'prototype_recipe', description: '查看 RP/1 创作范例与语法速查表（只读）。',
-      inputSchema: { type: 'object', properties: { recipe: { type: 'string', enum: recipes.map(r => r.id) }, includeSource: { type: 'boolean' } }, additionalProperties: false },
+    { name: 'prototype_recipe', description: '按业务需求选择经过官方 Axure 播放器验证的原生做法，或查看 RP/1 范例（只读）。',
+      inputSchema: { type: 'object', properties: { recipe: { type: 'string', enum: recipes.map(r => r.id) },
+        capability: { type: 'string' },
+        includeSource: { type: 'boolean' } }, additionalProperties: false },
       handler: recipeCatalog, readOnly: true },
     { name: 'diagnose_prototype', description: '静态体检 RP/1（全量错误收集）、查编译器能力矩阵、批量探针求值、追踪绑定和审阅图片分层。',
       inputSchema: { type: 'object', properties: {
