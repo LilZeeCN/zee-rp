@@ -507,7 +507,7 @@ function normalizeDslShorthand(node) {
   return copy;
 }
 
-function attachProjectTabs(root, config, activePage) {
+function attachProjectTabs(root, config, activePage, canvas) {
   if (!root || !config || !Array.isArray(config.items ?? config.tabs)) return root;
   const items = (config.items ?? config.tabs).map((item, index) => {
     const tab = typeof item === 'string' ? { id: item, label: item } : structuredClone(item);
@@ -515,18 +515,39 @@ function attachProjectTabs(root, config, activePage) {
     const id = String(tab.id || page || ('tab_' + (index + 1)));
     return { ...tab, id: id.startsWith('tab_') ? id : 'tab_' + id, page, active: tab.active ?? page === activePage };
   });
-  const bar = { ...config, type: 'tab-bar', id: activePage + '_tabs', items };
+  const bar = { ...config, type: 'tab-bar', id: activePage + '_' + (config.id || 'tabs'), h: config.h ?? 56, items };
   delete bar.active;
+  const anchored = typeof bar.h === 'number' && bar.h > 0
+    && !['y', 'bottom', 'flex'].some(key => Object.hasOwn(config, key));
+  const idTaken = (node, id) => node?.id === id || node?.children?.some(child => idTaken(child, id));
+  const spareId = (node, suffix) => {
+    let id = bar.id + suffix;
+    while (idTaken(node, id)) id += '_root';
+    return id;
+  };
   const attach = node => {
     if (node.type === 'phone-shell') {
       if (node.tabBar !== false && !node.tabBar && !node.children?.some(child => child.type === 'tab-bar')) {
-        node.children = [...(node.children ?? node.body ?? []), bar];
+        const body = Array.isArray(node.body) ? node.body : node.body && typeof node.body === 'object' ? [node.body] : [];
+        const children = [...body, ...(node.children ?? [])];
+        node.children = anchored
+          ? [{ type: 'box', id: spareId(node, '_body'), layout: 'column', w: 'fill', h: 'fill', flex: 1, gap: node.gap ?? 12, overflow: 'auto', children }, bar]
+          : [...children, bar];
       }
       return true;
     }
     return node.children?.some(attach) ?? false;
   };
-  if (!attach(root) && Array.isArray(root.children) && !root.children.some(child => child.type === 'tab-bar')) root.children.push(bar);
+  if (attach(root) || !Array.isArray(root.children) || root.children.some(child => child.type === 'tab-bar')) return root;
+  if (anchored && Number.isFinite(canvas?.w) && Number.isFinite(canvas?.h) && bar.h < canvas.h) {
+    const available = canvas.h - bar.h;
+    const h = Number.isFinite(root.h) ? Math.min(root.h, available) : available;
+    return {
+      type: 'box', id: spareId(root, '_viewport'), layout: 'stack', w: canvas.w, h: canvas.h, padding: 0,
+      children: [{ ...root, h, overflow: root.overflow ?? 'auto' }, { ...bar, bottom: 0 }],
+    };
+  }
+  root.children.push(bar);
   return root;
 }
 
@@ -538,10 +559,16 @@ export function normalizeSpecShorthand(spec) {
       if (!page || typeof page !== 'object') return page;
       const root = normalizeDslShorthand(page.root);
       const tabs = Array.isArray(out.tabBar) ? { items: out.tabBar } : out.tabBar;
-      const next = { ...page, root: page.tabBar === false ? root : attachProjectTabs(root, tabs, page.id) };
+      const next = { ...page };
       if (Array.isArray(next.canvas) && next.canvas.length === 2) {
         next.canvas = { w: Number(next.canvas[0]), h: Number(next.canvas[1]) };
       }
+      const domain = next.domain ?? out.domain ?? 'mobile';
+      const device = next.device ?? out.device;
+      const canvas = next.canvas ?? DEVICE_PRESETS[device]
+        ?? (domain === 'web' || domain === 'doc' ? { w: 1440, h: 900 } : { w: 375, h: 812 });
+      next.root = page.tabBar === false ? root : attachProjectTabs(root, tabs, page.id, canvas);
+      if (next.root !== root && !next.canvas) next.canvas = { w: canvas.w, h: canvas.h };
       return next;
     });
   }

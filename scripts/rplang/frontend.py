@@ -501,7 +501,39 @@ class Frontend:
                             if isinstance(r_node.get("children"), list) and not any(
                                 isinstance(c, dict) and (c.get("type") == "tab-bar" or "tab-bar" in c) for c in r_node["children"]
                             ):
-                                r_node["children"].append({"type": "tab-bar", **tb_cfg})
+                                bar = {"type": "tab-bar", **tb_cfg}
+                                canvas = page.get("canvas")
+                                bar_height = bar.get("h", 56)
+                                if (isinstance(canvas, dict)
+                                        and all(isinstance(canvas.get(k), (int, float)) for k in ("w", "h"))
+                                        and isinstance(bar_height, (int, float)) and 0 < bar_height < canvas["h"]
+                                        and not any(k in bar for k in ("y", "bottom", "flex"))):
+                                    # The generated navigation belongs to the canvas, not to the content flow.
+                                    free_height = canvas["h"] - bar_height
+                                    original_height = r_node.get("h")
+                                    if original_height in (None, "hug", "fill", "auto") or (
+                                            isinstance(original_height, (int, float)) and original_height > free_height):
+                                        r_node["h"] = free_height
+                                    def declared_ids(node):
+                                        if not isinstance(node, dict):
+                                            return set()
+                                        here = {node[k] for k in ("id", *SHORTHAND_NODE_KINDS)
+                                                if isinstance(node.get(k), str)}
+                                        for child in node.get("children") or []:
+                                            here.update(declared_ids(child))
+                                        return here
+                                    taken = declared_ids(r_node)
+                                    viewport_id = f"{bar['id']}_viewport"
+                                    while viewport_id in taken:
+                                        viewport_id += "_root"
+                                    page["root"] = {
+                                        "type": "box", "id": viewport_id, "layout": "stack",
+                                        "w": canvas["w"], "h": canvas["h"], "padding": 0,
+                                        "children": [r_node, {**bar, "h": bar_height, "bottom": 0}],
+                                    }
+                                else:
+                                    # Do not reinterpret a custom positioning override or malformed geometry.
+                                    r_node["children"].append(bar)
             # P0-1: Desugar top-level and page-level `views` into runtime selection bindings
             def _collect_node_ids(node, out_set):
                 if not isinstance(node, dict):

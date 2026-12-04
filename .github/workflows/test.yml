@@ -35,6 +35,7 @@ jobs:
           CHROME_BIN: /usr/bin/google-chrome
       - run: npm run test:studio-parity
       - run: npm run test:native-edit-workflow
+      - run: npm run test:project-tabs
       - run: npm run test:layers
       - run: npm run test:studio-editing
         env:

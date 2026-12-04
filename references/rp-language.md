@@ -101,6 +101,8 @@ node scripts/proto.mjs build-rp --plan ./bundle/compile-plan.json --out ./anothe
 | `dynamic-panel` | `states:[{id,root}]` |
 | `repeater` | `dataset,key,template,rowHeight,rowGap,pageSize` |
 
+**全局底导航：** 顶层 `tabBar` 自动注入到没有自定义标签栏的页面时，普通页面按画板底边放置标签栏，并从内容区域预留标签栏高度。同尺寸的空态、短页和长页不会因为内容多少产生不同的导航纵坐标。Studio 和原生 RP 文件都按画板坐标放置标签栏；这不等于在不同浏览器窗口高度下固定到视口。原生试稿开启严格检查时，内容超过预留区会被拦下，较长页面建议拆页。页面 `tabBar:false` 和显式编排的局部 `tab-bar` 仍由作者控制。
+
 布局为 `row,column,stack,grid`。颜色是已知 `$token` 或 `#RRGGBB`。输入初值为 `value`，不承诺原生 placeholder。运行期文本绑定默认填充可用宽度；初始内容由初值求出，避免空表达式挤成极窄控件。运行期内容变长不会重新运行离线布局，应声明足够尺寸。
 
 面板可递归嵌套；状态 ID 归所属面板，跨层文字赋值、取输入和切换父面板可通过明确引用表达。当前行为证据覆盖两层面板，不将递归实现等同于任意深度已验收。

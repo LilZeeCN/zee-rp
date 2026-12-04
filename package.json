@@ -110,6 +110,7 @@
     "test:composition": "node --test test/composition-check.mjs test/catalog-intent-check.mjs test/native-decision-queue-check.mjs test/native-outcome-choice-check.mjs test/native-podcast-holdout-check.mjs",
     "test:design-contract": "node --test test/design-contract-check.mjs",
     "test:bound-native-flows": "node --test test/bound-native-flows-check.mjs",
+    "test:project-tabs": "node --test test/project-tabbar-layout-check.mjs",
     "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
   "optionalDependencies": {
@@ -453,6 +454,7 @@
     "test/preview-issue-check.mjs",
     "test/reuse-native-page-check.mjs",
     "test/reuse-native-flow-check.mjs",
+    "test/project-tabbar-layout-check.mjs",
     "test/scoped-native-edit-check.mjs",
     "test/preview-compare-check.mjs",
     "test/mcp-generate-check.mjs",
