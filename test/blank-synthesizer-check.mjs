@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { synthesizeBlankProject } from '../scripts/blank-synthesizer.mjs';
+import { fillEmptyHtmlPreviewPreset, synthesizeBlankProject } from '../scripts/blank-synthesizer.mjs';
+import { synthesizeBlankProjectBytes } from '../scripts/rp-browser-core.mjs';
+import { generatePrototype } from '../scripts/mcp-tools.mjs';
 import { listCustomStyles } from '../scripts/custom-styles.mjs';
-import { field, parsePayload, walkNodes } from '../scripts/parse-payload.mjs';
-import { readManifest, readRecords } from '../scripts/rp-records.mjs';
+import { encodePayload, field, parsePayload, walkNodes } from '../scripts/parse-payload.mjs';
+import { encodeRecord, readManifest, readRecords, replaceRecord } from '../scripts/rp-records.mjs';
+import { guidKey } from '../scripts/duplicate-page.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -20,6 +23,90 @@ const assertBlank = (bytes, version, name) => {
   for (const key of ['widgets', 'danglingRefs', 'sentinelSlotsNonZero', 'problems']) assert.equal(result.counts[key], 0);
   return result;
 };
+
+const previewClass = 'Axure:HtmlPrototypeGeneratorConfiguration';
+function assertDesktopPreviewFields(bytes) {
+  const matches = readRecords(Buffer.from(bytes)).filter(r => r.className === previewClass);
+  assert.equal(matches.length, 1);
+  const graph = parsePayload(matches[0]);
+  const body = graph.objects.get(1).body;
+  const fields = Object.fromEntries(body.entries.map(([key, value]) => [key.text, value]));
+  assert.equal(body.entries.length, 22);
+  // These legacy flags are stored as strings in both RP9/RP11. In particular,
+  // the desktop Preview configurator cannot cast a missing show-notes field.
+  for (const key of ['show-notes', 'show-annotations', 'generate-all-pages', 'annotations-sidebar', 'show-console', 'link-page-widgets']) {
+    assert.deepEqual([fields[key]?.tag, fields[key]?.text], [8, 'True'], key);
+  }
+  for (const key of ['show-notes-names', 'use-labels', 'link-new-window-page-widgets']) {
+    assert.deepEqual([fields[key]?.tag, fields[key]?.text], [8, 'False'], key);
+  }
+  for (const key of ['annotation-property-name-id-to-name-text', 'notes-property-name-id-to-name-text']) {
+    assert.equal(fields[key]?.tag, 1);
+    assert.deepEqual(fields[key].entries, [], key);
+  }
+  for (const key of ['annotation-property-names', 'notes-property-names', 'page-ids-to-generate', '_WebFonts', '_WebFontMappings']) {
+    assert.equal(fields[key]?.tag, 2);
+    assert.deepEqual(fields[key].items, [], key);
+  }
+  assert.deepEqual([fields['destination-folder'].tag, fields['destination-folder'].text], [8, '']);
+  assert.deepEqual([fields['link-style'].tag, fields['link-style'].text], [8, 'DisplayMultipleTargetsOnly']);
+  assert.deepEqual([fields._IncludeWebFonts.tag, fields._IncludeWebFonts.value], [25, true]);
+  assert.deepEqual([fields.OptimizePng.tag, fields.OptimizePng.value], [25, false]);
+  assert.deepEqual([fields.OptimizePngLevel.tag, fields.OptimizePngLevel.value], [5, 2]);
+  assert.deepEqual([fields.GenerateAllAdaptiveViews.tag, fields.GenerateAllAdaptiveViews.value], [25, true]);
+  const packageGuid = graph.roots.find(n => n.tag === 0x1e)?.values[1];
+  const manifest = readManifest(Buffer.from(bytes));
+  const offset = manifest.value.root.children[guidKey(packageGuid)]?.parts?.package;
+  assert.equal(manifest.dataStart + offset + 8, matches[0].offset, 'manifest points to the stored HTML preview preset');
+}
+
+test('both fresh project writers store desktop HTML Preview defaults in RP9 and RP11', async () => {
+  for (const version of [9, 11]) {
+    assertDesktopPreviewFields(synthesizeBlankProject({ version }));
+    assertDesktopPreviewFields(await synthesizeBlankProjectBytes({ version }));
+  }
+});
+
+test('the RP/1 generation entry preserves HTML Preview defaults through page compilation', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'zee-preview-config-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, 'from-rp1.rp');
+  const result = generatePrototype({ output, cwd: dir, rp1: [
+    'rp/1 target=9 name="Desktop preview audit"',
+    'page #home name="Home"',
+    '  box #root [390x844] layout=column padding=16 gap=12',
+    '    button #go [160x48] "Open next page" goto="next"',
+    'page #next name="Next"',
+    '  box #root [390x844] layout=column padding=16',
+    '    label #confirm [250x36] "This page is editable"',
+  ].join('\n') });
+  assert.equal(result.status, 'completed', JSON.stringify(result.diagnostics ?? result));
+  assertDesktopPreviewFields(readFileSync(output));
+});
+
+test('legacy empty seeds are repaired without touching other packages or authored settings', () => {
+  for (const version of [9, 11]) {
+    const fresh = synthesizeBlankProject({ version });
+    const cfg = readRecords(fresh).find(r => r.className === previewClass);
+    const empty = parsePayload(cfg);
+    empty.objects.get(1).body.entries = [];
+    const legacy = replaceRecord(fresh, cfg, encodeRecord(cfg, cfg.strings, encodePayload(empty.roots)));
+    const updated = fillEmptyHtmlPreviewPreset(legacy);
+    assertDesktopPreviewFields(updated);
+    const oldRecords = readRecords(legacy), newRecords = readRecords(updated);
+    assert.equal(oldRecords.length, newRecords.length);
+    for (const [i, old] of oldRecords.entries()) {
+      if (old.className !== previewClass) assert.ok(old.raw.equals(newRecords[i].raw), old.className);
+    }
+    const configured = parsePayload(cfg);
+    const fieldNode = field(configured.objects.get(1).body, 'show-notes');
+    const customIndex = cfg.strings.indexOf('False') + 1;
+    assert.ok(customIndex > 0);
+    fieldNode.value = customIndex;
+    const custom = replaceRecord(fresh, cfg, encodeRecord(cfg, cfg.strings, encodePayload(configured.roots)));
+    assert.equal(fillEmptyHtmlPreviewPreset(custom), custom, 'preserve authored settings byte for byte');
+  }
+});
 
 test('RP9 and RP11 emit fresh native identities and carry no embedded source assets', () => {
   for (const version of [9, 11]) {
@@ -122,6 +209,17 @@ test('the public command synthesizes without installed templates and keeps expli
     const explicit = cli(['create-blank-project', usingTemplate, '--version', String(version)], { AXURE_BLANK_TEMPLATE: file });
     assert.equal(explicit.status, 0, explicit.stderr);
     assert.deepEqual(readFileSync(usingTemplate), readFileSync(file));
+    const conf = readRecords(readFileSync(file)).find(r => r.className === previewClass);
+    const graph = parsePayload(conf);
+    graph.objects.get(1).body.entries = [];
+    const legacy = replaceRecord(readFileSync(file), conf, encodeRecord(conf, conf.strings, encodePayload(graph.roots)));
+    const legacyFile = join(work, `legacy-seed-${version}.rp`);
+    const fromLegacy = join(work, `from-legacy-${version}.rp`);
+    writeFileSync(legacyFile, legacy);
+    const normalized = cli(['create-blank-project', fromLegacy, '--version', String(version)], { AXURE_BLANK_TEMPLATE: legacyFile });
+    assert.equal(normalized.status, 0, normalized.stderr);
+    assertDesktopPreviewFields(readFileSync(fromLegacy));
+    assert.deepEqual(readFileSync(legacyFile), legacy, 'the template itself was never modified');
     const rejected = join(work, `rejected-${version}.rp`);
     assert.notEqual(cli(['create-blank-project', rejected, '--version', String(version)], {
       AXURE_BLANK_TEMPLATE: join(work, 'missing.rp'),

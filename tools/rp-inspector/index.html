@@ -983,6 +983,37 @@ function stringNode(strings, text) {
   return { tag: 8, value: index + 1, text };
 }
 
+// Desktop Preview deserializes this stored record before starting its local server.
+// Keep the RP9/RP11 typed defaults in the standalone browser kernel so the Node
+// writer and the embedded inspector use the same contract. These defaults do
+// not contain a project path, asset, or references to another project's IDs.
+export function defaultHtmlPreviewFields({ string, bool, integer, list, dict }) {
+  return {
+    'destination-folder': string(''),
+    'show-notes': string('True'),
+    'show-notes-names': string('False'),
+    'show-annotations': string('True'),
+    'use-labels': string('False'),
+    'annotation-property-names': list(),
+    'notes-property-names': list(),
+    'annotation-property-name-id-to-name-text': dict(),
+    'notes-property-name-id-to-name-text': dict(),
+    'link-style': string('DisplayMultipleTargetsOnly'),
+    'link-page-widgets': string('True'),
+    'link-new-window-page-widgets': string('False'),
+    'generate-all-pages': string('True'),
+    'page-ids-to-generate': list(),
+    '_IncludeWebFonts': bool(true),
+    '_WebFonts': list(),
+    'OptimizePng': bool(false),
+    'OptimizePngLevel': integer(2),
+    '_WebFontMappings': list(),
+    'GenerateAllAdaptiveViews': bool(true),
+    'annotations-sidebar': string('True'),
+    'show-console': string('True'),
+  };
+}
+
 // ---- Synced blank synthesizer (RP9 & RP11) ----
 const BLANK_THUMBNAIL = base64ToBytes('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC');
 const CONFIGS = [
@@ -1090,7 +1121,10 @@ export async function synthesizeBlankProjectBytes({ version = 11, pageName = 'Pa
 
   for (const generator of generators) {
     const type = generator.type.slice('Axure:'.length);
-    const data = await blankRec(type, generator.id, ({ object }) => [object(1, type, {})]);
+    const data = await blankRec(type, generator.id, ({ object, string }) => [
+      object(1, type, type === 'HtmlPrototypeGeneratorConfiguration'
+        ? defaultHtmlPreviewFields({ string, bool, integer, list, dict }) : {}),
+    ]);
     manifest.root.children[guidKey(generator.id)] = { parts: { package: appendChunk(data) } };
   }
 

@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { synthesizeBlankProject } from './blank-synthesizer.mjs';
+import { fillEmptyHtmlPreviewPreset, synthesizeBlankProject } from './blank-synthesizer.mjs';
 import { assertNotProtected } from './engine.mjs';
 import { DEFAULT_VERSION, detectFileVersion, resolveTargetVersion, templateCandidates, versionLabel } from './version.mjs';
 
@@ -42,7 +42,8 @@ export function readBlankTemplate(version = DEFAULT_VERSION) {
       }
       continue;
     }
-    return { path, source: c.from, buffer };
+    const normalized = fillEmptyHtmlPreviewPreset(buffer);
+    return { path, source: c.from, buffer: normalized, repairedPreviewDefaults: normalized !== buffer };
   }
 
   return { path: null, source: 'synthesized', buffer: synthesizeBlankProject({ version: target }) };
@@ -53,12 +54,13 @@ export function readBlankTemplate(version = DEFAULT_VERSION) {
 let scratch;
 export function resolveBlankTemplate(version = DEFAULT_VERSION) {
   const blank = readBlankTemplate(version);
-  if (blank.path) return blank.path;
+  if (blank.path && !blank.repairedPreviewDefaults) return blank.path;
   if (!scratch) {
     scratch = mkdtempSync(join(tmpdir(), 'zee-rp-blank-'));
     process.once('exit', () => rmSync(scratch, { recursive: true, force: true }));
   }
-  const path = join(scratch, `axure-rp${detectFileVersion(blank.buffer)}-blank.rp`);
+  const parent = blank.repairedPreviewDefaults ? mkdtempSync(join(scratch, 'preview-config-')) : scratch;
+  const path = join(parent, `axure-rp${detectFileVersion(blank.buffer)}-blank.rp`);
   if (!existsSync(path)) writeFileSync(path, blank.buffer, { flag: 'wx' });
   return path;
 }

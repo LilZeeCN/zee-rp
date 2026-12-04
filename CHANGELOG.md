@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New template-free RP9/RP11 projects include native HTML Preview defaults in both generators. Using an older blank seed with an empty preset fills the output copy only; authored settings are preserved.
+
 ## 0.4.8 — 2026-11-29
 
 - **D1 消除冷启动语法陷阱**：重构 `=` 表达式消歧（纯 `"="` 计算器等号键与 `"= 合计"` 自动按字面文本保留，强制字面量可用 `\=` 转义）；修复未知函数先报 `concat needs...` 假错的校验顺序 Bug；`verify_prototype` 支持多态 `rowIndex` 内联写法（`pick[0]`、`pick[rowIndex=0]`、`items[0]/pick`、`page/items/item[rowIndex=0]/pick`、`items/0/pick`）并在 `E_PREVIEW_AMBIGUOUS` 附带 `matchedRows` 与可直接复用的 `fixStep`。
