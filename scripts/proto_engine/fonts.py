@@ -347,23 +347,6 @@ def wrap_text_greedy(text_str, max_w, font_size=12, font_weight=400):
     return out_lines or [""]
 
 
-def measure_paragraph_raggedness(lines, max_w, font_size=12, font_weight=400):
-    """计算段落断行的 Knuth-Plass 二次方参差度代价 (Squared Raggedness Cost + 孤字惩罚)。"""
-    clean = [ln for ln in (lines or []) if ln.strip()]
-    if len(clean) <= 1:
-        return 0.0
-    cost = 0.0
-    for ln in clean[:-1]:
-        w = measure_text(ln, font_size, font_weight)[0]
-        slack = max(0.0, float(max_w - w))
-        cost += slack * slack
-    last_ln = clean[-1].strip()
-    last_w = measure_text(last_ln, font_size, font_weight)[0]
-    if len(last_ln) <= 2 or last_w < max_w * 0.16:
-        cost += (max_w * 0.42) ** 2
-    return round(cost, 2)
-
-
 def wrap_text(text_str, max_w, font_size=12, font_weight=400, mode="knuth-plass"):
     """按真实 PingFang.ttc 字宽执行 Knuth-Plass 动态规划全局最优断行 (O(m^2) 最小平方参差度 + 孤行消除 + CJK 避头尾)。"""
     raw = str(text_str or "")

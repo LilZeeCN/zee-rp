@@ -52,22 +52,3 @@ def verify_gui_evidence(original, edited, roundtrip, preview, proof, edited_path
         reasons.append('edited_artifact_preview_missing_or_stale')
     return {'pass': not reasons, 'reasons': reasons, 'editedRpSha256': artifact_hash,
             'guiSaveReopen': not any(r.startswith(('native_', 'roundtrip_', 'edited_structure_')) for r in reasons)}
-
-
-def verify_trial_gui(trial_dir):
-    """Read actual binaries; sidecar summaries cannot manufacture edits."""
-    import subprocess
-    root = Path(trial_dir)
-    scripts = Path(__file__).resolve().parent
-    original_path = root / 'final.rp'
-    edited_path = root / 'final-gui-edited.rp'
-    if not original_path.exists() or not edited_path.exists():
-        return {'pass': False, 'guiSaveReopen': False, 'reasons': ['artifact_missing']}
-    def read_rp(p):
-        return json.loads(subprocess.check_output(['node', str(scripts / 'rp-read.mjs'), str(p), '--json', '--include-master-widgets'], text=True))
-    def read_json(name):
-        p = root / name
-        return json.loads(p.read_text()) if p.exists() else {}
-    return verify_gui_evidence(read_rp(original_path), read_rp(edited_path),
-        read_json('gui-native-roundtrip.json'), read_json('edited-preview-verify.json'),
-        read_json('gui-edit-proof.json'), edited_path)

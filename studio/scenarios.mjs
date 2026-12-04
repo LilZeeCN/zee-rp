@@ -785,11 +785,6 @@ export const SCENARIO_TEMPLATES_12 = [
   },
 ];
 
-export function getScenarioTemplates(category = null) {
-  if (!category) return structuredClone(SCENARIO_TEMPLATES_12);
-  return structuredClone(SCENARIO_TEMPLATES_12.filter(s => s.category === category));
-}
-
 export function selectAffectedScenarios(impactReport, { runAll = false } = {}) {
   if (runAll || !impactReport) {
     return structuredClone(SCENARIO_TEMPLATES_12);

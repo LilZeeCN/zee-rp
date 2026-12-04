@@ -7,15 +7,6 @@ import { resolveDocumentScene } from './scene-resolver.mjs';
 import { ensureCoreComponentsRegistered } from './component-contracts.mjs';
 import { DEVICE_PRESETS } from './document.mjs';
 
-export const EXPLORATION_AXES = [
-  'layoutStructure',
-  'informationDensity',
-  'navigationForm',
-  'visualHierarchy',
-  'typographyPairing',
-  'colorMood',
-];
-
 function extractTextsAndLinksFromPage(basePage, doc) {
   const texts = [];
   const images = [];

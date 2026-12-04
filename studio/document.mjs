@@ -122,27 +122,6 @@ export const DEVICE_PRESETS = {
   'iphone-x': { w: 375, h: 812, shellPad: 18, outerRadius: 48, innerRadius: 44, screenRadius: 38, safeAreaTop: 60, island: { w: 92, h: 22, y: 14 } },
 };
 
-export const SYSTEM_FONTS = new Set([
-  'PingFang SC',
-  'Hiragino Sans GB',
-  'Songti SC',
-  'STSong',
-  'Kaiti SC',
-  'Heiti SC',
-  'Inter',
-  'SF Pro Display',
-  'SF Pro Text',
-  'Helvetica Neue',
-  'Arial',
-  'Georgia',
-  'Menlo',
-  'Monaco',
-  'system-ui',
-  'sans-serif',
-  'serif',
-  'monospace',
-]);
-
 export function sha256(input) {
   return createHash('sha256').update(input).digest('hex');
 }
@@ -1235,49 +1214,6 @@ export function buildNodeIndex(doc) {
       return null;
     },
   };
-}
-
-export function exportToRp1Spec(doc) {
-  const spec = {
-    language: 'rp/1',
-    target: doc.target || 9,
-    name: doc.name,
-    domain: doc.domain || 'mobile',
-    theme: doc.theme || 'mobile-hifi',
-    ...(doc.device ? { device: doc.device } : {}),
-    palette: structuredClone(doc.palette || {}),
-    ...(Object.keys(doc.variables || {}).length ? { variables: structuredClone(doc.variables) } : {}),
-    ...(Object.keys(doc.datasets || {}).length ? { datasets: structuredClone(doc.datasets) } : {}),
-    ...(Object.keys(doc.views || {}).length ? { views: structuredClone(doc.views) } : {}),
-    ...(Object.keys(doc.computed || {}).length ? { computed: structuredClone(doc.computed) } : {}),
-    ...(Array.isArray(doc.rules) && doc.rules.length ? { rules: structuredClone(doc.rules) } : {}),
-    ...(Object.keys(doc.components || {}).length ? { components: structuredClone(doc.components) } : {}),
-    pages: (doc.pages || []).map(p => ({
-      id: p.id,
-      name: p.name,
-      ...(p.device ? { device: p.device } : {}),
-      canvas: { w: p.canvas.w, h: p.canvas.h },
-      root: cleanNodeForRp1(p.root),
-      ...(Array.isArray(p.interactions) && p.interactions.length ? { interactions: structuredClone(p.interactions) } : {}),
-    })),
-  };
-  return spec;
-}
-
-function cleanNodeForRp1(node) {
-  if (!node || typeof node !== 'object') return node;
-  const c = structuredClone(node);
-  delete c.sourcePointer;
-  delete c.macroSource;
-  if (Array.isArray(c.children)) c.children = c.children.map(cleanNodeForRp1);
-  if (Array.isArray(c.states)) {
-    c.states = c.states.map(st => ({
-      ...st,
-      root: cleanNodeForRp1(st.root),
-    }));
-  }
-  if (c.template) c.template = cleanNodeForRp1(c.template);
-  return c;
 }
 
 export function createEmptyStudioDocument({ name = 'Untitled Project', documentId = 'studio-doc', device = 'iphone-17-pro', domain = 'mobile' } = {}) {

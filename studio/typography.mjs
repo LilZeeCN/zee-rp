@@ -52,7 +52,6 @@ const graphemeSegmenter = new Intl.Segmenter("zh-CN", { granularity: "grapheme" 
 let fontResourceVersion = 1;
 const fontLoadingStates = new Map();
 const customRegisteredFonts = new Map();
-const browserMeasuredOverrides = new Map();
 const typographyCache = new BoundedCache({maxEntries:2048,maxWeight:8*1024*1024,weight:textWeight});
 let cacheHits = 0;
 let cacheMisses = 0;
@@ -70,15 +69,6 @@ export function bumpFontResourceVersion() {
   return fontResourceVersion;
 }
 
-export function setFontLoadingState(fontFamily, state = "loaded") {
-  const prev = fontLoadingStates.get(fontFamily);
-  fontLoadingStates.set(fontFamily, state);
-  if (prev !== state) {
-    bumpFontResourceVersion();
-  }
-  return { fontFamily, state, fontResourceVersion };
-}
-
 export function registerProjectFont(fontFamily, { fontFile = null, baseMetricsFont = "PingFang SC", state = "loaded" } = {}) {
   customRegisteredFonts.set(fontFamily.toLowerCase(), {
     fontFamily,
@@ -87,10 +77,6 @@ export function registerProjectFont(fontFamily, { fontFile = null, baseMetricsFo
   });
   fontLoadingStates.set(fontFamily, state);
   bumpFontResourceVersion();
-}
-
-export function registerBrowserTextMeasurement(cacheKey, rect) {
-  browserMeasuredOverrides.set(cacheKey, rect);
 }
 
 export function getTypographyCacheStats() {
@@ -636,54 +622,4 @@ export function measureTextBoxExact(node, availableW = null, {
   typographyCache.set(cacheKey, result);
   return result;
 }
-
-export const TYPOGRAPHY_FIXTURES_32 = [
-  // 1-6: Chinese body text across PingFang SC & Songti SC
-  { id: "fx01_zh_body_pf", category: "zh-body", text: "清晨的闽江口湿地薄雾微凉，黑脸琵鹭在浅滩缓步觅食。", fontFamily: "PingFang SC", fontSize: 14, fontWeight: 400 },
-  { id: "fx02_zh_body_song", category: "zh-body", text: "清晨的闽江口湿地薄雾微凉，黑脸琵鹭在浅滩缓步觅食。", fontFamily: "Songti SC", fontSize: 14, fontWeight: 400 },
-  { id: "fx03_zh_body_wrap_pf", category: "zh-body", text: "涨潮前两小时是观测鸻鹬类水鸟的最佳窗口，建议携带双筒望远镜并保持安静。", fontFamily: "PingFang SC", fontSize: 13, fontWeight: 400, w: 220, wrap: true },
-  { id: "fx04_zh_body_wrap_song", category: "zh-body", text: "涨潮前两小时是观测鸻鹬类水鸟的最佳窗口，建议携带双筒望远镜并保持安静。", fontFamily: "Songti SC", fontSize: 13, fontWeight: 400, w: 220, wrap: true },
-  { id: "fx05_zh_body_compact", category: "zh-body", text: "今日新增观测记录 12 条，含国家一级保护动物黑脸琵鹭 3 只。", fontFamily: "PingFang SC", fontSize: 12, fontWeight: 400, w: 180, wrap: true },
-  { id: "fx06_zh_body_spaced", category: "zh-body", text: "山林溪谷 · 留鸟与旅鸟栖息生境全记录", fontFamily: "PingFang SC", fontSize: 14, fontWeight: 400, letterSpacing: 1 },
-
-  // 7-12: Chinese headings across PingFang SC, Songti SC, Heiti SC
-  { id: "fx07_zh_title_pf", category: "zh-heading", text: "去自然里，遇见飞羽 · 2026 迁徙季", fontFamily: "PingFang SC", fontSize: 22, fontWeight: 600 },
-  { id: "fx08_zh_title_song", category: "zh-heading", text: "去自然里，遇见飞羽 · 2026 迁徙季", fontFamily: "Songti SC", fontSize: 22, fontWeight: 600 },
-  { id: "fx09_zh_title_heiti", category: "zh-heading", text: "闽江口湿地公园 · 观鸟图鉴", fontFamily: "Heiti SC", fontSize: 20, fontWeight: 600 },
-  { id: "fx10_zh_title_multiline_pf", category: "zh-heading", text: "秋水共长天：东亚-澳大利西亚候鸟迁徙廊道年度观察报告", fontFamily: "PingFang SC", fontSize: 18, fontWeight: 600, w: 260, wrap: true },
-  { id: "fx11_zh_title_multiline_song", category: "zh-heading", text: "秋水共长天：东亚-澳大利西亚候鸟迁徙廊道年度观察报告", fontFamily: "Songti SC", fontSize: 18, fontWeight: 600, w: 260, wrap: true },
-  { id: "fx12_zh_subtitle_spaced", category: "zh-heading", text: "QIYU FIELD NOTEBOOK · 自然观察手记", fontFamily: "PingFang SC", fontSize: 12, fontWeight: 600, letterSpacing: 2 },
-
-  // 13-18: Latin letters & digits across Helvetica Neue, PingFang SC, Songti SC, Georgia, Menlo
-  { id: "fx13_latin_hn", category: "latin-digits", text: "Birdwatching Field Journal 2026 - 48 Species", fontFamily: "Helvetica Neue", fontSize: 16, fontWeight: 400 },
-  { id: "fx14_latin_pf", category: "latin-digits", text: "Birdwatching Field Journal 2026 - 48 Species", fontFamily: "PingFang SC", fontSize: 16, fontWeight: 400 },
-  { id: "fx15_latin_song", category: "latin-digits", text: "Birdwatching Field Journal 2026 - 48 Species", fontFamily: "Songti SC", fontSize: 16, fontWeight: 400 },
-  { id: "fx16_latin_georgia", category: "latin-digits", text: "Platalea minor & Alcedo atthis (Linnaeus, 1758)", fontFamily: "Georgia", fontSize: 15, fontWeight: 400 },
-  { id: "fx17_digits_menlo", category: "latin-digits", text: "ID-2026-0928 #A042 99.8% [N26°04' E119°38']", fontFamily: "Menlo", fontSize: 13, fontWeight: 400 },
-  { id: "fx18_latin_wrap_hn", category: "latin-digits", text: "Morning tide observation at Minjiang Estuary Wetland Reserve with 128 recorded waterbirds.", fontFamily: "Helvetica Neue", fontSize: 14, fontWeight: 400, w: 240, wrap: true },
-
-  // 19-22: Punctuation-heavy strings (CJK & Latin punctuation)
-  { id: "fx19_punct_cjk_pf", category: "punctuation", text: "《观鸟手记》：“普通翠鸟（Alcedo atthis）——体长 16cm；羽色翠蓝！”", fontFamily: "PingFang SC", fontSize: 14, fontWeight: 400 },
-  { id: "fx20_punct_cjk_song", category: "punctuation", text: "《观鸟手记》：“普通翠鸟（Alcedo atthis）——体长 16cm；羽色翠蓝！”", fontFamily: "Songti SC", fontSize: 14, fontWeight: 400 },
-  { id: "fx21_punct_kinsoku", category: "punctuation", text: "观测点位：鳝鱼滩、蝙蝠洲、道庆洲，退潮后浅滩视野极佳。", fontFamily: "PingFang SC", fontSize: 14, fontWeight: 400, w: 196, wrap: true },
-  { id: "fx22_punct_symbols", category: "punctuation", text: "预算 ¥1,280.00 / €160 · 评分 ★4.9 → 已核验 ✓", fontFamily: "PingFang SC", fontSize: 13, fontWeight: 500 },
-
-  // 23-25: Emoji & multi-codepoint grapheme clusters
-  { id: "fx23_emoji_birds", category: "emoji", text: "🦜 翠鸟观测点 · 🌿 湿地保护区 ✨", fontFamily: "PingFang SC", fontSize: 15, fontWeight: 500 },
-  { id: "fx24_emoji_status", category: "emoji", text: "📍 福州闽江口 · 🌤️ 21°C 微风 · 📷 4K 记录", fontFamily: "PingFang SC", fontSize: 13, fontWeight: 400 },
-  { id: "fx25_emoji_wrap", category: "emoji", text: "🦉 夜行猛禽调查 · 🦢 越冬水鸟同步统计 · 🦩 珍稀旅鸟追踪", fontFamily: "PingFang SC", fontSize: 14, fontWeight: 400, w: 220, wrap: true },
-
-  // 26-28: Long unbreakable words & extreme numbers
-  { id: "fx26_longword_hn", category: "long-word", text: "Taxonomy: Charadriiformes_Scolopacidae_Eurynorhynchus_pygmeus_2026", fontFamily: "Helvetica Neue", fontSize: 14, fontWeight: 400, w: 180, wrap: true },
-  { id: "fx27_longword_url", category: "long-word", text: "https://wetland-observatory.example.org/datasets/2026/autumn-migration-telemetry-archive", fontFamily: "Helvetica Neue", fontSize: 12, fontWeight: 400, w: 200, wrap: true },
-  { id: "fx28_long_digits", category: "long-word", text: "SN-99887766554433221100-BATCH-20261026-VERIFIED", fontFamily: "Menlo", fontSize: 12, fontWeight: 400, w: 190, wrap: true },
-
-  // 29-30: Explicit newlines (\n)
-  { id: "fx29_explicit_newlines_zh", category: "newline", text: "第一行：闽江口湿地水鸟调查\n第二行：记录人林泽 · 06:40\n第三行：潮汐退潮期可见度佳", fontFamily: "PingFang SC", fontSize: 13, fontWeight: 400, w: 240, wrap: true },
-  { id: "fx30_explicit_newlines_song", category: "newline", text: "春迁：3月—5月\n秋迁：9月—11月\n越冬：12月—次年2月", fontFamily: "Songti SC", fontSize: 14, fontWeight: 400, w: 200, wrap: true },
-
-  // 31-32: Empty strings ""
-  { id: "fx31_empty_label", category: "empty", text: "", fontFamily: "PingFang SC", fontSize: 14, fontWeight: 400 },
-  { id: "fx32_empty_button", category: "empty", type: "button", text: "", fontFamily: "Helvetica Neue", fontSize: 14, fontWeight: 600, fill: "#205B45" },
-];
 

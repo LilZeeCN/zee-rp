@@ -3,6 +3,7 @@
 Check remains authoritative for expression types, dynamic component arguments,
 references, row scope, dataset columns and target-specific behavior support.
 """
+import json
 from rp_language import (
     NODE_PROPS, ACTION_PROPS, GEOMETRY, THEMES, EVENTS, EVENT_SHORTHANDS, DRAG_MODES, MOVE_MODES, MOVE_EASINGS, WIDGET_GEOM_ACCESSORS, BOUND_OPS, PANEL_ANIMATIONS, PANEL_GESTURES, PANEL_MODES,
     MACRO_PROPS, MACRO_ITEM_PROPS, DEVICE_CANVAS_PRESETS, MAX_FONT_SIZE,
@@ -39,18 +40,27 @@ def language_schema():
     def either(*choices):
         return {"anyOf": list(choices)}
 
-    text = {"type": "string"}
-    nonempty = {"type": "string", "minLength": 1}
-    ident = {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"}
-    number = {"type": "number"}
-    positive_int = {"type": "integer", "minimum": 1}
-    nonnegative_int = {"type": "integer", "minimum": 0}
+    text = ref("text")
+    nonempty = ref("nonempty")
+    ident = ref("ident")
+    number = ref("number")
+    positive_int = ref("positiveInt")
+    nonnegative_int = ref("nonnegativeInt")
     scalar = {"type": ["string", "number", "boolean"]}
     compile_expr = {"oneOf": [obj({"$": text}, ["$"]), obj({"format": text}, ["format"]), obj({"expr": text}, ["expr"])]}
     defs = {
+        "text": {"type": "string"},
+        "nonempty": {"type": "string", "minLength": 1},
+        "ident": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"},
+        "number": {"type": "number"},
+        "positiveInt": {"type": "integer", "minimum": 1},
+        "nonnegativeInt": {"type": "integer", "minimum": 0},
+        "nonnegativeNumber": {"type": "number", "minimum": 0},
+        "boolean": {"type": "boolean"},
+        "tokenVar": {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_.-]*$"},
         "compileExpression": compile_expr,
         "reference": either(nonempty, obj({"ref": nonempty}, ["ref"])),
-        "size": either({"type": "number", "minimum": 0}, {"enum": ["fill", "hug", "auto"]}, ref("compileExpression")),
+        "size": either(ref("nonnegativeNumber"), {"enum": ["fill", "hug", "auto"]}, ref("compileExpression")),
         "dataValue": either(scalar, array(ref("dataValue")), {"type": "object", "additionalProperties": ref("dataValue")}),
     }
     defs["runtime"] = {"oneOf": [scalar,
@@ -60,35 +70,68 @@ def language_schema():
         obj({"fn": {"enum": ["text", "number", "not", "lower", "upper", "length", "concat", "contains", "remove", "isOver", "isNotOver"]}, "args": array(either(ref("value"), obj({"widget": ref("reference")}, ["widget"])), 1)}, ["fn", "args"])]}
     defs["value"] = either(ref("runtime"), ref("compileExpression"))
     runtime_object = {"allOf": [ref("runtime"), {"type": "object"}]}
-    defs["booleanValue"] = either({"type": "boolean"}, {"type": "string", "pattern": "^(?:=(?!=)|\\[\\[)"}, ref("compileExpression"), runtime_object)
+    defs["booleanValue"] = either(ref("boolean"), {"type": "string", "pattern": "^(?:=(?!=)|\\[\\[)"}, ref("compileExpression"), runtime_object)
     defs["textValue"] = either(text, ref("compileExpression"), runtime_object)
-    numeric = either({"type": "number", "minimum": 0}, {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_.-]*$"}, ref("compileExpression"))
-    string_expr = either(text, ref("compileExpression"))
+    defs["numericExpr"] = either(ref("nonnegativeNumber"), ref("tokenVar"), ref("compileExpression"))
+    defs["stringExpr"] = either(text, ref("compileExpression"))
+    defs["coordExpr"] = either(number, ref("compileExpression"))
+    defs["fontSize"] = either({"type": "number", "exclusiveMinimum": 0, "maximum": MAX_FONT_SIZE}, ref("tokenVar"), ref("compileExpression"))
+    defs["rotation"] = either(number, ref("tokenVar"), ref("compileExpression"))
+    defs["padding"] = either(ref("nonnegativeNumber"), {"type": "array", "items": ref("nonnegativeNumber"), "minItems": 1, "maxItems": 4, "not": {"minItems": 3, "maxItems": 3}}, ref("compileExpression"))
+    defs["adaptive"] = {"type": "object", "propertyNames": ident, "additionalProperties": obj({
+        "x": number, "y": number, "w": ref("nonnegativeNumber"), "h": ref("nonnegativeNumber")})}
+    defs["sizePair"] = {"type": "array", "items": ref("size"), "minItems": 2, "maxItems": 2}
+    defs["sizeOrNumeric"] = either(ref("sizePair"), ref("numericExpr"))
+    defs["children"] = array(ref("node"))
+    defs["slots"] = {"type": "object", "additionalProperties": either(ref("node"), ref("children"))}
+    defs["options"] = array(nonempty, 1)
+    defs["maxLength"] = {"type": "integer", "minimum": 0, "maximum": 2147483647}
+    defs["selectedIndices"] = {**array(nonnegative_int), "uniqueItems": True}
+    defs["tabOrNavBar"] = either({"type": "object"}, {"const": False})
+    defs["easing"] = {"enum": list(MOVE_EASINGS)}
+    boolean_t = ref("boolean")
+    numeric = ref("numericExpr")
+    string_expr = ref("stringExpr")
     def enum_expr(choices):
         return either({"enum": choices}, ref("compileExpression"))
-    padding = either({"type": "number", "minimum": 0}, {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 1, "maxItems": 4, "not": {"minItems": 3, "maxItems": 3}}, ref("compileExpression"))
-    adaptive = {"type": "object", "propertyNames": ident, "additionalProperties": obj({
-        "x": number, "y": number, "w": {"type": "number", "minimum": 0}, "h": {"type": "number", "minimum": 0}})}
+    for def_name, choices in (
+        ("layout", ["row", "column", "stack", "grid"]),
+        ("justify", ["start", "center", "end", "space-between", "space-around", "space-evenly", "around", "evenly"]),
+        ("alignBox", ["start", "center", "end", "stretch"]),
+        ("alignText", ["left", "center", "right"]),
+        ("alignX", ["left", "center", "right"]),
+        ("pin", ["top", "bottom", "left", "right"]),
+        ("variant", ["primary", "secondary", "outline", "soft", "danger", "glass", "ghost"]),
+        ("activeIndicator", ["none", "underline", "dot"]),
+        ("activeVariant", ["primary", "brand", "secondary", "outline", "ghost", "soft", "danger", "success", "warning", "error"]),
+        ("direction", ["horizontal", "vertical"]),
+    ):
+        defs[def_name] = enum_expr(choices)
+    defs["src"] = either(nonempty, ref("compileExpression"))
+    defs["aurora"] = either(boolean_t, array(text), ref("compileExpression"))
+    defs["borderSides"] = either(text, array(text))
+    padding = ref("padding")
+    adaptive = ref("adaptive")
     event_value = ref("eventValue")
     common = {"id": ident, "name": text, "on": ref("events"), "font": nonempty, "when": ref("value"), "adaptive": adaptive,
               "goto": ident, "link": ident, "navigate": ident,
-              "size": {"type": "array", "items": ref("size"), "minItems": 2, "maxItems": 2},
+              "size": ref("sizePair"),
               **{k: event_value for k, event in EVENT_SHORTHANDS.items() if event not in PANEL_GESTURES},
-              **{k: ref("size") if k in {"w", "h"} else string_expr if k == "anchor" else either(number, ref("compileExpression")) if k in {"x", "y", "right", "bottom"} else numeric for k in GEOMETRY}}
-    panel_state = {
+              **{k: ref("size") if k in {"w", "h"} else string_expr if k == "anchor" else ref("coordExpr") if k in {"x", "y", "right", "bottom"} else numeric for k in GEOMETRY}}
+    defs["panelState"] = {
         "type": "object",
         "properties": {
             "id": ident, "state": ident, "name": text, "title": text, "label": text,
-            "root": ref("node"), "children": array(ref("node")),
-            "layout": enum_expr(["row", "column", "stack", "grid"]),
+            "root": ref("node"), "children": ref("children"),
+            "layout": ref("layout"),
             "w": ref("size"), "h": ref("size"), "gap": numeric, "padding": padding,
-            "align": enum_expr(["start", "center", "end", "stretch"]),
-            "justify": enum_expr(["start", "center", "end", "space-between", "space-around", "space-evenly", "around", "evenly"]),
+            "align": ref("alignBox"),
+            "justify": ref("justify"),
             "fill": string_expr, "bg": string_expr, "background": string_expr,
             "stroke": string_expr, "borderColor": string_expr,
             "strokeWidth": numeric, "borderWidth": numeric,
             "radius": numeric, "rounded": numeric, "borderRadius": numeric,
-            "columns": positive_int, "equalHeight": {"type": "boolean"},
+            "columns": positive_int, "equalHeight": boolean_t,
         },
         "anyOf": [
             {"required": ["id", "root"]},
@@ -98,63 +141,62 @@ def language_schema():
         ],
         "additionalProperties": False,
     }
+    defs["states"] = array(ref("panelState"), 1)
     special = {
-        "activeIndicator": enum_expr(["none", "underline", "dot"]),
-        "activeVariant": enum_expr(["primary", "brand", "secondary", "outline", "ghost", "soft", "danger", "success", "warning", "error"]),
+        "activeIndicator": ref("activeIndicator"),
+        "activeVariant": ref("activeVariant"),
         "itemFlex": numeric,
-        "children": array(ref("node")), "states": array(panel_state, 1),
+        "children": ref("children"), "states": ref("states"),
         "template": ref("node"), "master": ref("node"), "detail": ref("node"), "dataset": ident, "key": ident, "as": ident,
-        "slots": {"type": "object", "additionalProperties": either(ref("node"), array(ref("node")))},
+        "slots": ref("slots"),
         "rowHeight": positive_int, "pageSize": positive_int, "rowGap": nonnegative_int,
-        "layout": enum_expr(["row", "column", "stack", "grid"]), "justify": enum_expr(["start", "center", "end", "space-between", "space-around", "space-evenly", "around", "evenly"]),
-        "native": {"const": True}, "equalHeight": {"type": "boolean"}, "columns": positive_int, "padding": padding,
-        "variant": enum_expr(["primary", "secondary", "outline", "soft", "danger", "glass", "ghost"]),
-        "wrap": {"type": "boolean"}, "smooth": {"type": "boolean"},
-        "italic": {"type": "boolean"}, "underline": {"type": "boolean"}, "strikethrough": {"type": "boolean"},
-        "aurora": either({"type": "boolean"}, array(text), ref("compileExpression")),
+        "layout": ref("layout"), "justify": ref("justify"),
+        "native": {"const": True}, "equalHeight": boolean_t, "columns": positive_int, "padding": padding,
+        "variant": ref("variant"),
+        "wrap": boolean_t, "smooth": boolean_t,
+        "italic": boolean_t, "underline": boolean_t, "strikethrough": boolean_t,
+        "aurora": ref("aurora"),
         "spans": array({"type": "object"}), "points": array(number),
-        "borderSides": either(text, array(text)), "shadow": ref("dataValue"),
-        "direction": enum_expr(["horizontal", "vertical"]), "src": either(nonempty, ref("compileExpression")),
+        "borderSides": ref("borderSides"), "shadow": ref("dataValue"),
+        "direction": ref("direction"), "src": ref("src"),
     }
     numeric_fields = {"x", "y", "flex", "gap", "columnGap", "fontSize", "fontWeight", "lineGap", "lineHeight", "radius", "headerHeight", "headerRadius", "rowRadius", "tableGap", "inputHeight", "inputRadius", "titleFontSize", "submitHeight", "labelWidth", "headerFontSize", "headerFontWeight", "width", "listWidth", "masterWidth", "bodyHeight"}
 
     def property_shape(name):
         if name in {"fontSize", "titleFontSize", "headerFontSize", "valueFontSize"}:
-            return either({"type": "number", "exclusiveMinimum": 0, "maximum": MAX_FONT_SIZE},
-                          {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_.-]*$"}, ref("compileExpression"))
+            return ref("fontSize")
         if name in {"alignX", "pin"}:
-            return enum_expr(["left", "center", "right"] if name == "alignX" else ["top", "bottom", "left", "right"])
+            return ref("alignX" if name == "alignX" else "pin")
         if name in {"afterGap", "pinGap"}:
             return numeric
         if name == "adaptive":
             return adaptive
         if name == "size":
-            return either(common["size"], numeric)
+            return ref("sizeOrNumeric")
         if name == "rotation":
-            return either(number, {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_.-]*$"}, ref("compileExpression"))
+            return ref("rotation")
         if name in {"weight", "textPaddingX", "letterSpacing", "opacity", "strokeWidth", "backdropBlur", "noise", "innerGlow", "max", "barHeight", "trackHeight"}:
             return numeric
         if name in {"visible", "hidden", "showValue", "darkIsland", "showHomeIndicator"}:
-            return {"type": "boolean"}
+            return boolean_t
         if name in {"checked", "selected", "disabled", "multiple", "multiline", "readOnly"}:
-            return {"type": "boolean"}
+            return boolean_t
         if name == "options":
-            return array(nonempty, 1)
+            return ref("options")
         if name == "maxLength":
-            return {**nonnegative_int, "maximum": 2147483647}
+            return ref("maxLength")
         if name == "selectedIndex":
             return nonnegative_int
         if name == "selectedIndices":
-            return {**array(nonnegative_int), "uniqueItems": True}
+            return ref("selectedIndices")
         if name in {"group", "selectionGroup"}:
             return text
         if name == "styles":
-            style = obj({key: property_shape(key) for key in sorted(STATE_STYLE_KEYS)})
-            return obj({state: style for state in ("hover", "selected", "disabled", "focused")})
+            return ref("nodeStyles")
         if name == "percent":
             return ref("value")
         if name in {"tabBar", "navBar"}:
-            return either({"type": "object"}, {"const": False})
+            return ref("tabOrNavBar")
         if name in {"onBack", "onRight"}:
             return event_value
         if name in {"w", "h", "repeaterHeight"}:
@@ -167,8 +209,11 @@ def language_schema():
             return ref("value")
         return string_expr
 
+    defs["nodeStateStyle"] = obj({key: property_shape(key) for key in sorted(STATE_STYLE_KEYS)})
+    defs["nodeStyles"] = obj({state: ref("nodeStateStyle") for state in ("hover", "selected", "disabled", "focused")})
+
     def node_variants(kind, props, required=()):
-        props = {**props, "visible": {"type": "boolean"}, "hidden": {"type": "boolean"}}
+        props = {**props, "visible": boolean_t, "hidden": boolean_t}
         if kind in {"dynamic-panel", "panel", "use"}:
             props.update({key: event_value for key, event in EVENT_SHORTHANDS.items() if event in PANEL_GESTURES})
         props.update({alias: props[canonical] for alias, canonical in NODE_SOURCE_ALIASES.items() if canonical in props})
@@ -193,9 +238,9 @@ def language_schema():
         if "fontSize" not in fields:
             props.pop("font")
         if kind in {"box", "card"}:
-            props["align"] = enum_expr(["start", "center", "end", "stretch"])
+            props["align"] = ref("alignBox")
         elif "align" in fields:
-            props["align"] = enum_expr(["left", "center", "right"])
+            props["align"] = ref("alignText")
         required = ["dataset", "template"] if kind == "repeater" else ["states"] if kind == "dynamic-panel" else ["src"] if kind == "image" else ["options"] if kind in OPTION_KINDS else []
         add_variants(kind, node_variants(kind, props, required))
     base_props = {shape["properties"]["type"]["const"]: {key: value for key, value in shape["properties"].items() if key != "type"}
@@ -220,12 +265,12 @@ def language_schema():
         shape["anyOf"] = [{"required": [key]} for key in CARD_CONTENT_KEYS]
     add_variants("card", card_content_variants)
     droplist_props = {**common, **{key: property_shape(key) for key in NODE_PROPS["combobox"]}}
-    droplist_props["align"] = enum_expr(["left", "center", "right"])
+    droplist_props["align"] = ref("alignText")
     add_variants("droplist", node_variants("droplist", droplist_props, ["options"]))
     for alias in ("row", "column", "grid", "stack"):
         props = {**common, **{k: property_shape(k) for k in NODE_PROPS["box"]}}
         props.pop("font")
-        props["align"] = enum_expr(["start", "center", "end", "stretch"])
+        props["align"] = ref("alignBox")
         add_variants(alias, node_variants(alias, props))
     panel_alias_props = {**common, **{k: property_shape(k) for k in NODE_PROPS["dynamic-panel"]}}
     panel_alias_props.pop("font", None)
@@ -277,7 +322,7 @@ def language_schema():
                 if name in item_props:
                     item_props[name] = ref("node")
             if "all" in item_props:
-                item_props["all"] = {"type": "boolean"}
+                item_props["all"] = boolean_t
             if kind in ("searchable-list", "master-detail") and list_name == "filters":
                 item = either(text, obj(item_props))
             elif kind == "carousel" and list_name == "slides":
@@ -679,3 +724,54 @@ def language_schema():
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "RP/1 prototype language", "description": "RP/1 standard AST, sugar and macro source shapes. Run check for expression types, dynamic component argument names, references, row scope, dataset columns and target support.", **result, "$defs": defs,
             "x-source-properties-by-type": {kind: sorted(fields) for kind, fields in sorted(source_properties.items())},
             "x-source-property-conditions": conditions}
+
+
+def dump_language_schema(schema=None):
+    """Serialize the RP/1 schema with compact branch lines so diffs stay readable and tiny."""
+    data = language_schema() if schema is None else schema
+    c = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    out = ["{"]
+    top_items = list(data.items())
+    for i, (k, v) in enumerate(top_items):
+        comma = "," if i + 1 < len(top_items) else ""
+        if k == "properties":
+            out.append('  "properties": {')
+            pitems = list(v.items())
+            for j, (pk, pv) in enumerate(pitems):
+                out.append(f"    {c(pk)}: {c(pv)}{',' if j + 1 < len(pitems) else ''}")
+            out.append(f"  }}{comma}")
+        elif k == "$defs":
+            out.append('  "$defs": {')
+            ditems = list(v.items())
+            for j, (dk, dv) in enumerate(ditems):
+                dc = "," if j + 1 < len(ditems) else ""
+                if dk == "node":
+                    out.append('    "node": {')
+                    out.append('      "type": "object",')
+                    out.append('      "anyOf": [')
+                    for a_i, av in enumerate(dv["anyOf"]):
+                        out.append(f"        {c(av)}{',' if a_i + 1 < len(dv['anyOf']) else ''}")
+                    out.append('      ],')
+                    out.append('      "allOf": [')
+                    for a_i, av in enumerate(dv["allOf"]):
+                        out.append(f"        {c(av)}{',' if a_i + 1 < len(dv['allOf']) else ''}")
+                    out.append('      ]')
+                    out.append(f"    }}{dc}")
+                elif dk == "action":
+                    out.append('    "action": {"anyOf": [')
+                    for a_i, av in enumerate(dv["anyOf"]):
+                        out.append(f"      {c(av)}{',' if a_i + 1 < len(dv['anyOf']) else ''}")
+                    out.append(f"    ]}}{dc}")
+                else:
+                    out.append(f"    {c(dk)}: {c(dv)}{dc}")
+            out.append(f"  }}{comma}")
+        elif k in ("x-source-properties-by-type", "x-source-property-conditions"):
+            out.append(f"  {c(k)}: {{")
+            xitems = list(v.items())
+            for j, (xk, xv) in enumerate(xitems):
+                out.append(f"    {c(xk)}: {c(xv)}{',' if j + 1 < len(xitems) else ''}")
+            out.append(f"  }}{comma}")
+        else:
+            out.append(f"  {c(k)}: {c(v)}{comma}")
+    out.append("}")
+    return "\n".join(out) + "\n"

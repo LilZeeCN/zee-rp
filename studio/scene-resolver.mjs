@@ -66,15 +66,6 @@ export function measureLineWidth(line, fontSize = 14, fontWeight = 400, letterSp
   );
 }
 
-export function wrapTextLines(text, maxWidth, fontSize = 14, fontWeight = 400, letterSpacing = 0, fontFamily = 'PingFang SC') {
-  return wrapTextLinesExact(text, maxWidth, {
-    fontFamily,
-    fontSize,
-    fontWeight,
-    letterSpacing,
-  });
-}
-
 export function measureTextBox(node, availableW = null, options = {}) {
   return measureTextBoxExact(node, availableW, options);
 }

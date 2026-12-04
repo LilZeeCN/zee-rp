@@ -523,29 +523,6 @@ def _apply_semantic_intent_op(patched, op_spec, op_path):
             prod["shell"] = shell
 
 
-def merge_gui_passthrough(base_spec, gui_spec, ai_patched_spec=None):
-    """3-way merge preserving GUI passthrough_layer decorations alongside AI semantic updates."""
-    target = copy.deepcopy(ai_patched_spec if ai_patched_spec is not None else base_spec)
-    gui_layers = {}
-    for idx, pg in enumerate(gui_spec.get("pages", []) if isinstance(gui_spec, dict) else []):
-        if isinstance(pg, dict) and "passthrough_layer" in pg:
-            gui_layers[pg.get("id", f"page_{idx}")] = copy.deepcopy(pg["passthrough_layer"])
-    if isinstance(target.get("pages"), list):
-        for idx, pg in enumerate(target["pages"]):
-            if isinstance(pg, dict):
-                pid = pg.get("id", f"page_{idx}")
-                if pid in gui_layers:
-                    existing = pg.get("passthrough_layer", [])
-                    merged = list(existing) if isinstance(existing, list) else []
-                    seen_names = {item.get("name") for item in merged if isinstance(item, dict) and item.get("name")}
-                    for item in gui_layers[pid] if isinstance(gui_layers[pid], list) else [gui_layers[pid]]:
-                        if isinstance(item, dict) and item.get("name") in seen_names:
-                            continue
-                        merged.append(item)
-                    pg["passthrough_layer"] = merged
-    return target
-
-
 def _build_effective_theme(lowered, page):
     try:
         from proto import THEMES, resolve_color as _res_col
