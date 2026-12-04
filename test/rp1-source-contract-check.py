@@ -82,6 +82,54 @@ computed total op=count dataset=tasks scope=dataset
         self.assertEqual(rt.variables["selected"], "Beta")
         self.assertEqual(rt.current_page, "details")
 
+    def test_shared_board_moves_one_card_from_either_declaration_order(self):
+        source = Path(__file__).with_name("fixtures").joinpath("rp1-shared-board.rp1").read_text()
+        for reverse in (False, True):
+            spec = dsl_to_spec(source)
+            self.assertEqual(dsl_to_spec(spec_to_dsl(spec)), spec)
+            if reverse:
+                page = spec["pages"][0]
+                root = page["root"]
+                board_columns = next(node for node in root["children"] if node["id"] == "columns")
+                board_columns["children"].reverse()
+            rt = ReferenceRuntime(compile_language(spec))
+            lane_names = ("queue", "scheduled", "running", "done")
+
+            def check(expected):
+                self.assertEqual([rt.variables[name + "_n"] for name in lane_names] + [rt.variables["all_n"]], expected)
+                lanes = {k: rt.resolve_trigger_name(k) for k in lane_names}
+                physical = [rt.repeaters[native]["rows"] for native in lanes.values()]
+                self.assertTrue(all(rows == physical[0] for rows in physical[1:]))
+                self.assertEqual(len(physical[0]), expected[-1])
+                return {k: [r["id"] for r in rt.visible_rows(v)] for k, v in lanes.items()}
+
+            check([2, 2, 2, 3, 9])
+            rt.trigger("queue/advance", row_index=1)
+            self.assertEqual(check([1, 3, 2, 3, 9]), {
+                "queue": ["t01"], "scheduled": ["t02", "t03", "t04"],
+                "running": ["t05", "t06"], "done": ["t07", "t08", "t09"],
+            })
+            rt.trigger("filter")
+            check([1, 1, 2, 3, 9])
+            rt.trigger("clear")
+            check([1, 3, 2, 3, 9])
+            rt.trigger("create")
+            check([1, 3, 2, 4, 10])
+            rt.trigger("remove")
+            check([1, 2, 2, 4, 9])
+
+    def test_shared_views_do_not_silently_clone_across_pages(self):
+        source = HEADER.replace("model=Task", "model=Task shared=true") + PAGE + REPS[0]
+        source += 'page #other [600x520] name="Other"\n  column #root [fillxfill] padding=16 gap=8\n' + REPS[1]
+        result = diagnose_spec(dsl_to_spec(source))
+        self.assertEqual(result["diagnostics"][0]["code"], "E_SHARED_VIEW_SCOPE")
+
+    def test_shared_views_reject_a_dynamic_base_predicate(self):
+        src = HEADER.replace("model=Task", "model=Task shared=true") + 'var match: text = "queue"\n'
+        src += PAGE + REPS[0].replace("item.stage == 'queue'", "item.stage == var.match")
+        result = diagnose_spec(dsl_to_spec(src))
+        self.assertEqual(result["diagnostics"][0]["code"], "E_SHARED_VIEW_SCOPE")
+
     def test_zero_area_has_no_phantom_border(self):
         img = Image.new("RGB", (32, 32), "white")
         root = {"isGroup": True, "_x": 2, "_y": 3, "_w": 0, "_h": 1}

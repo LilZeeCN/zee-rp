@@ -447,6 +447,7 @@
     "test/rp-acceptance-check.py",
     "test/rp-aggregate-check.py",
     "test/rp1-source-contract-check.py",
+    "test/fixtures/rp1-shared-board.rp1",
     "test/rp-architecture-upgrades-check.py",
     "test/rp-audit-gaps-check.py",
     "test/rp-audit-native-check.mjs",

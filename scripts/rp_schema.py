@@ -500,7 +500,7 @@ def language_schema():
     )
     model = {"type": "object", "propertyNames": ident, "additionalProperties": domain_field_spec}
     rows = array({"type": "object", "additionalProperties": scalar})
-    dataset = obj({"model": ident, "rows": rows}, ["rows"])
+    dataset = obj({"model": ident, "rows": rows, "shared": {"type": "boolean"}}, ["rows"])
     dataset["anyOf"] = [{"required": ["model"]}, {"properties": {"rows": {"minItems": 1}}}]
     selection_view = obj({"id": ident, "source": ident, "dataset": ident, "key": ident, "selector": nonempty, "variable": nonempty,
         "page": ident, "fields": {"type": "object", "additionalProperties": text}, "targets": {"type": "object", "additionalProperties": text}})

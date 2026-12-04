@@ -253,8 +253,8 @@ def spec_to_dsl(spec):
                 for row in dval:
                     lines.append(f"  - {_fmt_kv_pairs(row)}")
             elif isinstance(dval, dict):
-                m_part = f" model={_fmt_scalar(dval['model'])}" if "model" in dval else ""
-                lines.append(f"dataset {dname}{m_part}")
+                dataset_head = _fmt_kv_pairs(dval, skip={"rows"})
+                lines.append(f"dataset {dname} {dataset_head}".rstrip())
                 for row in dval.get("rows", []):
                     lines.append(f"  - {_fmt_kv_pairs(row)}")
 

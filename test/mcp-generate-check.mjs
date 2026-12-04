@@ -98,6 +98,21 @@ try {
     assert.equal(result.eventCoverage.declared, result.eventCoverage.materialized);
     assert(result.eventCoverage.declared > 0);
   });
+  await check('shared board builds four native projections from one dataset', async () => {
+    const rp1 = readFileSync(join(root, 'test/fixtures/rp1-shared-board.rp1'), 'utf8');
+    const result = await call('generate_prototype', {
+      rp1, output: join(work, 'shared-board.rp'), nativeHandoff: 'strict', noCache: true, compact: false,
+    });
+    assert.equal(result.status, 'completed', JSON.stringify(result));
+    assert.equal(result.editorHandoff.status, 'passed');
+    const assetDir = result.output.replace(/\.rp$/, '.assets');
+    const plan = JSON.parse(readFileSync(join(assetDir, 'compile-plan.json'), 'utf8'));
+    assert.equal(plan.pages[0].repeaters.length, 4);
+    assert(plan.pages[0].repeaters.every(rep => rep.rows.length === 9));
+    const native = await readRpViaMcp(result.output);
+    assert.equal(native.counts.danglingRefs, 0);
+    assert.equal(result.eventCoverage.declared, result.eventCoverage.materialized);
+  });
   await check('one MCP call expands semantic pages and verifies actual native handoff', async () => {
     const semantic = JSON.parse(readFileSync(join(root, 'examples/composition/workshop.json')));
     const result = await call('generate_prototype', { spec: semantic, output: join(work,'semantic.rp') });

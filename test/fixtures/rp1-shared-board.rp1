@@ -1,0 +1,53 @@
+rp/1 target=9 name="Shared board" domain=web theme=enterprise-light
+model Task id=text title=text stage="enum(queue|scheduled|running|done)"
+dataset tasks model=Task shared=true
+  - id="t01" title="Alpha" stage="queue"
+  - id="t02" title="Bravo" stage="queue"
+  - id="t03" title="Charlie" stage="scheduled"
+  - id="t04" title="Delta" stage="scheduled"
+  - id="t05" title="Echo" stage="running"
+  - id="t06" title="Foxtrot" stage="running"
+  - id="t07" title="Golf" stage="done"
+  - id="t08" title="Hotel" stage="done"
+  - id="t09" title="India" stage="done"
+computed queue_n op=count repeater=queue
+computed scheduled_n op=count repeater=scheduled
+computed running_n op=count repeater=running
+computed done_n op=count repeater=done
+computed all_n op=count dataset=tasks scope=dataset
+page #board [880x540] name="Board"
+  column #board_root [fillxfill] padding=24 gap=16
+    row #summary [fillx40] gap=12
+      label #queue_n [128x32] "=concat('Queue ', var.queue_n)"
+      label #scheduled_n [128x32] "=concat('Scheduled ', var.scheduled_n)"
+      label #running_n [128x32] "=concat('Running ', var.running_n)"
+      label #done_n [128x32] "=concat('Done ', var.done_n)"
+      label #all_n [128x32] "=concat('Total ', var.all_n)"
+    row #columns [fillx300] gap=12
+      repeater #queue [192x296] dataset=tasks key=id rowHeight=56 rowGap=4 where="=item.stage == 'queue'"
+        :template
+          row #card [fillx56] padding=4 gap=4
+            label #title [88x40] "=item.title"
+            button #advance [88x40] "Advance"
+              +onClick [{"type":"data-update","target":"queue","where":"=item.id == caller.id","set":{"stage":"scheduled"}}]
+      repeater #scheduled [192x296] dataset=tasks key=id rowHeight=56 rowGap=4 where="=item.stage == 'scheduled'"
+        :template
+          column #card [fillx56] padding=4
+            label #title [176x40] "=item.title"
+      repeater #running [192x296] dataset=tasks key=id rowHeight=56 rowGap=4 where="=item.stage == 'running'"
+        :template
+          column #card [fillx56] padding=4
+            label #title [176x40] "=item.title"
+      repeater #done [192x296] dataset=tasks key=id rowHeight=56 rowGap=4 where="=item.stage == 'done'"
+        :template
+          column #card [fillx56] padding=4
+            label #title [176x40] "=item.title"
+    row #actions [fillx52] gap=12
+      button #create [140x40] "Add completed"
+        +onClick [{"type":"data-add","target":"running","rows":[{"id":"t10","title":"Juliet","stage":"done"}]}]
+      button #remove [140x40] "Delete Charlie"
+        +onClick [{"type":"data-delete","target":"done","where":"=item.id == 't03'"}]
+      button #filter [140x40] "Filter scheduled"
+        +onClick [{"type":"data-filter","target":"scheduled","name":"only_delta","where":"=item.id == 't04'"}]
+      button #clear [140x40] "Clear extra filter"
+        +onClick [{"type":"data-clear-filter","target":"scheduled","name":"only_delta"}]

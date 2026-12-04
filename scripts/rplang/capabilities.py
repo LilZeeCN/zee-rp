@@ -42,6 +42,12 @@ SYNTAX_RULES = [
         "examples": ["+onClick:\n  set $tries = $tries + 1\n  if $tries >= 3:\n    set @msg = \"已达上限\""],
     },
     {
+        "id": "shared-repeater-views",
+        "title": "同页中继器共享数据",
+        "rule": "给 dataset 声明 shared=true，允许同一页面上使用同一行键的中继器共享增删改；每个 where 仍是独立视图，排序、筛选、分页也独立。整表统计 scope=dataset，可见统计指定 repeater。",
+        "examples": ["dataset tasks model=Task shared=true", "computed queued op=count repeater=queue", "computed total op=count dataset=tasks scope=dataset"],
+    },
+    {
         "id": "transaction-guards",
         "title": "带前置守卫的数据事务",
         "rule": "规则/事务中的前置守卫未通过时保持变量与中继器数据零变更；全部守卫通过后原子提交副作用。",

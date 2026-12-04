@@ -13,6 +13,10 @@ from .core import fixed_decimal
 from .core import AXURE_GLOBALS, BOUND_OPS, BOUND_SIDES, DRAG_MODES, MOVE_EASINGS, MOVE_MODES, PAGE_EVENTS, PANEL_ANIMATIONS, PANEL_GESTURES, PANEL_MODES, WIDGET_GEOM_ACCESSORS, _js_mod
 from .core import ACTION_PROPS, BOX_ALIGN_ALIASES, BOX_TEXT_CONTAINER_KEYS, BOX_TEXT_STYLE_KEYS, CARD_CONTENT_KEYS, CHECK_KINDS, COLOR_TOKENS, DEVICE_CANVAS_PRESETS, EVENTS, EVENT_SHORTHANDS, FORM_KINDS, FUNCTION_REGISTRY, GEOMETRY, INLINE_EXPR_HINT_RE, JUSTIFY_ALIASES, LanguageError, MACRO_ITEM_PROPS, MACRO_PROPS, MACRO_SLOTS, NODE_PROPS, NODE_SOURCE_ALIASES, OPTION_KINDS, SCALARS, SHORTHAND_NODE_KINDS, STATE_STYLE_KEYS, TEXT_ALIGN_ALIASES, TEXT_INPUT_KINDS, THEMES, _estimate_visual_px, _resolve_pointer, are_when_asts_mutually_exclusive, eval_builtin_function, expand_carousel_macro, expand_data_table_macro, expand_detail_card_macro, expand_form_card_macro, expand_kv_list_macro, expand_list_item_macro, expand_master_detail_macro, expand_nav_bar_macro, expand_phone_shell_macro, expand_progress_bar_macro, expand_searchable_list_macro, expand_slider_captcha_macro, expand_stat_row_macro, expand_tab_bar_macro, expand_wizard_card_macro, fail, fields, ident, is_inline_expr_text, normalize_color_token, normalize_font_weight, normalize_panel_state_dict, normalize_panel_states_in_tree, parse_domain_type, parse_font_shorthand, parse_inline_expr, parse_template_string, ptr, sanitize_dingbats, suggest_function_names, unescape_literal_text, validate_device, validate_font_size, validate_source_tree, validate_statecharts
 
+SHARED_VIEW_FILTER = "rp1_view_filter"
+DATA_WRITES = {"data-add", "data-delete", "data-update"}
+
+
 class Frontend:
     def __init__(self, spec):
         validate_source_tree(spec)
@@ -2478,6 +2482,40 @@ class Frontend:
         if fn == "isNotOver": return True
         return eval_builtin_function(fn, args, time_ms=0)
 
+    def prepare_shared_views(self, by_id):
+        shared_groups = {}
+        for rid, context in self.repeaters.items():
+            if context["shared"]:
+                shared_groups.setdefault(context["datasetName"], []).append((rid, context))
+        for name, entries in shared_groups.items():
+            pages = {ctx["pageId"] for _, ctx in entries}
+            keys = {ctx["key"] for _, ctx in entries}
+            if len(pages) > 1 or len(keys) > 1:
+                fail("E_SHARED_VIEW_SCOPE", ptr("/datasets", name),
+                     "A shared dataset needs one page and one row key across all its Repeaters")
+            cases = []
+            for rid, ctx in sorted(entries):
+                ctx["sharedPeers"] = sorted(other["name"] for _, other in entries if other is not ctx)
+                if "viewWhere" in ctx:
+                    cases.append({
+                        "description": f"初始化视图 {rid.rsplit('/', 1)[-1]}",
+                        "isNewIfGroup": True,
+                        "actions": [{"type": "data-filter", "target": ctx["name"], "label": SHARED_VIEW_FILTER,
+                                     "predicate": ctx["viewWhere"]}],
+                    })
+            if cases:
+                page_id = entries[0][1]["pageId"]
+                by_id[page_id]["interactions"].insert(0, {
+                    "trigger": "page", "sourceId": page_id, "sourcePointer": ptr("/datasets", name),
+                    "aggregateInitialization": True,
+                    "events": [{"event": "OnLoad", "cases": cases}],
+                })
+
+    @staticmethod
+    def aggregate_source_rows(context, scope):
+        rows = context.get("fullRows", context["rows"]) if scope == "dataset" else context["rows"]
+        return rows[:context["pageSize"]] if scope == "visible" and context["pageSize"] else rows
+
     def prepare_computed_vars(self):
         self.compiled_aggregates = []
         self.compiled_formulas = []
@@ -2514,12 +2552,14 @@ class Frontend:
                 if not candidates:
                     fail("E_DATASET", cptr, f"Aggregate variable '{vname}' references unknown Repeater/dataset '{tref}'")
                 if agg_scope == "dataset":
-                    # Native writes target one physical Repeater. A where-filtered
-                    # seed is not a complete data owner and cannot count as one.
-                    candidates = [(rid, ctx) for rid, ctx in candidates if "filteredBy" not in ctx]
+                    # Complete shared replicas are interchangeable for a full
+                    # scan. A legacy where-filtered seed lost rows at compile time.
+                    candidates = [(rid, ctx) for rid, ctx in candidates if ctx["shared"] or "filteredBy" not in ctx]
                     if not candidates:
                         fail("E_COMPUTED_DATASET_OWNER", cptr,
-                             f"Aggregate '{vname}' needs an unfiltered Repeater as the owner of dataset '{dataset or tref}'")
+                             f"Aggregate '{vname}' needs an unfiltered Repeater or shared dataset '{dataset or tref}'")
+                    if not explicit and dataset in self.datasets and self.datasets[dataset].get("shared"):
+                        candidates = sorted(candidates)[:1]
                 if len(candidates) != 1:
                     ids = sorted(rid for rid, _ in candidates)
                     fail("E_COMPUTED_AMBIGUOUS", cptr,
@@ -2538,9 +2578,7 @@ class Frontend:
                         fail("E_PROPERTY_REQUIRED", cptr, "sum aggregate requires 'field' or 'expr'")
                     raw_f = fspec if (isinstance(fspec, str) and fspec.startswith("=")) or isinstance(fspec, dict) else {"item": fspec}
                     val_ast = self.runtime(self.expression(raw_f, {"_repeater_shadows_item": True}, cptr), row_scope, cptr, expected="number", row=(rep_id, rep_ctx))
-                initial_rows = rep_ctx["rows"]
-                if agg_scope == "visible" and rep_ctx.get("pageSize"):
-                    initial_rows = initial_rows[:rep_ctx["pageSize"]]
+                initial_rows = self.aggregate_source_rows(rep_ctx, agg_scope)
                 init_total = 0
                 for r in initial_rows:
                     if where_ast is None or bool(self._eval_static_ast(where_ast, r)):
@@ -2611,8 +2649,7 @@ class Frontend:
                 value = self._eval_static_ast(item["ast"])
             else:
                 context = self.repeaters[item["repeaterId"]]
-                rows = context["rows"]
-                if item["scope"] == "visible" and context["pageSize"]: rows = rows[:context["pageSize"]]
+                rows = self.aggregate_source_rows(context, item["scope"])
                 value = sum(self._eval_static_ast(item["valAst"], row) for row in rows if item["whereAst"] is None or bool(self._eval_static_ast(item["whereAst"], row)))
             if isinstance(value, float) and value.is_integer(): value = int(value)
             self.variables[item["name"]]["value"] = value
@@ -2641,13 +2678,18 @@ class Frontend:
                         "actions": [{"type": "set-variable", "variable": formula["name"], "runtime": formula["ast"]}]})
                     changed_formulas.add(formula["name"])
             for aggregate in page_aggregates:
-                cases.append({"description": "初始化汇总变量", "isNewIfGroup": True,
-                    "actions": [{"type": "set-variable", "variable": aggregate["name"], "value": 0}]})
+                name = aggregate["name"]
+                pure = not (aggregate["variables"] or aggregate["widgets"] or any(
+                    self._ast_has_dynamic_runtime(ast) for ast in (aggregate["whereAst"], aggregate["valAst"])))
+                cases.append({"description": f"初始化汇总 {name}", "isNewIfGroup": True,
+                    "actions": [{"type": "set-variable", "variable": name,
+                                 "value": self.variables[name]["value"] if pure else 0}]})
+                if pure:
+                    continue
                 context = self.repeaters[aggregate["repeaterId"]]
-                rows = context["rows"]
-                if aggregate["scope"] == "visible" and context["pageSize"]: rows = rows[:context["pageSize"]]
-                for row in rows:
-                    case = {"description": "累加统计行", "isNewIfGroup": True,
+                rows = self.aggregate_source_rows(context, aggregate["scope"])
+                for index, row in enumerate(rows, 1):
+                    case = {"description": f"累加 {name} · 数据行 {index}", "isNewIfGroup": True,
                         "actions": [{"type": "set-variable", "variable": aggregate["name"], "runtime": {
                             "kind": "binary", "op": "+", "valueType": "number",
                             "left": {"kind": "variable", "name": aggregate["name"], "valueType": "number"},
@@ -2852,7 +2894,10 @@ class Frontend:
                 "events": [{"event": "OnItemLoad", "cases": [{
                     "description": f"汇总统计 {agg['name']}",
                     "isNewIfGroup": True, "condition": "if",
-                    "when": {"left": {"runtime": guard_check}, "op": "==", "right": {"runtime": {"kind": "literal", "value": True, "valueType": "boolean"}}},
+                    "when": ({"left": {"variable": agg["guardVar"]}, "op": "==", "right": 1}
+                             if agg["whereAst"] is None else
+                             {"left": {"runtime": guard_check}, "op": "==",
+                              "right": {"runtime": {"kind": "literal", "value": True, "valueType": "boolean"}}}),
                     "actions": [{"type": "set-variable", "variable": agg["name"], "runtime": accum_ast}],
                 }]}],
             })
@@ -2889,9 +2934,24 @@ class Frontend:
             return any(Frontend._ast_reads_widget(item, target_name) for item in node)
         return False
 
+    @staticmethod
+    def shared_write_actions(action):
+        source = action["target"]
+        def retarget(node, peer):
+            if isinstance(node, dict):
+                return {k: (peer if k in {"target", "repeater"} and v == source else retarget(v, peer))
+                        for k, v in node.items() if k != "_sharedPeers"}
+            if isinstance(node, list):
+                return [retarget(v, peer) for v in node]
+            return node
+        # Source action first; caller-row expressions were captured before
+        # entering this group and target Item reads are rebound per replica.
+        return [retarget(action, peer) for peer in [source, *action.get("_sharedPeers", [])]]
+
     def add_binding_refresh(self, pages, bindings):
         page_bindings = [b for b in bindings if not b["row"]]
         symbols_by_name = {s["name"]: s for s in self.symbols.values()}
+        shared_repeater_names = {r["name"] for r in self.repeaters.values() if r["shared"]}
         formulas = getattr(self, "compiled_formulas", [])
         aggregates = getattr(self, "compiled_aggregates", [])
         page_conditionals = getattr(self, "compiled_page_conditionals", [])
@@ -2929,6 +2989,7 @@ class Frontend:
                         actions = []
                         for action in case["actions"]:
                             changed_variables, changed_widgets, guards_to_close = set(), set(), set()
+                            mutated_repeaters = set()
                             if action["type"] == "link":
                                 for view in self.compiled_selection_views:
                                     if action.get("page") != self.pages[view["pageId"]]["name"] or view["pageId"] == page["slug"]:
@@ -2945,10 +3006,17 @@ class Frontend:
                                             return value
                                         actions.extend(retarget(view["captureActions"]))
                             if action["type"] in {"data-add", "data-delete", "data-update", "data-filter", "data-clear-filter", "data-sort", "data-clear-sort", "data-page"}:
-                                is_view_op = action["type"] not in {"data-add", "data-delete", "data-update"}
+                                is_view_op = action["type"] not in DATA_WRITES
+                                if "_sharedPeers" in action and event["event"] in {"OnItemLoad", "OnItemResize"}:
+                                    fail("E_SHARED_VIEW_LOOP", interaction["sourcePointer"],
+                                         "A shared dataset write cannot run while a Repeater row is loading or resizing")
+                                physical_actions = self.shared_write_actions(action) if "_sharedPeers" in action else [action]
+                                targets = {a["target"] for a in physical_actions}
+                                if not is_view_op:
+                                    mutated_repeaters = targets
                                 target_aggs = [
                                     a for a in aggregates
-                                    if a["repeaterName"] == action.get("target")
+                                    if a["repeaterName"] in targets
                                     and a.get("scope", "visible") == "visible"
                                     and not interaction.get("aggregateInitialization")
                                 ]
@@ -2956,16 +3024,28 @@ class Frontend:
                                     actions.append({"type": "set-variable", "variable": a["guardVar"], "value": 1})
                                     guards_to_close.add(a["guardVar"])
                                     actions.append({"type": "set-variable", "variable": a["name"], "value": 0})
-                                actions.append(action)
+                                actions.extend(physical_actions)
                                 if action["type"] in {"data-filter", "data-clear-filter"}:
                                     actions.append({"type": "data-page", "target": action["target"], "pageType": "value", "page": "1"})
-                                dataset_aggs = [a for a in aggregates if a["repeaterName"] == action.get("target") and a.get("scope") == "dataset"] if not is_view_op else []
-                                if dataset_aggs:
-                                    for a in dataset_aggs:
+                                dataset_aggs = {}
+                                if not is_view_op:
+                                    for a in aggregates:
+                                        if a["repeaterName"] in targets and a.get("scope") == "dataset":
+                                            dataset_aggs.setdefault(a["repeaterName"], []).append(a)
+                                # A dataset scan is lowered as a native read-only
+                                # delete rule. RP9 issues another row refresh for
+                                # it; close visible tally guards before the scan.
+                                if guards_to_close and (dataset_aggs or targets & shared_repeater_names):
+                                    actions.append({"type": "wait", "ms": 0})
+                                    for guard in sorted(guards_to_close):
+                                        actions.append({"type": "set-variable", "variable": guard, "value": 0})
+                                    guards_to_close.clear()
+                                for owner, totals in dataset_aggs.items():
+                                    for a in totals:
                                         actions.append({"type": "set-variable", "variable": a["name"], "value": 0})
                                         changed_variables.add(a["name"])
-                                    actions.append({"type": "data-delete", "target": action["target"], "selectionType": 2,
-                                        "predicate": {"kind": "aggregate-scan", "valueType": "boolean", "aggregates": dataset_aggs}})
+                                    actions.append({"type": "data-delete", "target": owner, "selectionType": 2,
+                                        "predicate": {"kind": "aggregate-scan", "valueType": "boolean", "aggregates": totals}})
                                 for a in target_aggs:
                                     changed_variables.add(a["name"])
                             elif action["type"] == "binding-refresh":
@@ -3029,7 +3109,7 @@ class Frontend:
                                     if sv["pageId"] != page["slug"]:
                                         continue
                                     if sv["variable"] in changed_variables or (
-                                        action["type"] in {"data-add", "data-update", "data-delete"} and action.get("target") == sv["repeaterName"]
+                                        sv["repeaterName"] in mutated_repeaters
                                     ):
                                         actions.extend(copy.deepcopy(sv["scanActions"]))
                                         for s_act in sv["scanActions"]:
@@ -3397,7 +3477,12 @@ class Frontend:
         name = self.register(logical, "repeater", source, path)
         context = {"name": name, "model": model, "modelName": dataset["model"], "datasetName": source.get("dataset"),
                    "rows": dataset["rows"], "key": key, "ownerScope": scope, "pageId": scope.split("/")[0],
-                   "pageSize": source.get("pageSize", 0), "hiddenLookup": bool(source.get("_hidden_lookup"))}
+                   "pageSize": source.get("pageSize", 0), "hiddenLookup": bool(source.get("_hidden_lookup")),
+                   "shared": dataset.get("shared") is True}
+        if context["shared"]:
+            context["fullRows"] = dataset["rows"]
+        if context["shared"] and (scope != context["pageId"] or context["hiddenLookup"] or source.get("_master_instance")):
+            fail("E_SHARED_VIEW_SCOPE", path, "Shared dataset views must be regular Repeaters on one page, outside panel states and masters")
         self.repeaters[logical] = context
         # 编译期行过滤：repeater 自带 where 时，模板与行集合都用过滤后的结果。
         # 与 Studio 的 repeaterSetFilter 是同一语义，只是发生在源码编译阶段。
@@ -3413,11 +3498,20 @@ class Frontend:
                 fail("E_WHERE", wptr, f"repeater where 求值失败：{err}")
             context["rows"] = filtered
             context["filteredBy"] = source["where"]
+            if context["shared"]:
+                def dynamic_dependency(ast):
+                    if isinstance(ast, dict):
+                        return ast.get("kind") in {"variable", "widget"} or any(dynamic_dependency(v) for v in ast.values())
+                    return isinstance(ast, list) and any(dynamic_dependency(v) for v in ast)
+                if dynamic_dependency(where_ast) or self._ast_has_dynamic_runtime(where_ast):
+                    fail("E_SHARED_VIEW_SCOPE", wptr, "Shared view where must depend only on row fields and constants; use a runtime data-filter for other dependencies")
+                context["viewWhere"] = where_ast
         rows_for_render = context["rows"]
         template = self.node(source.get("template"), logical + "/item", {**env, "_repeater_shadows_item": True}, ptr(path, "template"), stack, panel_depth)
         result = {"type": "repeater", "name": name, "template": template, "rows": rows_for_render, "model": model,
                   "rowGap": source.get("rowGap", 0), "rowHeight": source.get("rowHeight", 48), "pageSize": source.get("pageSize", 0),
                   **({"where": source["where"]} if source.get("where") is not None else {}),
+                  **({"_shared_data_rows": dataset["rows"]} if context["shared"] else {}),
                   **{k: source[k] for k in (GEOMETRY | {"adaptive", "_hidden_lookup", "_master_instance", "_master_slot"}) if k in source}}
         if "on" in source:
             fields(source["on"], source["on"], ptr(path, "on"))
@@ -3453,6 +3547,8 @@ class Frontend:
             )
             if bridge_panel is None:
                 fail("E_DATA_SCOPE", path, "Repeater data actions must share its panel-state record or target an enclosing record")
+        if context["shared"] and kind in DATA_WRITES and bridge_panel is not None:
+            fail("E_SHARED_VIEW_SCOPE", path, "Shared dataset mutations must originate in the page record, not a panel-state bridge")
         out = {"type": kind, "target": symbol["name"]}
         if kind == "data-add":
             rows = action.get("rows")
@@ -3510,10 +3606,16 @@ class Frontend:
         caller_item_pre = []
         caller_rep_id, caller_rep_ctx = self.row_context(scope)
 
+        shared_write = kind in DATA_WRITES and bool(context.get("sharedPeers"))
+
         def hoist_caller_items(node):
             if not isinstance(node, dict):
                 return node
-            if node.get("kind") == "caller_item" or (
+            capture = shared_write and (node.get("kind") in {"variable", "widget", "global"} or (
+                kind == "data-add" and node.get("kind") == "item" and caller_rep_ctx is not None
+                and node.get("repeater") == caller_rep_ctx["name"]
+            ))
+            if capture or node.get("kind") == "caller_item" or (
                 node.get("kind") == "item" and caller_rep_ctx is not None and node.get("repeater") == caller_rep_ctx["name"] and caller_rep_ctx["name"] != context["name"]
             ):
                 self.bridge_var_counter += 1
@@ -3524,7 +3626,8 @@ class Frontend:
                 caller_item_pre.append({
                     "type": "set-variable",
                     "variable": cvar,
-                    "runtime": {"kind": "item", "repeater": node["repeater"], "field": node["field"], "valueType": vtype},
+                    "runtime": ({"kind": "item", "repeater": node["repeater"], "field": node["field"], "valueType": vtype}
+                                if node["kind"] == "caller_item" else copy.deepcopy(node)),
                 })
                 return {"kind": "variable", "name": cvar, "valueType": vtype}
             out_node = dict(node)
@@ -3544,6 +3647,22 @@ class Frontend:
             out["updates"] = [{"column": u["column"], "runtime": hoist_caller_items(u["runtime"])} for u in out["updates"]]
 
         if bridge_panel is None:
+            view = context.get("viewWhere")
+            if view and kind in {"data-filter", "data-clear-filter"}:
+                if out.get("label") == SHARED_VIEW_FILTER:
+                    fail("E_SHARED_VIEW_FILTER", ptr(path, "name"), "That filter name is reserved for the shared view")
+                if kind == "data-filter":
+                    out["predicate"] = {"kind": "binary", "op": "&&", "left": view,
+                                        "right": out["predicate"], "valueType": "boolean"}
+                else:
+                    restore = {"type": "data-filter", "target": out["target"], "label": SHARED_VIEW_FILTER,
+                               "predicate": view}
+                    if not out.get("label"):
+                        return restore
+                    restore["removeOthers"] = False
+                    return [out, restore]
+            if kind in DATA_WRITES and context.get("sharedPeers"):
+                out["_sharedPeers"] = context["sharedPeers"]
             base_acts = [{"type": "data-clear-sort", "target": out["target"]}, out] if kind == "data-sort" else [out]
             if caller_item_pre:
                 return [*caller_item_pre, *base_acts]
@@ -4855,7 +4974,9 @@ class Frontend:
         fields(self.datasets, self.datasets, "/datasets")
         for name, dataset in self.datasets.items():
             dp = ptr("/datasets", name)
-            fields(dataset, {"model", "rows"}, dp)
+            fields(dataset, {"model", "rows", "shared"}, dp)
+            if "shared" in dataset and type(dataset["shared"]) is not bool:
+                fail("E_TYPE", ptr(dp, "shared"), "shared must be a boolean")
             if dataset.get("model") not in self.models:
                 fail("E_TYPE_NAME", ptr(dp, "model"), "Unknown dataset model")
             if not isinstance(dataset.get("rows"), list):
@@ -4966,6 +5087,7 @@ class Frontend:
                 result["masters"] = copy.deepcopy(self.page_master_placements[pid])
             lowered["pages"].append(result)
         by_id = {p["slug"]: p for p in lowered["pages"]}
+        self.prepare_shared_views(by_id)
         compiled_bindings = self.compile_bindings(by_id)
         for logical, scope, declarations, path in self.pending:
             symbol = self.symbols[logical]

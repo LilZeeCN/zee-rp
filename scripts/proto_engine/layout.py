@@ -1232,7 +1232,8 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             requested, fit = repeater_viewport(len(all_rows), int(node.get("pageSize") or 0), row_h, row_gap, nh)
             repeaters.append({"name": name, "x": nx, "y": ny, "w": nw, "h": nh,
                 "template": node["template"], "rowHeight": node["rowHeight"], "rowGap": node.get("rowGap", 0),
-                "pageSize": node.get("pageSize", 0), "model": node["model"], "rows": node["rows"],
+                "pageSize": node.get("pageSize", 0), "model": node["model"],
+                "rows": node["rows"] if include_dynamic_panel_placeholders else node.get("_shared_data_rows", node["rows"]),
                 "hiddenLookup": bool(node.get("_hidden_lookup")), "hostBackground": active_bg[0],
                 "viewportRows": (requested, fit)})
             if node.get("_hidden_lookup"):

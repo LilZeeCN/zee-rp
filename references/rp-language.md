@@ -346,7 +346,9 @@ computed total op=count dataset=tasks repeater=all_tasks scope=dataset
 invariant all_rows expr="=var.total == 9"
 ```
 
-`scope=dataset` 扫描**未在源码上写 `where` 的原生 Repeater**，包含被运行时筛选隐藏和其他分页中的行。同一数据集名只共享初始数据声明，不等于不同 Repeater 的增删改会同步。用于整表统计时，要在选定的数据拥有者上执行数据变更；跨实例同步另需建模。增删改会重算相关聚合，筛选、排序、分页只重算可见聚合。
+`scope=dataset` 统计完整数据，包含被运行时筛选隐藏和其他分页中的行。普通数据集共享初始行声明，不同步增删改；整表统计需要未写源码 `where` 的中继器。
+
+需要看板各列随同一份数据更新时，写 `dataset tasks model=Task shared=true`（JSON: `"shared": true`）。同页中继器须使用相同行键，各自的 `where` 是仅依赖行字段和常量的视图条件。增删改写一次，自动更新同页各视图；筛选、排序、分页只影响操作的视图。例如 `data-update` 只改所点卡片的 `stage`，不必从一张表删除再向另一张表添加。整表统计可以直接写 `computed total op=count dataset=tasks scope=dataset`；列头统计仍指定 `repeater`。共享数据不跨页、母版和面板状态，也不从行加载事件中写入。
 
 表格 `rowOn` 与普通 Repeater 事件使用同一行作用域：如 `{"set":{"$selected":"=caller.id"}}` 读取实际点击的行。对其他 Repeater 的数据操作，`caller.id` 指发起事件的行，`item.id` 指正在匹配的目标行。
 

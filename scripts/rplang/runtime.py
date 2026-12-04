@@ -76,7 +76,7 @@ class ReferenceRuntime:
         elif kind == "repeater":
             self.repeaters[name] = {
                 "name": name, "page": page_slug, "model": copy.deepcopy(node.get("model", {})),
-                "rows": copy.deepcopy(node.get("rows", [])), "filters": {}, "sort": None,
+                "rows": copy.deepcopy(node.get("_shared_data_rows", node.get("rows", []))), "filters": {}, "sort": None,
                 "page_num": 1, "page_size": node.get("pageSize", 0), "template": node.get("template"),
                 "visible_rows": None,
             }
@@ -324,15 +324,27 @@ class ReferenceRuntime:
                         fail("E_RUNTIME_LIMIT", interaction.get("sourcePointer", "/"), "Reference execution exceeded 10000 case firings")
                     self.execution_trace.append({"page": event_page, "trigger": interaction["trigger"], "event": native_event, "case": idx, "reason": reason})
                     case_actions = case.get("actions", [])
-                    # Axure coalesces repeater refreshes after the last data action
-                    # for that target, rather than reloading rows after every action.
-                    last_refresh = {}
-                    for position, act in enumerate(case_actions):
-                        if act["type"].startswith("data-"):
-                            last_refresh[act["target"]] = position
+                    # Writes to the same target in one turn coalesce. A wait
+                    # yields to the player even when its duration is zero; the
+                    # following segment can trigger a separate row refresh.
+                    refresh_after, scheduled_targets = set(), set()
+                    for position in range(len(case_actions) - 1, -1, -1):
+                        act = case_actions[position]
+                        if act["type"] == "wait":
+                            scheduled_targets.clear()
+                        elif act["type"].startswith("data-"):
+                            target = act["target"]
+                            if (act.get("predicate") or {}).get("kind") == "aggregate-scan":
+                                # RP9 reloads for this read-only rule separately
+                                # from an earlier write to the same Repeater.
+                                refresh_after.add(position)
+                                scheduled_targets.discard(target)
+                            elif target not in scheduled_targets:
+                                scheduled_targets.add(target)
+                                refresh_after.add(position)
                     for position, act in enumerate(case_actions):
                         self._exec_action(act, row=row, row_index=row_index, defer_refresh=True)
-                        if act["type"].startswith("data-") and last_refresh[act["target"]] == position:
+                        if position in refresh_after:
                             self._refresh_repeater(act["target"])
         return fired_cases
 
@@ -549,7 +561,10 @@ class ReferenceRuntime:
                     for u in act.get("updates", []):
                         r[u["column"]] = self.eval_expr(u["runtime"], row=r)
         elif kind == "data-filter" and target in self.repeaters:
-            self.repeaters[target]["filters"] = {act.get("label", "default_filter"): act["predicate"]}
+            filters = self.repeaters[target]["filters"]
+            if act.get("removeOthers") is not False:
+                filters.clear()
+            filters[act.get("label", "default_filter")] = act["predicate"]
             self.repeaters[target]["page_num"] = 1
         elif kind == "data-clear-filter" and target in self.repeaters:
             filters = self.repeaters[target]["filters"]
