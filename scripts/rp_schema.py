@@ -652,7 +652,13 @@ def language_schema():
         "steps": array({"type": "object"}),
         "tabs": array({"type": "object"}),
     }, ["id", "kind"])
-    compute_agg = obj({"op": {"enum": ["count", "sum"]}, "dataset": ident, "field": ref("value"), "where": ref("value"), "scope": {"enum": ["visible", "dataset"]}}, ["op", "dataset"])
+    compute_agg = obj({
+        "op": {"enum": ["count", "sum"]}, "dataset": ident,
+        "repeater": {"type": "string", "minLength": 1}, "target": {"type": "string", "minLength": 1},
+        "field": ref("value"), "expr": ref("value"), "where": ref("value"),
+        "scope": {"enum": ["visible", "dataset"]},
+    }, ["op"])
+    compute_agg["anyOf"] = [{"required": [key]} for key in ("dataset", "repeater", "target")]
     var_spec = either(
         scalar,
         obj({"type": domain_scalar_name, "value": scalar, "compute": either(ref("value"), compute_agg)}),

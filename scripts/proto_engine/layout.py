@@ -209,6 +209,9 @@ def measure_node(node, base_dir=None, available_w=None):
         if spacing:
             tw += max((max(0, len(line) - 1) * spacing for line in str(txt).split("\n")), default=0)
         pad_x = 16 if (node.get("fill") or node.get("stroke")) else 0
+        if is_fill(node.get("w")):
+            node["_inline_min_w"] = (math.ceil(tw + pad_x) if not node.get("wrap")
+                                    and node.get("h") not in (None, "hug", "auto", "fill") else 0)
         if (
             available_w is not None
             and available_w > 0
@@ -288,21 +291,10 @@ def measure_node(node, base_dir=None, available_w=None):
     if children and known_w is not None:
         inner_w = max(0, int(known_w) - pl - pr)
         if layout == "row":
-            def _slot_flex(s):
-                return max((float(c.get("flex") or 0) if float(c.get("flex") or 0) > 0 else (1.0 if is_fill(c.get("w")) else 0.0)) for c in s)
-            flexes = [_slot_flex(s) for s in slots]
-            fixed = sum(max(c["_mw"] for c in s) for s, fl in zip(slots, flexes) if fl <= 0)
-            remaining = max(0, inner_w - fixed - gap * max(0, len(slots) - 1))
-            total = sum(flexes)
-            used = 0
-            last = max((i for i, fl in enumerate(flexes) if fl > 0), default=-1)
-            for i, (slot, fl) in enumerate(zip(slots, flexes)):
-                slot_w = (max(0, remaining - used) if i == last else int(round(remaining * fl / total))) if fl > 0 else max(c["_mw"] for c in slot)
-                if fl > 0:
-                    used += slot_w
+            widths, _, _, _ = _allocate_row_slots(slots, inner_w, gap)
+            for slot, slot_w in zip(slots, widths):
                 for child in slot:
-                    c_fl = float(child.get("flex") or 0) if float(child.get("flex") or 0) > 0 else (1.0 if is_fill(child.get("w")) else 0.0)
-                    measure_node(child, base_dir=base_dir, available_w=slot_w if c_fl > 0 else child["_mw"])
+                    measure_node(child, base_dir=base_dir, available_w=slot_w if _row_flex(child) else child["_mw"])
         elif layout == "grid":
             cols = max(1, int(node.get("columns") or 2))
             col_gap = snap_token(node.get("columnGap", node.get("gap", 0)), SPACING_TOKENS)
@@ -391,6 +383,45 @@ def _plan_bento_grid(children, cols):
     return placements, max(1, max_row)
 
 
+def _row_flex(node):
+    explicit = float(node.get("flex") or 0)
+    return explicit if explicit > 0 else (1.0 if is_fill(node.get("w")) else 0.0)
+
+
+def _allocate_row_slots(slots, inner_w, gap):
+    flexes = [max(_row_flex(c) for c in slot) for slot in slots]
+    fixed = sum(max(c["_mw"] for c in slot) for slot, fl in zip(slots, flexes) if not fl)
+    remaining = max(0, inner_w - fixed - gap * max(0, len(slots) - 1))
+    flexible = [i for i, fl in enumerate(flexes) if fl]
+    total = sum(flexes)
+    widths = [max(c["_mw"] for c in slot) if not fl else 0 for slot, fl in zip(slots, flexes)]
+    used = 0
+    for i in flexible:
+        widths[i] = remaining - used if i == flexible[-1] else min(remaining - used, round(remaining * flexes[i] / total))
+        used += widths[i]
+    # A purely decorative spacer cannot claim space needed to fit a
+    # single-line implicit fill label. Do not grow the overall row.
+    spacers = [i for i in flexible if
+               all(c.get("type") == "box" and c.get("flex") and not (c.get("children") or c.get("fill") or c.get("stroke"))
+                   for c in slots[i])]
+    if not spacers:
+        return widths, total, fixed, remaining
+    for i in flexible:
+        floor = max((c.get("_inline_min_w", 0) if is_fill(c.get("w")) and not c.get("flex") else 0)
+                    for c in slots[i])
+        need = max(0, floor - widths[i])
+        if not need or i in spacers:
+            continue
+        for j in spacers:
+            spare = min(need, widths[j])
+            widths[j] -= spare
+            widths[i] += spare
+            need -= spare
+            if not need:
+                break
+    return widths, total, fixed, remaining
+
+
 def layout_node(node, x=0, y=0, w=None, h=None, _abs_pos=False, _stack_pos=False):
     """Pass 2 (Top-Down): 分配 flex/fill 空间、对齐方式并递归赋予确定性整数坐标 (_x, _y, _w, _h)。"""
     nx = int(round(x if _stack_pos else (node["x"] if (_abs_pos and "x" in node) else (x if _abs_pos else node.get("x", x)))))
@@ -463,16 +494,7 @@ def layout_node(node, x=0, y=0, w=None, h=None, _abs_pos=False, _stack_pos=False
                 cy_line += lh + row_gap
             return
 
-        def _row_eff_flex(c):
-            if c.get("flex") is not None and float(c.get("flex") or 0) > 0:
-                return float(c.get("flex"))
-            return 1.0 if is_fill(c.get("w")) else 0.0
-
-        eff_flexes = [max(_row_eff_flex(c) for c in s) for s in slots]
-        fixed_w = sum(max(c["_mw"] for c in s) for s, fl in zip(slots, eff_flexes) if fl <= 0)
-        flex_total = sum(fl for fl in eff_flexes if fl > 0)
-        total_gaps = gap * max(0, len(slots) - 1)
-        rem_w = max(0, inner_w - fixed_w - total_gaps)
+        widths, flex_total, fixed_w, rem_w = _allocate_row_slots(slots, inner_w, gap)
         free_w = max(0, inner_w - fixed_w)
         cx = inner_x
         step_gap = float(gap)
@@ -489,21 +511,11 @@ def layout_node(node, x=0, y=0, w=None, h=None, _abs_pos=False, _stack_pos=False
             elif justify == "space-evenly" and len(slots) > 0:
                 step_gap = max(float(gap), free_w / float(len(slots) + 1))
                 cx = inner_x + int(round(step_gap))
-        flex_indices = [idx for idx, fl in enumerate(eff_flexes) if fl > 0]
-        allocated_flex_w = 0
         cx_float = float(cx)
-        for idx, (slot, fl) in enumerate(zip(slots, eff_flexes)):
-            if fl > 0 and flex_total > 0:
-                if idx == flex_indices[-1]:
-                    slot_w = max(0, rem_w - allocated_flex_w)
-                else:
-                    slot_w = int(round(rem_w * (fl / flex_total)))
-                    allocated_flex_w += slot_w
-            else:
-                slot_w = max(resolve_size(c.get("w"), c["_mw"], "w") for c in slot)
+        for idx, (slot, slot_w) in enumerate(zip(slots, widths)):
             cur_cx = (inner_x + inner_w - slot_w) if (flex_total == 0 and justify == "space-between" and len(slots) > 1 and idx == len(slots) - 1) else int(round(cx_float))
             for c in slot:
-                c_fl = _row_eff_flex(c)
+                c_fl = _row_flex(c)
                 cw = slot_w if (c_fl > 0 and flex_total > 0) else resolve_size(c.get("w"), c["_mw"], "w")
                 auto_stretch_card = (
                     is_fill(c.get("h"))
@@ -1110,7 +1122,14 @@ def _render_sparkline(points, w, h, color_hex, fill_hex=None, stroke_w=2.0, smoo
     return _encode_pil_png(img.resize((w * 2, h * 2), Image.Resampling.LANCZOS))
 
 
-def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=False, base_dir=None, canvas_background=True, lock_font_sizes=False):
+def repeater_viewport(row_count, page_size, row_h, row_gap, height):
+    requested = min(row_count, page_size) if page_size else row_count
+    capacity = max(0, int((height + row_gap) // (row_h + row_gap))) if row_h > 0 else 0
+    return requested, min(requested, capacity)
+
+
+def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=False, base_dir=None,
+                      canvas_background=True, lock_font_sizes=False, inherited_background=None):
     """递归遍历已完成自动布局的节点树，生成带原生编组 (itemType: 0) 的 Axvg items 与扁平 spec children。"""
     id_counter = [1]
     active_when_ctx = [()]
@@ -1135,11 +1154,11 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
     emitted_names = set()
     master_instances = []
     root_bg_hex = resolve_color(root_node.get("fill", "$bg"), theme_dict) or "#F4F6F9"
-    active_bg = [root_bg_hex]
+    active_bg = [inherited_background or root_bg_hex]
     backdrop_canvas = Image.new(
         "RGBA",
         (max(1, int(root_node.get("_w", 1440))), max(1, int(root_node.get("_h", 900)))),
-        hex_to_rgba_tuple(root_bg_hex, 1.0),
+        hex_to_rgba_tuple(active_bg[0], 1.0),
     )
 
     def next_id():
@@ -1208,15 +1227,17 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             emit_slots(node)
             return slot_items or None
         if ntype == "repeater":
+            all_rows = node.get("rows") or []
+            row_h, row_gap = int(node["rowHeight"]), int(node.get("rowGap", 0))
+            requested, fit = repeater_viewport(len(all_rows), int(node.get("pageSize") or 0), row_h, row_gap, nh)
             repeaters.append({"name": name, "x": nx, "y": ny, "w": nw, "h": nh,
                 "template": node["template"], "rowHeight": node["rowHeight"], "rowGap": node.get("rowGap", 0),
                 "pageSize": node.get("pageSize", 0), "model": node["model"], "rows": node["rows"],
-                "hiddenLookup": bool(node.get("_hidden_lookup"))})
+                "hiddenLookup": bool(node.get("_hidden_lookup")), "hostBackground": active_bg[0],
+                "viewportRows": (requested, fit)})
             if node.get("_hidden_lookup"):
                 return None
             if include_dynamic_panel_placeholders:
-                row_h = int(node["rowHeight"])
-                row_gap = int(node.get("rowGap", 0))
                 def _apply_row_idx(n, idx):
                     if isinstance(n, dict):
                         if isinstance(n.get("_row_texts"), list) and idx < len(n["_row_texts"]):
@@ -1229,13 +1250,9 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 _apply_row_idx(row_tree, 0)
                 measure_node(row_tree, base_dir=base_dir, available_w=nw)
                 layout_node(row_tree, nx, ny, nw, row_h)
-                first_res = walk(row_tree, cur_modal)
-                all_rows = node.get("rows") or []
-                max_rows = int(node.get("pageSize") or 0) or len(all_rows)
-                for r_idx in range(1, min(len(all_rows), max_rows)):
+                first_res = walk(row_tree, cur_modal) if fit or not all_rows else None
+                for r_idx in range(1, fit):
                     ry = ny + r_idx * (row_h + row_gap)
-                    if ry + row_h > ny + nh + 4:
-                        break
                     extra_tree = copy.deepcopy(node["template"])
                     _apply_row_idx(extra_tree, r_idx)
                     measure_node(extra_tree, base_dir=base_dir, available_w=nw)
@@ -1254,6 +1271,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 "w": nw,
                 "h": nh,
                 "states": node.get("states", []),
+                "hostBackground": active_bg[0],
             })
             if not include_dynamic_panel_placeholders:
                 return None

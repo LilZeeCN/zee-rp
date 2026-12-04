@@ -227,6 +227,12 @@ def spec_to_dsl(spec):
         raise LanguageError("E_LANGUAGE", "/language", "Expected language 'rp/1'")
     lines = []
     header_skip = {"language", "palette", "models", "datasets", "variables", "computed", "components", "masters", "adaptiveViews", "product", "tabBar", "pages", "verify"}
+    inline_invariants = spec.get("invariants")
+    if isinstance(inline_invariants, list) and inline_invariants and all(
+        isinstance(item, dict) and isinstance(item.get("id"), str)
+        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", item["id"]) for item in inline_invariants
+    ):
+        header_skip.add("invariants")
     hdr_kvs = _fmt_kv_pairs(spec, skip=header_skip)
     lines.append(f"rp/1 {hdr_kvs}".rstrip())
 
@@ -265,6 +271,10 @@ def spec_to_dsl(spec):
                 lines.append(f"computed ${vname} {_fmt_kv_pairs(vval)}")
             else:
                 lines.append(f"computed ${vname} = {_fmt_inline(vval)}")
+
+    if "invariants" in header_skip:
+        for item in inline_invariants:
+            lines.append(f"invariant {item['id']} {_fmt_kv_pairs(item, skip={'id'})}".rstrip())
 
     if "adaptiveViews" in spec and isinstance(spec["adaptiveViews"], list):
         for av in spec["adaptiveViews"]:
@@ -1252,6 +1262,27 @@ def dsl_to_spec(dsl_text, return_spans=False):
             else:
                 spec.setdefault("computed", {})[vname] = _parse_kv_tail(content, pos, lno)
             idx += 1
+        elif tok == "invariant":
+            inv_id, pos = _scan_token(content, pos, lno)
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", inv_id):
+                raise LanguageError("E_DSL_SYNTAX", "/invariants", f"Invariant needs a valid id at line {lno}")
+            invariant = _parse_kv_tail(content, pos, lno)
+            if "id" in invariant:
+                raise LanguageError("E_DSL_SYNTAX", "/invariants", f"Write the invariant id once at line {lno}")
+            entries = spec.setdefault("invariants", [])
+            if isinstance(entries, dict):
+                if inv_id in entries:
+                    raise LanguageError("E_DSL_SYNTAX", "/invariants", f"Duplicate invariant '{inv_id}' at line {lno}")
+                span_map[f"/invariants/{inv_id}"] = {"line": lno, "column": indent + 1}
+                entries[inv_id] = invariant
+            elif isinstance(entries, list):
+                if any(isinstance(item, dict) and item.get("id") == inv_id for item in entries):
+                    raise LanguageError("E_DSL_SYNTAX", "/invariants", f"Duplicate invariant '{inv_id}' at line {lno}")
+                span_map[f"/invariants/{len(entries)}"] = {"line": lno, "column": indent + 1}
+                entries.append({"id": inv_id, **invariant})
+            else:
+                raise LanguageError("E_DSL_SYNTAX", "/invariants", "invariants must be a list or object")
+            idx += 1
         elif tok in ("adaptive-view", "adaptiveView"):
             avid, pos = _scan_token(content, pos, lno)
             av_obj = {"id": avid.lstrip("#"), **_parse_kv_tail(content, pos, lno)}
@@ -1443,7 +1474,7 @@ def dsl_to_spec(dsl_text, return_spans=False):
             hint_map = {"colors": "palette", "color": "palette", "theme": "palette", "vars": "var", "variables": "var", "pages": "page", "components": "component"}
             suggestion_msg = f" (did you mean '{hint_map[tok]}'?)" if tok in hint_map else ""
             err = _set_diag_span(
-                LanguageError("E_DSL_SYNTAX", "/", f"Unexpected top-level statement '{tok}' at line {lno}{suggestion_msg}; expected one of: palette, tokens, model, dataset, var, computed, component, product, page"),
+                LanguageError("E_DSL_SYNTAX", "/", f"Unexpected top-level statement '{tok}' at line {lno}{suggestion_msg}; expected one of: palette, tokens, model, dataset, var, computed, invariant, component, product, page"),
                 lno,
                 indent + 1,
             )

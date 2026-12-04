@@ -338,7 +338,19 @@ RP/1 支持在顶层或 `product` 内声明通用产品语义核心（由 [`rp_p
 
 ### 聚合的作用域与刷新约定（2026-10-20）
 
-`computed` 的聚合 `scope` 默认为 `visible`，计算当前筛选和当前分页中的行；`dataset` 计算该 Repeater 实例的全部数据，包含被筛选隐藏和位于其他页的行。增删改会重算相关聚合，筛选、排序、分页会重算可见聚合。聚合表达式或 `where` 使用的变量、原生输入改变时，也会刷新聚合与绑定文本。
+`scope=visible`（默认）统计指定 Repeater 当前筛选和当前分页的行。数据集被多个 Repeater 使用时，必须指定 `repeater`（可用 `page-id/repeater-id`），编译器不再按声明顺序猜。同步校验归属时可以同时写 `dataset`。例如：
+
+```rp1
+computed queued op=count dataset=tasks repeater=queue
+computed total op=count dataset=tasks repeater=all_tasks scope=dataset
+invariant all_rows expr="=var.total == 9"
+```
+
+`scope=dataset` 扫描**未在源码上写 `where` 的原生 Repeater**，包含被运行时筛选隐藏和其他分页中的行。同一数据集名只共享初始数据声明，不等于不同 Repeater 的增删改会同步。用于整表统计时，要在选定的数据拥有者上执行数据变更；跨实例同步另需建模。增删改会重算相关聚合，筛选、排序、分页只重算可见聚合。
+
+表格 `rowOn` 与普通 Repeater 事件使用同一行作用域：如 `{"set":{"$selected":"=caller.id"}}` 读取实际点击的行。对其他 Repeater 的数据操作，`caller.id` 指发起事件的行，`item.id` 指正在匹配的目标行。
+
+预览放不下整行时会输出 `WARN_REPEATER_CONTENT_OVERFLOW`，列出第一个未显示的行。用 `h=hug` 展开、增加容器高度或显式设置合适的 `pageSize`。
 
 公式、全量聚合及其依赖按拓扑顺序求值；循环依赖报 `E_BINDING_CYCLE`。可见聚合在列表刷新时完成，因此不允许把它（包括经公式间接引用）再作为另一个聚合的输入，编译时报 `E_COMPUTED_DEPENDENCY`；可见小计的折扣、倍数等派生值应写成普通公式。页面重新进入时，Repeater 和输入恢复页面默认值，全局变量保留，聚合据此重新计算。页面载入 Case 若会刷新可见聚合，编译器先插入原生 `wait 0`，让首次 Repeater 初始化完成，再执行该 Case 的动作。
 

@@ -190,8 +190,10 @@ class Frontend:
                             self.domain_models.setdefault(mname, {})[fk] = dom_meta
                         if isinstance(scalar_t, str):
                             mdef[fk] = scalar_t
+        source_computed_keys = set()
         if isinstance(self.spec.get("computed"), dict):
             comp_map = self.spec.pop("computed")
+            source_computed_keys = set(comp_map)
             raw_vars = self.spec.setdefault("variables", {})
             if isinstance(raw_vars, dict):
                 for ck, cval in comp_map.items():
@@ -224,7 +226,8 @@ class Frontend:
                         vtype = v.get("type", "number")
                         v["type"] = vtype
                         v.setdefault("value", False if vtype == "boolean" else (0 if vtype == "number" else ""))
-                        self.computed_vars[k] = {"compute": comp_spec, "type": vtype, "pointer": ptr("/variables", k)}
+                        self.computed_vars[k] = {"compute": comp_spec, "type": vtype,
+                                                 "pointer": ptr("/computed" if k in source_computed_keys else "/variables", k)}
                     if isinstance(v.get("value"), str):
                         v["value"] = sanitize_dingbats(v["value"])
         raw_datasets = self.spec.get("datasets")
@@ -2488,15 +2491,41 @@ class Frontend:
                 op = cspec.get("op")
                 if op not in ("count", "sum"):
                     fail("E_COMPUTED", cptr, f"Unsupported aggregate op '{op}'; expected 'count' or 'sum'")
-                tref = cspec.get("dataset") or cspec.get("target") or cspec.get("repeater")
-                rep_entry = next(
-                    ((rid, rctx) for rid, rctx in self.repeaters.items()
-                     if rctx.get("datasetName") == tref or rid == tref or rid.endswith("/" + str(tref)) or rctx["name"] == tref),
-                    None,
-                )
-                if rep_entry is None:
+                agg_scope = cspec.get("scope", "visible")
+                if agg_scope not in ("visible", "dataset"):
+                    fail("E_ENUM", ptr(cptr, "scope"), "Aggregate scope must be 'visible' or 'dataset'")
+                dataset = cspec.get("dataset")
+                explicit = cspec.get("repeater")
+                legacy_target = cspec.get("target")
+                if not explicit and not dataset and isinstance(legacy_target, str) and legacy_target in self.datasets:
+                    dataset = legacy_target
+                elif not explicit and not dataset:
+                    explicit = legacy_target
+                tref = explicit or dataset
+                if not isinstance(tref, str) or not tref:
+                    fail("E_DATASET", cptr, f"Aggregate variable '{vname}' requires a dataset or Repeater")
+                candidates = [(rid, ctx) for rid, ctx in self.repeaters.items()
+                              if rid == tref or rid.endswith("/" + tref) or ctx["name"] == tref]
+                if explicit and dataset:
+                    candidates = [(rid, ctx) for rid, ctx in candidates if ctx["datasetName"] == dataset]
+                elif not explicit and dataset in self.datasets:
+                    candidates = [(rid, ctx) for rid, ctx in self.repeaters.items()
+                                  if ctx["datasetName"] == dataset and not ctx.get("hiddenLookup")]
+                if not candidates:
                     fail("E_DATASET", cptr, f"Aggregate variable '{vname}' references unknown Repeater/dataset '{tref}'")
-                rep_id, rep_ctx = rep_entry
+                if agg_scope == "dataset":
+                    # Native writes target one physical Repeater. A where-filtered
+                    # seed is not a complete data owner and cannot count as one.
+                    candidates = [(rid, ctx) for rid, ctx in candidates if "filteredBy" not in ctx]
+                    if not candidates:
+                        fail("E_COMPUTED_DATASET_OWNER", cptr,
+                             f"Aggregate '{vname}' needs an unfiltered Repeater as the owner of dataset '{dataset or tref}'")
+                if len(candidates) != 1:
+                    ids = sorted(rid for rid, _ in candidates)
+                    fail("E_COMPUTED_AMBIGUOUS", cptr,
+                         f"Aggregate '{vname}' has multiple Repeater bindings: {', '.join(ids)}. Specify repeater=<id>.",
+                         suggestions=ids)
+                rep_id, rep_ctx = candidates[0]
                 row_scope = rep_id + "/item"
                 where_ast = None
                 if "where" in cspec and cspec["where"] is not None:
@@ -2509,9 +2538,6 @@ class Frontend:
                         fail("E_PROPERTY_REQUIRED", cptr, "sum aggregate requires 'field' or 'expr'")
                     raw_f = fspec if (isinstance(fspec, str) and fspec.startswith("=")) or isinstance(fspec, dict) else {"item": fspec}
                     val_ast = self.runtime(self.expression(raw_f, {"_repeater_shadows_item": True}, cptr), row_scope, cptr, expected="number", row=(rep_id, rep_ctx))
-                agg_scope = cspec.get("scope", "visible")
-                if agg_scope not in ("visible", "dataset"):
-                    fail("E_ENUM", ptr(cptr, "scope"), "Aggregate scope must be 'visible' or 'dataset'")
                 initial_rows = rep_ctx["rows"]
                 if agg_scope == "visible" and rep_ctx.get("pageSize"):
                     initial_rows = initial_rows[:rep_ctx["pageSize"]]
@@ -3224,7 +3250,11 @@ class Frontend:
                     hint = difflib.get_close_matches(name, sorted(caller_ctx["model"]), n=3)
                     fail("E_DATA_FIELD", path, f"Unknown caller row field '{name}'", suggestions=hint)
                 typ = caller_ctx["model"][name]
-                out = {"kind": "caller_item", "repeater": caller_ctx["name"], "field": name, "valueType": typ}
+                # With no target row, both spellings refer to the event row.
+                # With a target row (update/delete/filter), preserve the
+                # distinction until data_action captures the event row.
+                out = {"kind": "caller_item" if row is not None else "item",
+                       "repeater": caller_ctx["name"], "field": name, "valueType": typ}
                 if caller_ctx.get("modelName"):
                     out["modelName"] = caller_ctx["modelName"]
             elif "op" in value:
@@ -3430,6 +3460,7 @@ class Frontend:
                 fail("E_DATA_ROWS", ptr(path, "rows"), "data-add requires nonempty complete rows")
             out["columns"] = list(context["model"])
             out["rows"] = []
+            caller_row = self.row_context(scope)
             for i, record in enumerate(rows):
                 rp = ptr(ptr(path, "rows"), i)
                 if isinstance(record, dict):
@@ -3442,7 +3473,8 @@ class Frontend:
                         fail("E_FIELD_MISSING", ptr(rp, key), "data-add requires a complete model row")
                 compiled_cells = []
                 for k, typ in context["model"].items():
-                    rt_cell = self.runtime(record.get(k), scope, ptr(rp, k), expected=typ)
+                    rt_cell = self.runtime(record.get(k), scope, ptr(rp, k), expected=typ,
+                                           row=caller_row if caller_row[1] is not None else None)
                     compiled_cells.append({"runtime": rt_cell})
                 out["rows"].append(compiled_cells)
         elif kind in {"data-delete", "data-update", "data-filter"}:

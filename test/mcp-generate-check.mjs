@@ -48,6 +48,56 @@ try {
     assert(tool.inputSchema.properties.spec.oneOf.some(s => s.type === 'string'));
     assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
   });
+  await check('ambiguous aggregate is rejected before rendering on both public paths', async () => {
+    const rp1 = [
+      'rp/1 target=9 name="Shared rows" domain=web theme=enterprise-light',
+      'model Task id=text',
+      'dataset tasks model=Task',
+      '  - id="a"',
+      'computed total op=count dataset=tasks',
+      'page #home [600x520] name="Tasks"',
+      '  column #body [fillxfill] padding=16 gap=8',
+      ...['first', 'second'].flatMap(id => [
+        '    repeater #' + id + ' [fillx100] dataset=tasks key=id rowHeight=40',
+        '      :template',
+        '        label #key [160x30] "=item.id"',
+      ]),
+    ].join('\n');
+    const output = join(work, 'should-not-generate.rp');
+    const diagnosed = await client.callTool({ name: 'diagnose_prototype', arguments: { rp1 } });
+    const diagnosis = diagnosed.structuredContent ?? JSON.parse(diagnosed.content[0].text);
+    const generated = await failure({ rp1, output });
+    for (const result of [diagnosis, generated]) {
+      assert.equal(result.diagnostics[0].code, 'E_COMPUTED_AMBIGUOUS');
+      assert.equal(result.diagnostics[0].sourceSpan.line, 5);
+    }
+    assert(!existsSync(output));
+  });
+  await check('RP/1 rowOn reads the clicked row and builds editable native actions', async () => {
+    const rp1 = [
+      'rp/1 target=9 name="Row context" domain=web theme=enterprise-light',
+      'model Task id=text title=text',
+      'dataset tasks model=Task',
+      '  - id="a" title="Alpha"',
+      '  - id="b" title="Beta"',
+      'var selected: text = ""',
+      'page #home [600x520] name="Tasks"',
+      '  column #body [fillxfill] padding=16 gap=8',
+      '    data-table #clusters [fillx220] dataset=tasks key=id columns=[{"field":"title"}] rowOn={"click":[{"set":{"$selected":"=caller.title"}},{"goto":"details"}]}',
+      'page #details [600x520] name="Details"',
+      '  column #detail [fillxfill] padding=16',
+      '    label #selected [200x40] "=var.selected"',
+    ].join('\n');
+    const diagnosis = await call('diagnose_prototype', { rp1 });
+    assert.equal(diagnosis.ok, true, JSON.stringify(diagnosis));
+    const result = await call('generate_prototype', {
+      rp1, output: join(work, 'row-context-9.rp'), nativeHandoff: 'strict', noCache: true, compact: false,
+    });
+    assert.equal(result.status, 'completed', JSON.stringify(result));
+    assert.equal(result.editorHandoff.status, 'passed');
+    assert.equal(result.eventCoverage.declared, result.eventCoverage.materialized);
+    assert(result.eventCoverage.declared > 0);
+  });
   await check('one MCP call expands semantic pages and verifies actual native handoff', async () => {
     const semantic = JSON.parse(readFileSync(join(root, 'examples/composition/workshop.json')));
     const result = await call('generate_prototype', { spec: semantic, output: join(work,'semantic.rp') });

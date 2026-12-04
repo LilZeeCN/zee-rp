@@ -3372,7 +3372,7 @@ def expand_slider_captcha_macro(source, path):
                 "h": 28,
                 "fontSize": 14,
                 "fontWeight": 600,
-                "color": "#0F172A",
+                "color": "$ink",
             },
         ],
     }

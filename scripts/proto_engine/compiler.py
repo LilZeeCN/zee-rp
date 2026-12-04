@@ -5,6 +5,7 @@ import math
 import os
 import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, LanguageError, RADIUS_TOKENS, SPACING_TOKENS, compile_language
+from rplang.core import NODE_PROPS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from .fonts import find_unrenderable_glyphs, load_font, measure_text, wrap_text
 from .tokens import THEMES, resolve_color, snap_token
@@ -843,9 +844,12 @@ def validate_node_schema(node, warnings_out=None, path="root", allow_fallback=Fa
         hint_str = f" Did you mean: {', '.join(hints)}?" if hints else f" Supported types: {', '.join(sorted(KNOWN_NODE_TYPES))}"
         raise ValueError(f"[ERR_UNKNOWN_NODE_TYPE] Unknown component type '{ntype}' at '{nm}' ({path}).{hint_str}")
     if warnings_out is not None:
+        # The lowered tree can contain native-only fields, but source
+        # properties accepted for this node must not become false positives.
+        accepted = KNOWN_NODE_PROPS | NODE_PROPS.get(ntype, set())
         for k in node.keys():
-            if k not in KNOWN_NODE_PROPS and not str(k).startswith("_"):
-                hints = difflib.get_close_matches(str(k), sorted(KNOWN_NODE_PROPS), n=2, cutoff=0.5)
+            if k not in accepted and not str(k).startswith("_"):
+                hints = difflib.get_close_matches(str(k), sorted(accepted), n=2, cutoff=0.67)
                 sug = f" (did you mean '{hints[0]}'?)" if hints else ""
                 warnings_out.append(f"[WARN_UNKNOWN_PROP] Unknown property '{k}' on {ntype} '{nm}'{sug}")
         for txt_key in ("text", "content", "title", "caption", "placeholder"):
@@ -2290,16 +2294,19 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                     state_tag = f"{tag}__{dp['name']}__{state_prefix}"
                     canvas = state.get("canvas") or ({"w": 375, "h": 812} if state.get("device") else {"w": dp["w"], "h": dp["h"]})
                     entry = compile_stage(state["tree"], state_tag, canvas, device=state.get("device"), prefix=state_prefix,
-                                          kind="panel-state", parent_scene=tag, panel=dp["name"], state=state["name"])
+                                          kind="panel-state", parent_scene=tag, panel=dp["name"], state=state["name"],
+                                          host_background=dp.get("hostBackground"))
                     states.append({**entry, "name": state["name"], "prefix": state.get("prefix", state_tag)})
                 panels.append({k: dp[k] for k in ("name", "x", "y", "w", "h")} | {"states": states})
             for rep in emitted.get("repeaters", []):
                 row = compile_stage(rep["template"], f"{tag}__{rep['name']}__item", {"w": rep["w"], "h": rep["rowHeight"]},
-                                    kind="repeater-template", parent_scene=tag, repeater=rep["name"])
+                                    kind="repeater-template", parent_scene=tag, repeater=rep["name"],
+                                    host_background=rep.get("hostBackground"))
                 lists.append({k: rep[k] for k in ("name", "x", "y", "w", "h", "rowGap", "rowHeight", "pageSize", "model", "rows")} | {"item": row})
             return panels, lists
 
-        def compile_stage(tree, tag, stage_canvas, device=None, prefix=None, kind="panel-state", parent_scene=None, **context):
+        def compile_stage(tree, tag, stage_canvas, device=None, prefix=None, kind="panel-state", parent_scene=None,
+                          host_background=None, **context):
             scene = {"id": tag, "page": p_name, "kind": kind, "scope": "container-local", "parentSceneId": parent_scene,
                      "canvas": stage_canvas, "status": "not-run", **context}
             page_scenes.append(scene)
@@ -2312,8 +2319,10 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             sw, sh = int(stage_canvas["w"]), int(stage_canvas["h"])
             measure_node(stage_tree, base_dir=base_dir, available_w=sw)
             layout_node(stage_tree, 0, 0, sw, sh)
-            emitted = emit_tree_to_axvg(stage_tree, theme_dict, include_dynamic_panel_placeholders=False, base_dir=base_dir, canvas_background=False)
-            preview = emit_tree_to_axvg(copy.deepcopy(stage_tree), theme_dict, include_dynamic_panel_placeholders=True, base_dir=base_dir, canvas_background=False)
+            emitted = emit_tree_to_axvg(stage_tree, theme_dict, include_dynamic_panel_placeholders=False, base_dir=base_dir,
+                                        canvas_background=False, inherited_background=host_background)
+            preview = emit_tree_to_axvg(copy.deepcopy(stage_tree), theme_dict, include_dynamic_panel_placeholders=True, base_dir=base_dir,
+                                        canvas_background=False, inherited_background=host_background)
             panels, repeaters = container_stages(emitted, tag)
             if device:
                 emitted = compose_device_shell(emitted, prefix or tag, shell_name=device)
@@ -2341,10 +2350,12 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             if skip_previews:
                 png_path = None
             else:
-                render_flat_children_png(sw, sh, resolve_color("$surface", theme_dict), preview["flatChildren"], include_modal=False, scale=2).save(png_path)
+                scene_bg = host_background if host_background and not device else resolve_color("$surface", theme_dict)
+                render_flat_children_png(sw, sh, scene_bg, preview["flatChildren"], include_modal=False, scale=2).save(png_path)
             scene["audit"] = audit_prototype(stage_tree, preview, {
                 "pageName": p_name, "language": "rp/1" if language_ir else None,
                 "domain": p_domain, "theme": theme_name, "dynamicPanels": panels, "auditScope": "container-local",
+                "hostBackground": host_background,
                 "repeaters": repeaters, "allMainWidgets": emitted["flatChildren"],
                 "nativeInputs": emitted["nativeInputs"], "nativeStyles": emitted["nativeStyles"], "schemaWarnings": [],
             }, strict_audit=is_strict)

@@ -299,16 +299,19 @@ def render_structure_overlay_png(base_img, root_node, dynamic_panels, dx=0, dy=0
         if n.get("isGroup") and "_x" in n:
             gx, gy, gw, gh = n["_x"] + dx, n["_y"] + dy, n["_w"], n["_h"]
             color = (37, 99, 235, 190) if depth <= 2 else (16, 185, 129, 150)
-            draw.rectangle([gx, gy, gx + gw - 1, gy + gh - 1], outline=color, width=1)
-            if depth <= 2:
-                lbl = n.get("name", "grp")
-                draw.rectangle([gx, gy, gx + min(gw, len(lbl) * 6 + 8), gy + 14], fill=color)
-                draw.text((gx + 3, gy + 1), lbl, font=f, fill=(255, 255, 255, 255))
+            if gw > 0 and gh > 0:
+                draw.rectangle([gx, gy, gx + gw - 1, gy + gh - 1], outline=color, width=1)
+                if depth <= 2:
+                    lbl = n.get("name", "grp")
+                    draw.rectangle([gx, gy, gx + min(gw, len(lbl) * 6 + 8), gy + 14], fill=color)
+                    draw.text((gx + 3, gy + 1), lbl, font=f, fill=(255, 255, 255, 255))
         for c in n.get("children", []):
             walk_groups(c, depth + 1)
     walk_groups(root_node, 0)
     for dp in dynamic_panels:
         px, py, pw, ph = dp["x"], dp["y"], dp["w"], dp["h"]
+        if pw <= 0 or ph <= 0:
+            continue
         draw.rectangle([px, py, px + pw - 1, py + ph - 1], outline=(245, 158, 11, 240), width=2)
         tag = f"DynamicPanel: {dp['name']} ({len(dp['states'])} states)"
         draw.rectangle([px, py, px + len(tag) * 6 + 12, py + 16], fill=(245, 158, 11, 240))
@@ -442,6 +445,7 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
     invisible_text_count = 0
     low_contrast_warnings = []
     contrast_failures = []
+    host_background = blend_hex_over_rgb(compile_plan.get("hostBackground") or "#FFFFFF")
     for _idx, _ch in enumerate(flat):
         if _ch.get("_whenHiddenPreview") or _ch.get("_explicitHidden") or _ch.get("visible") is False or _ch.get("disabled"):
             continue
@@ -455,7 +459,7 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
             continue
         _cx = float(_ch.get("x", 0)) + float(_ch.get("w", 0)) * 0.5
         _cy = float(_ch.get("y", 0)) + float(_ch.get("h", 0)) * 0.5
-        _bg_rgb = (255, 255, 255)
+        _bg_rgb = host_background
         for _prev in flat[:_idx]:
             if _prev.get("_whenHiddenPreview") or _prev.get("_explicitHidden") or _prev.get("visible") is False:
                 continue
@@ -1098,6 +1102,20 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
     }
     gates = {**aesthetic_gates, **structural_gates}
     warnings = list(compile_plan.get("schemaWarnings", []))
+    for rep in emitted_preview.get("repeaters", []):
+        if rep.get("hiddenLookup"):
+            continue
+        if "viewportRows" not in rep:
+            continue
+        height, row_height, row_gap = rep["h"], rep["rowHeight"], rep["rowGap"]
+        requested, fit = rep["viewportRows"]
+        if fit < requested:
+            needed = requested * row_height + (requested - 1) * row_gap
+            warnings.append(
+                f"[WARN_REPEATER_CONTENT_OVERFLOW] {compile_plan.get('pageName', '')}/{rep['name']}: "
+                f"预览仅容纳 {fit}/{requested} 行，第 {fit + 1} 行起未显示（{height}px，需 {needed}px）；"
+                "可改用 h=hug、增加高度或设置合适的 pageSize。"
+            )
     if _occluded:
         warnings.append("text_occluded: " + "; ".join(_occluded[:6]) + "（调整声明顺序或用 z 指定绘制层级）")
     if not aesthetic_gates["alignment_ok"]:

@@ -446,6 +446,7 @@
     "test/richtext-parameter-check.mjs",
     "test/rp-acceptance-check.py",
     "test/rp-aggregate-check.py",
+    "test/rp1-source-contract-check.py",
     "test/rp-architecture-upgrades-check.py",
     "test/rp-audit-gaps-check.py",
     "test/rp-audit-native-check.mjs",
