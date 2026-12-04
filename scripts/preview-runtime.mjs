@@ -939,6 +939,7 @@ export async function captureOfficialHtmlScreenshot({
   htmlDir,
   outPng,
   pageName,
+  requirePage = false,
   viewport = { width: 1280, height: 900, dpr: 1 },
   timeoutMs = 10000,
 } = {}) {
@@ -950,6 +951,7 @@ export async function captureOfficialHtmlScreenshot({
     await once(server, 'listening');
     const port = server.address().port;
     const entry = pageName ? officialPageTarget(htmlDir, pageName).file : null;
+    if (requirePage && !entry) throw new Error('Official preview page not found: ' + pageName);
     const file = entry && !entry.includes('%') ? encodeURIComponent(entry) : entry;
     const url = `http://127.0.0.1:${port}/${file || 'start.html'}`;
     const vp = {
