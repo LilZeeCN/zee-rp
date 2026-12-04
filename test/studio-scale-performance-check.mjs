@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { verifyPerformanceEvidence } from '../benchmarks/studio/verify-evidence.mjs';
+import { REQUIRED_RUNTIME_FILES, verifyPerformanceEvidence } from '../benchmarks/studio/verify-evidence.mjs';
 import { join } from 'node:path';
 import os from 'node:os';
 import { makePerfFixture } from '../benchmarks/studio/perf-fixtures.mjs';
@@ -13,11 +13,10 @@ import { StudioPersistence } from '../studio/persistence.mjs';
 import { startStudioServer } from '../studio/server.mjs';
 
 test('performance evidence rejects stale source bindings instead of accepting historical green results', () => {
-  const paths = [
-    'studio/commands.mjs', 'studio/document.mjs', 'studio/scene-resolver.mjs', 'studio/server.mjs',
-    'studio/web/src/api.mjs', 'studio/web/src/main.mjs', 'studio/web/src/render.mjs', 'studio/web/src/sync.mjs', 'studio/web/src/view.mjs',
-  ];
-  const runtimeFiles = paths.map(path => ({ path, sha256: createHash('sha256').update(readFileSync(new URL('../' + path, import.meta.url))).digest('hex') }));
+  for (const path of REQUIRED_RUNTIME_FILES) {
+    assert.ok(existsSync(new URL('../' + path, import.meta.url)), `Required runtime file missing (did you rename/move it?): ${path}`);
+  }
+  const runtimeFiles = REQUIRED_RUNTIME_FILES.map(path => ({ path, sha256: createHash('sha256').update(readFileSync(new URL('../' + path, import.meta.url))).digest('hex') }));
   runtimeFiles[0].sha256 = '0'.repeat(64);
   assert.throws(() => verifyPerformanceEvidence({ metadata: { runtimeFiles }, runtimeSourceUnchanged: true, cells: [] }), { code: 'E_EVIDENCE_STALE' });
 });

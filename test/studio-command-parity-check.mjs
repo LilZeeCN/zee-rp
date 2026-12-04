@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 // 命令注册表三方 parity(figcraft xtask parity 的等价门禁):
 // 分组表(COMMAND_TYPES_BY_GROUP)↔ 派生全集(VALID_COMMAND_TYPES)↔ dispatch 表(COMMAND_HANDLERS)
 // ↔ 字段契约(COMMAND_CONTRACTS)必须精确一致。新增命令只改一处,其余面由本门禁强制同步。
 import { COMMAND_TYPES_BY_GROUP, VALID_COMMAND_TYPES, COMMAND_HANDLERS } from '../studio/commands.mjs';
 import { COMMAND_CONTRACTS } from '../studio/command-contracts.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 test('命令注册表三方 parity:分组表、dispatch 表与字段契约精确覆盖同一命令全集', () => {
   // 1. 分组表无重复(同一类型出现在两组会让文档口径与 MCP enum 漂移)
@@ -31,5 +36,21 @@ test('命令注册表三方 parity:分组表、dispatch 表与字段契约精确
   }
   for (const key of contractKeys) {
     assert.ok(VALID_COMMAND_TYPES.includes(key), `COMMAND_CONTRACTS 存在注册表外的键 ${key}`);
+  }
+});
+
+test('程序化命令处理器不得调用弹窗或抛出裸 Error（错误须走 cmdError）', () => {
+  const casesDir = join(ROOT, 'studio', 'commands', 'cases');
+  const commandFiles = [
+    join(ROOT, 'studio', 'mcp-adapter.mjs'),
+    join(ROOT, 'studio', 'commands', 'apply.mjs'),
+    ...readdirSync(casesDir).filter(f => f.endsWith('.mjs')).sort().map(f => join(casesDir, f)),
+  ];
+  for (const filePath of commandFiles) {
+    const content = readFileSync(filePath, 'utf8');
+    assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(content), `${filePath} 不得调用浏览器弹窗`);
+    if (filePath.startsWith(casesDir)) {
+      assert.ok(!/\bthrow\s+new\s+Error\s*\(/.test(content), `${filePath} 存在裸 throw new Error(...)，请改用 cmdError('E_...', ...)`);
+    }
   }
 });

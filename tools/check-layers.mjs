@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // 分层门禁(figcraft "cargo xtask layers" 的等价物):
-//   A. studio/** 静态 import 图及浏览器字面量动态 import 必须无环
+//   A. studio/** 静态 import 图及浏览器字面量动态 import 必须无环；服务端延迟动态环仅允许已审白名单
 //   B. web/ 前端(浏览器侧)不得 import Node 内建模块;相对/URL 绝对引用仅指向同构模块
 //   C. 核心层(core)不得反向依赖命令层/服务层/特性层(figcraft L0-L6 方向约束的 JS 落地)
 //   D. scripts/mcp-tools.mjs 对 studio 的引用面冻结在 mcp-contract（发现）、mcp-adapter（执行）与 schema-validation（校验）
+//   E. web/src/** 必须保持外部 CDP/截图全局契约 window.__STUDIO_*
 // 违例即非零退出;新增分层约束先改本文件并说明理由,再进 CI。
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { builtinModules } from 'node:module';
@@ -59,7 +60,7 @@ function importsOf(file) {
 const moduleImports = new Map(studioFiles.map(file => [file, importsOf(file)]));
 
 // ---- A. 全部静态引用和浏览器字面量动态 import 环检测 ----
-// 服务端延迟加载的已知例外见 AGENTS.md；前端由 main.mjs 装配，禁止通过延迟加载引入环。
+// 前端由 main.mjs 装配，禁止通过延迟加载引入环；服务端延迟环仅允许下方的已审白名单。
 const graph = new Map(); // file -> Set(static targets)
 for (const f of studioFiles) {
   const browserModule = isWeb(f) || WEB_SHARED.has(f);
@@ -76,6 +77,55 @@ function dfs(u, stack) {
   color.set(u, 2);
 }
 for (const f of studioFiles) if ((color.get(f) ?? 0) === 0) dfs(f, []);
+
+// ---- A2. 服务端延迟动态 import 环白名单 ----
+const ALLOWED_LAZY_CYCLES = new Set([
+  'studio/candidate-explorations.mjs -> studio/server.mjs -> studio/candidate-explorations.mjs',
+  'studio/candidate-explorations.mjs -> studio/server.mjs -> studio/operations.mjs -> studio/candidate-explorations.mjs',
+  'studio/mcp-adapter.mjs -> studio/mcp-contract.mjs -> studio/mcp-adapter.mjs',
+  'studio/operations.mjs -> studio/server.mjs -> studio/operations.mjs',
+  'studio/scenarios.mjs -> studio/server.mjs -> studio/scenarios.mjs',
+]);
+const fullEdges = new Map();
+for (const f of studioFiles) {
+  const list = [];
+  for (const imp of moduleImports.get(f)) {
+    if (imp.target) list.push({ to: rel(imp.target), dynamic: imp.dynamic });
+  }
+  fullEdges.set(rel(f), list);
+}
+const dynamicCycles = new Set();
+for (const start of [...fullEdges.keys()].sort()) {
+  const stack = [start];
+  const onStack = new Set([start]);
+  const usedDyn = [];
+  function walkDynamic(u) {
+    for (const edge of fullEdges.get(u) || []) {
+      if (edge.to === start) {
+        if (edge.dynamic || usedDyn.some(Boolean)) {
+          let minIdx = 0;
+          for (let i = 1; i < stack.length; i++) if (stack[i] < stack[minIdx]) minIdx = i;
+          const rotated = [...stack.slice(minIdx), ...stack.slice(0, minIdx)];
+          dynamicCycles.add(`${rotated.join(' -> ')} -> ${rotated[0]}`);
+        }
+      } else if (!onStack.has(edge.to) && stack.length < 8) {
+        onStack.add(edge.to);
+        stack.push(edge.to);
+        usedDyn.push(edge.dynamic);
+        walkDynamic(edge.to);
+        usedDyn.pop();
+        stack.pop();
+        onStack.delete(edge.to);
+      }
+    }
+  }
+  walkDynamic(start);
+}
+for (const cycle of [...dynamicCycles].sort()) {
+  if (!ALLOWED_LAZY_CYCLES.has(cycle)) {
+    violations.push(`A2 未登记的服务端延迟循环依赖: ${cycle}`);
+  }
+}
 
 // ---- B. web/ 浏览器侧约束 ----
 for (const f of studioFiles.filter(file => isWeb(file) || WEB_SHARED.has(file))) {
@@ -137,9 +187,28 @@ if (existsSync(mcpToolsPath)) {
   }
 }
 
+// ---- E. web/src window.__STUDIO_* 截图与 CDP 全局契约 ----
+const webSrcDir = join(WEB, 'src');
+if (existsSync(webSrcDir)) {
+  const expectedGlobals = [
+    ['window.__STUDIO_APP__', 'studio/web/src/main.mjs'],
+    ['window.__STUDIO_RENDERED_REVISION__', 'studio/web/src/state.mjs'],
+    ['window.__STUDIO_RENDERED_HASH__', 'studio/web/src/state.mjs'],
+    ['window.__STUDIO_STATE__', 'studio/web/src/state.mjs'],
+    ['window.__STUDIO_LAST_TOAST__', 'studio/web/src/state.mjs'],
+    ['window.__STUDIO_LAST_PATCH_MODE__', 'studio/web/src/sync.mjs'],
+  ];
+  for (const [symbol, fileRel] of expectedGlobals) {
+    const abs = join(ROOT, fileRel);
+    if (!existsSync(abs) || !readFileSync(abs, 'utf8').includes(symbol)) {
+      violations.push(`E 缺失截图契约全局符号 ${symbol} (${fileRel})`);
+    }
+  }
+}
+
 if (violations.length) {
   console.error(`check-layers: ${violations.length} 处违例`);
   for (const v of violations) console.error('  ' + v);
   process.exit(1);
 }
-console.log(`check-layers: OK(${studioFiles.length} 个 studio 模块,静态图无环,web 无 Node 依赖,核心层方向正确,scripts 引用面冻结)`);
+console.log(`check-layers: OK(${studioFiles.length} 个 studio 模块,静态图无环,延迟环在白名单内,web 无 Node 依赖,核心层方向正确,scripts 引用面冻结,截图契约完整)`);

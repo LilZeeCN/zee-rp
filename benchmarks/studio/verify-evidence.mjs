@@ -9,13 +9,15 @@ const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const p95 = values => [...values].sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
+export const REQUIRED_RUNTIME_FILES = [
+  'studio/commands.mjs', 'studio/document.mjs', 'studio/scene-resolver.mjs', 'studio/server.mjs',
+  'studio/web/src/api.mjs', 'studio/web/src/main.mjs', 'studio/web/src/render.mjs', 'studio/web/src/sync.mjs', 'studio/web/src/view.mjs',
+];
+
 export function verifyPerformanceEvidence(data, { root = defaultRoot } = {}) {
   assert(data.metadata?.runtimeFiles?.length, 'Performance evidence must bind actual runtime files');
   const runtimeFiles = data.metadata.runtimeFiles.filter(file => /^(studio\/|scripts\/|bin\/|references\/rp-language\.schema\.json$|package(?:-lock)?\.json$)/.test(file.path));
-  for (const required of [
-    'studio/commands.mjs', 'studio/document.mjs', 'studio/scene-resolver.mjs', 'studio/server.mjs',
-    'studio/web/src/api.mjs', 'studio/web/src/main.mjs', 'studio/web/src/render.mjs', 'studio/web/src/sync.mjs', 'studio/web/src/view.mjs',
-  ]) {
+  for (const required of REQUIRED_RUNTIME_FILES) {
     assert(runtimeFiles.some(file => file.path === required), `Missing runtime binding: ${required}`);
   }
   for (const file of runtimeFiles) {
