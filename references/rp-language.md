@@ -413,6 +413,27 @@ python3 scripts/rp_oracle.py examples/rp-language/benchmark_1_smart_cart.json
 手填 `widget.adaptive`、设备外框、嵌套面板、中继器或母版。见
 [维修站报修与错误恢复](../benchmarks/native-handoff/reflow/service-intake.rp1.json)。
 
+## 原生画面跟随真实输入
+
+当信息由长度、位置或大小表达时，使用普通的 `generate_prototype({ spec, output })`，
+在已有 `pages[].composition` 中附加 `visual`。先决定读者需要看清什么关系，再决定怎么画；
+如果文字和普通控件已经说清楚了，省略 `visual`，原版式不变。
+
+- `visual.from` 引用同页一个已有的、单行 `role: "input"` 块。它仍是可编辑输入框，
+  原有文字、控件和业务事件不由画面接管。
+- `scene.height` 是画面高度（120–480 像素）。`scene.nodes` 每个节点包含稳定的 `id`、
+  `type`、`x/y/w/h`。画面可用常规原生图形、文字或图像组织，不需要复制参考页面。
+- `domain: [min, max]` 是实际业务输入范围。一个绑定的形式是
+  `{"target":"marker","channel":"x","range":[24,284]}`，将该范围映射到节点的位置。
+  `y`、`width`、`height` 也可绑定；首版只允许绑定场景里的 `box`，不会改写控件。
+- `values` 是 2–101 个真实的十进制输入文本，例如 `["0","25","50","75","100"]`。
+  省略时，仅限整数端点、跨度不超过 100 的域，按标准整数字符串匹配。
+  小数、负数或其他合法写法可用显式列表。未知输入只让画面回到初始档，不改写输入，
+  也不替代表单验证。
+- `steps` 默认 10，允许 2–20。有效输入按区间向下取档，最大值落在最后一档。
+  生成可编辑原生动态面板和文字比较条件，不把页面拍平成图。
+  越界或没有实际视觉变化的声明会显式诊断。
+
 ## `stack` 布局约束：`after` / `afterGap` / `alignX` / `pin`（0.2.1）
 
 绝对定位之外，`layout:"stack"` 的父容器支持四类约束，编译期解析成坐标后回写，不进入原生属性：

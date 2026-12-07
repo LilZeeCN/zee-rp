@@ -57,6 +57,9 @@ jobs:
       - run: npm run test:build-library
       - run: npm run test:mcp-budget
       - run: npm run test:composition
+      - run: npm run test:composition-visual
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - run: npm run test:discoverability
         env:
           CHROME_BIN: /usr/bin/google-chrome

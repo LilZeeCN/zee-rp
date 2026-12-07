@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { buildNodeIndex } from './document.mjs';
 import { resolveDocumentScene } from './scene-resolver.mjs';
 import { queryAuthoringNodes } from './authoring-query.mjs';
@@ -10,6 +11,7 @@ import { getDesignCraft } from './design-craft.mjs';
 export const DESIGN_STAGES = ['planning', 'skeleton', 'content', 'refine', 'review', 'edit'];
 const fail = (code, message, extra = {}) => { throw Object.assign(new Error(message), { code, ...extra }); };
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
+const rp1ThemeIds = Object.freeze(JSON.parse(readFileSync(new URL('../references/rp-authoring-tokens.json', import.meta.url), 'utf8')).themes);
 const phaseRules = {
   planning: ['明确用户任务、必备内容、主要操作与必要状态；参考作品不能自动变成用户要求。', '未定方向时先比较主角和阅读顺序，再选择材料、字形与布局；已有有效方向则继续深化。'],
   skeleton: ['先安排区域职责、主次、内容宽度和动作位置，再填完整文案。', 'row/column/grid使用顺序、gap和hug/fill；源坐标不是截图坐标。'],
@@ -86,7 +88,15 @@ export function getPhaseContext(args, { doc, scene = null, selections = null } =
   const preferred = decisions.effective.map(record => record.reference?.id).find(id => catalog.some(pack => pack.id === id && pack.intent === intent && pack.platform === platform));
   const eligible = catalog.filter(pack => pack.intent === intent && pack.platform === platform && !rejected.has(pack.id));
   const defaultId = {'learning:mobile':'deep-recall-mobile','task:web':'materials-desk-web','editorial:web':'shore-notes-web'}[`${intent}:${platform}`];
-  const selectedId = args.referencePackId || (stage !== 'edit' ? preferred || eligible.find(pack => pack.id === defaultId)?.id || eligible[0]?.id : null);
+  const freshRoot = doc.pages.length === 1 ? doc.pages[0].root : null;
+  const contentRoot = freshRoot?.type === 'phone-shell' && freshRoot.children?.length === 1 &&
+    freshRoot.children[0].id === doc.pages[0].id + '_screen' && freshRoot.children[0].type === 'box'
+    ? freshRoot.children[0] : freshRoot;
+  const exploreExpression = stage === 'planning' && !!brief.task.trim() && !!contentRoot &&
+    !contentRoot.children?.length && !args.referencePackId && !args.includeSource && !args.includeImages &&
+    !preferred && !decisions.effective.some(record => record.subject === 'direction');
+  const selectedId = args.referencePackId || (stage !== 'edit' && !exploreExpression
+    ? preferred || eligible.find(pack => pack.id === defaultId)?.id || eligible[0]?.id : null);
   const reference = selectedId ? getReferencePack(selectedId, { pageId: args.referencePageId, includeSource: args.includeSource === true, includeImages: args.includeImages === true }) : null;
   if (reference && reference.platform !== platform) fail('E_REFERENCE_PLATFORM', `参考包${selectedId}适用于${reference.platform}，请求为${platform}`);
   const { mcpImages, ...referenceData } = reference || {};
@@ -97,6 +107,15 @@ export function getPhaseContext(args, { doc, scene = null, selections = null } =
     binding: { documentId: doc.documentId, revision: doc.revision, contentHash: doc.contentHash, scope: target.scope, ...(sharedSelection?{selectionId:sharedSelection.selectionId}:{}) },
     stage: { current: stage, reason: '调用者明确选择的知识视角；不会自动写稿或强制重走全流程', rules: phaseRules[stage] },
     intent, platform, brief, target: selection, decisions,
+    ...(exploreExpression ? { visualExpression: {
+      briefAuthority: '从原始资料确定读者必须理解的关系；保留已有文字、控件、事件和事实 ID。',
+      rp1ThemeIds,
+      method: '先选合适的表达办法，再决定画面；可以借鉴不同领域如何表达同类关系，不复制页面。普通控件和排版本来更清楚时用朴素方案。',
+      deliver: '通过 generate_prototype 的普通 spec 入口生成可编辑 RP/1，支持 pages[].composition.visual（见工具契约），不拿截图替代元素。',
+      inputBinding: 'visual.from 指向同页单行输入；values 是真实允许的有限数值文本。bindings 把场景内 box 的 x/y/width/height 绑定到该输入。只做实际需要的关系。',
+
+      evidence: '画面应忠实随真实状态改变，先核对实际预览和原生交互，不能把换色或通过编译当作设计提升。',
+    } } : {}),
     ...(stage !== 'edit' ? {craft:getDesignCraft({stage,platform,decisions})} : {}),
     guidance: stage === 'edit' ? null : { id: guidance.guide.id, name: guidance.guide.name,
       composition: guidance.guide.composition, states: guidance.guide.states,
@@ -115,6 +134,14 @@ export function getPhaseContext(args, { doc, scene = null, selections = null } =
   const omit = (section, reason) => payload.budget.omitted.push({ section, reason, retrieveWith: { stage, maxBytes: 48000, ...(args.referencePackId ? { referencePackId: args.referencePackId } : {}) } });
   if (bytes(payload) > maxBytes && payload.referencePack?.pageSource) { delete payload.referencePack.pageSource; omit('referencePack.pageSource', '完整示例源超过文字预算；源文件路径仍保留，不返回假完整片段'); }
   if (bytes(payload) > maxBytes && payload.referencePack?.design) { delete payload.referencePack.design; omit('referencePack.design', '优先保留当前目标、用户约束与写入契约'); }
+  if (bytes(payload) > maxBytes && exploreExpression && payload.availableReferencePacks.length) {
+    payload.availableReferencePacks = [];
+    omit('availableReferencePacks', '保留真实任务和可执行契约，可另取参考目录。');
+  }
+  if (bytes(payload) > maxBytes && exploreExpression && payload.craft?.comparison) {
+    delete payload.craft.comparison;
+    omit('craft.comparison', '保留任务原文和表达能力契约，可另取比较建议。');
+  }
   if (bytes(payload) > maxBytes && payload.decisions.excluded.length) { payload.decisions.excluded = payload.decisions.excluded.map(record => ({ id: record.id, scope: record.scope, applicability: record.applicability })); omit('decisions.excluded.details', '过期记录保留ID与排除原因，详细原话按需读取'); }
   if (bytes(payload) > maxBytes) {
     payload.ready = false;

@@ -4,6 +4,7 @@ Check remains authoritative for expression types, dynamic component arguments,
 references, row scope, dataset columns and target-specific behavior support.
 """
 import json
+from pathlib import Path
 from rp_language import (
     NODE_PROPS, ACTION_PROPS, GEOMETRY, THEMES, EVENTS, EVENT_SHORTHANDS, DRAG_MODES, MOVE_MODES, MOVE_EASINGS, WIDGET_GEOM_ACCESSORS, BOUND_OPS, PANEL_ANIMATIONS, PANEL_GESTURES, PANEL_MODES,
     MACRO_PROPS, MACRO_ITEM_PROPS, DEVICE_CANVAS_PRESETS, MAX_FONT_SIZE,
@@ -552,7 +553,9 @@ def language_schema():
             ["id", "role", *[field for field, kind in props.items() if not kind.startswith("optional-")]])
         for role, props in COMPOSITION_CONTRACT["roles"].items()
     ]
+    defs["compositionVisual"] = json.loads(Path(__file__).with_name("rplang").joinpath("visual-relations-contract.json").read_text(encoding="utf-8"))
     defs["composition"] = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
+        "visual": ref("compositionVisual"),
         "title": nonempty, "layout": {"enum": COMPOSITION_CONTRACT["layouts"]},
         "navigation": obj({"id": ident, "label": nonempty, "goto": ident}, ["id", "label", "goto"]),
         "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])

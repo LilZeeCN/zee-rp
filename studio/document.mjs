@@ -303,7 +303,8 @@ function isInlineRp1Snippet(value) {
 function prepareStudioSource(spec) {
   const source = JSON.stringify(spec);
   const usesSharedExpansion = spec.language === 'rp/1' && spec.schemaVersion === undefined &&
-    (spec.product || spec.rules || spec.transactions || spec.masters || /"(?:data-table|searchable-list)"/.test(source));
+    (spec.product || spec.rules || spec.transactions || spec.masters || /"(?:data-table|searchable-list)"/.test(source) ||
+      (Array.isArray(spec.pages) && spec.pages.some(page => page?.composition?.visual !== undefined)));
   if (!usesSharedExpansion) return normalizeSpecShorthand(spec);
   const proc = spawnPythonSync(['-B', '-m', 'rplang.studio_source'], {
     cwd: join(ROOT, 'scripts'), input: source, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,

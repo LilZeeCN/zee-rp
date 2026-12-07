@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .core import _estimate_visual_px, fail, fields, ident, ptr
+from .visual_relations import attach_visual_relation, compile_visual_relation
 
 PALETTES = {
     "paper": dict(paper="#F8F5ED", ink="#20281B", muted="#50584A", accent="#354B2B",
@@ -665,7 +666,7 @@ def expand_composition_pages(spec):
         if any(k in page for k in ("root", "layout", "children", "master", "masters", "slot", "device", "shell")) or "device" in spec:
             fail("E_COMPOSITION", p, "Composition owns the visible page. Use an explicit canvas, not a second root, master or device frame.")
         plan = page.pop("composition")
-        fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation"}, p)
+        fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation", "visual"}, p)
         layout = plan.get("layout", "default")
         if layout not in COMPOSITION_CONTRACT["layouts"]:
             fail("E_COMPOSITION", ptr(p, "layout"), "Unknown page layout role")
@@ -768,6 +769,10 @@ def expand_composition_pages(spec):
                                layout="row", align="center", gap=12)
             else:
                 hero.insert(1, control)
+        visual_path = ptr(p, "visual")
+        if "visual" in plan:
+            scene, visual_source, visual_cases = compile_visual_relation(plan["visual"], entries, heading_w, visual_path)
+            hero.append(scene)
         make = lambda e, width, **style: _block(e[0], width, c, e[1], roles, feedback_variants,
                                               decision_contexts=decision_contexts, decision_handoffs=decision_handoffs, **style)
         workflow = _workflow_content(layout, entries, make, hero, c, main, total, split)
@@ -794,6 +799,8 @@ def expand_composition_pages(spec):
         # Keep background full-height while allowing native page scroll for long content.
         background = {"type": "box", "children": [], "id": "CompositionBackground", "name": "页面背景", "x": 0, "y": 0,
                       "w": w, "h": h, "fill": c["paper"], "strokeWidth": 0}
+        if "visual" in plan:
+            attach_visual_relation(root, visual_source, visual_cases, visual_path)
         page["canvas"] = size
         page["root"] = {"type": "box", "id": "CompositionRoot", "name": "页面", "layout": "stack",
                         "w": w, "h": "hug", "children": [background, {**root, "x": 0, "y": 0}]}

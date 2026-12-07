@@ -188,7 +188,15 @@ export function normalizeInteractionSpec(spec, context = null) {
   }
   if (out.cases) {
     if (!Array.isArray(out.cases) || !out.cases.length) fail('cases需要非空数组','cases');
-    out.cases = out.cases.map(branch => normalizeInteractionSpec({ ...branch, actions: branch.actions || [] }, context));
+    out.cases = out.cases.map(branch => {
+      if (!branch || typeof branch !== 'object' || Array.isArray(branch)) fail('case 需要分支对象','cases');
+      const { label, ...body } = branch;
+      if (label !== undefined && (typeof label !== 'string' || !label.trim() || /[\r\n]/.test(label)))
+        fail('case 名称需要非空单行文本','label');
+      const normalized = normalizeInteractionSpec({ ...body, actions: body.actions || [] }, context);
+      if (label !== undefined) normalized.label = label;
+      return normalized;
+    });
   }
   if (out.datasetAction) out.datasetAction = normalizeInteractionSpec({ ...out.datasetAction, type: `dataset-${out.datasetAction.op}` }, context);
   const conditions = ['when', 'if', 'condition'].filter(key => out[key] !== undefined);

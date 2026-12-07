@@ -106,6 +106,7 @@ export const verifyStepItemsSchema = {
 
 export const mcpInstructions = [
   'Create an editable Axure .rp from RP/1 with generate_prototype. Use prototype_recipe for runnable examples, includeImage:true for direct visual review, and diagnose_prototype to repair source errors. For a free canvas project use studio_describe(topic="workflow") before writing.',
+  'For a new design, decide what the reader needs to understand before choosing a layout or theme. Where a real state should change the visual expression, use pages[].composition.visual in the normal generate_prototype spec and keep the original facts, controls and events editable; do not turn them into a screenshot. Use ordinary composition when it is clearer.',
   'Use revise_prototype to edit an existing RP/1 project with its .rp; preserve the shared baseline for native edits.',
   'Use export_prototype for official Axure HTML from an existing .rp, and verify_prototype to run real clicks, drags, swipes, fills, waits and geometry/state assertions in headless Chrome. Use gui_roundtrip when evidence must include editor open/save/reopen. Report structure, HTML export and browser behavior as separate results.',
 ].join(' ');

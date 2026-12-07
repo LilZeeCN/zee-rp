@@ -41,8 +41,10 @@ const SKILL_ROOT_DIR = resolve(SCRIPTS_DIR, '..');
 const TRACE_PY = join(SCRIPTS_DIR, 'trace.py');
 const PROTO_PY = join(SCRIPTS_DIR, 'proto.py');
 const RP_LANG_CLI = join(SCRIPTS_DIR, 'rp_language_cli.py');
+const visualRelationsSchema = JSON.parse(readFileSync(new URL('./rplang/visual-relations-contract.json', import.meta.url), 'utf8'));
 const semanticCompositionSchema = { type: 'object', required: ['title', 'blocks'],
-  description: 'Template-free native layout. See prototype_recipe("semantic-screen").' };
+  properties: { title: {type:'string'}, blocks: {type:'array'}, visual: visualRelationsSchema },
+  description: 'Template-free native layout. Preserve task controls and facts; visual adds a real input-bound editable scene on the same page. Without visual, composition is unchanged.' };
 const resolveInWork = (p, explicitDir) => {
   if (typeof p !== 'string' || !p) return p;
   return isAbsolute(p) ? p : resolve(resolveWorkDir(explicitDir), p);

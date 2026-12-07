@@ -1,0 +1,54 @@
+{
+  "type": "object",
+  "description": "A native visual scene bound to a real input. Omit visual for a plain composition; live is the default, frozen preserves the initial picture.",
+  "required": ["scene", "from", "domain", "bindings"],
+  "additionalProperties": false,
+  "properties": {
+    "scene": {
+      "type": "object",
+      "required": ["height", "nodes"],
+      "additionalProperties": false,
+      "properties": {
+        "height": { "type": "integer", "minimum": 120, "maximum": 480 },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "x", "y", "w", "h"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "type": { "enum": ["box", "label", "paragraph", "icon", "image", "sparkline"] },
+              "x": { "type": "integer", "minimum": 0, "maximum": 2048 },
+              "y": { "type": "integer", "minimum": 0, "maximum": 2048 },
+              "w": { "type": "integer", "minimum": 1, "maximum": 2048 },
+              "h": { "type": "integer", "minimum": 1, "maximum": 2048 }
+            },
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "from": { "type": "string", "minLength": 1, "description": "ID of an existing input block on this page." },
+    "domain": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": -1000000000000, "maximum": 1000000000000 } },
+    "bindings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["target", "channel", "range"],
+        "additionalProperties": false,
+        "properties": {
+          "target": { "type": "string", "minLength": 1 },
+          "channel": { "enum": ["x", "y", "width", "height"] },
+          "range": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0, "maximum": 2048 } }
+        }
+      }
+    },
+    "values": { "type": "array", "minItems": 2, "maxItems": 101, "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Finite decimal input texts accepted by the visual relation. Defaults to standard integer texts only for a small whole-number domain." },
+    "steps": { "type": "integer", "minimum": 2, "maximum": 20 },
+    "mode": { "enum": ["live", "frozen"] }
+  }
+}

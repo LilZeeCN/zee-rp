@@ -131,3 +131,23 @@ test('fresh MCP needs only open/context/apply and restores recorded design choic
   }finally{await client.close();}
   const {store}=new StudioPersistence(dir).initOrLoad();assert.equal(getDesignDecisions(store.doc,{scope:{kind:'page',pageId:'home'}}).effective[0].id,'direction');
 });
+
+test('new blank design leads with the task relationship rather than an implicit page template', () => {
+  for (const domain of ['web', 'mobile']) {
+    const doc = createEmptyStudioDocument({ domain });
+    const brief = '让读者理解不同时段下的重要状态，保留真实操作。'.repeat(18);
+    const args = { stage:'planning', intent:'task', platform:domain, target:{pageId:'home'}, brief };
+    const plan = getDesignContext(args, { doc });
+    assert(plan.ready, JSON.stringify(plan.budget));
+    assert.equal(plan.brief.task, brief);
+    assert.equal(plan.referencePack, null);
+    assert.match(plan.visualExpression.deliver, /composition\.visual/);
+    assert.ok(plan.budget.textBytes <= plan.budget.maxBytes);
+  }
+  const doc = createEmptyStudioDocument({ domain:'web' });
+  const plan = getDesignContext({ stage:'planning', intent:'task', platform:'web', target:{pageId:'home'},
+    brief:'Use the specified public reference.', referencePackId:'materials-desk-web' }, { doc });
+  assert(plan.ready);
+  assert.equal(plan.referencePack?.id, 'materials-desk-web');
+  assert.equal(plan.visualExpression, undefined);
+});
