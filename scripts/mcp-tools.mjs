@@ -42,9 +42,12 @@ const TRACE_PY = join(SCRIPTS_DIR, 'trace.py');
 const PROTO_PY = join(SCRIPTS_DIR, 'proto.py');
 const RP_LANG_CLI = join(SCRIPTS_DIR, 'rp_language_cli.py');
 const visualRelationsSchema = JSON.parse(readFileSync(new URL('./rplang/visual-relations-contract.json', import.meta.url), 'utf8'));
+// Keep the advertised tool compact. Final validation still runs through the
+// full RP/1 source contract and compiler, where scene bounds and IDs are known.
+const visualRelationsToolSchema = { type: visualRelationsSchema.type, required: visualRelationsSchema.required };
 const semanticCompositionSchema = { type: 'object', required: ['title', 'blocks'],
-  properties: { title: {type:'string'}, blocks: {type:'array'}, visual: visualRelationsSchema },
-  description: 'Template-free native layout. Preserve task controls and facts; visual adds a real input-bound editable scene on the same page. Without visual, composition is unchanged.' };
+  properties: { visual: visualRelationsToolSchema },
+  description: 'Native layout. visual optionally binds an editable scene to a real input. Full shape: RP/1 source schema.' };
 const resolveInWork = (p, explicitDir) => {
   if (typeof p !== 'string' || !p) return p;
   return isAbsolute(p) ? p : resolve(resolveWorkDir(explicitDir), p);
