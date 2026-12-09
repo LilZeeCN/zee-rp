@@ -72,7 +72,7 @@ Generate a native **`.rp`** and continue editing supported text, controls and la
 | **The browser** | Drag/swipe/timer previews; run cross-platform Chrome verification without Axure via `verify_prototype(engine:"studio-html")` |
 | **HTML / URL / Image** | Pass local `.html`, `http(s)://` URLs or UI screenshots to `studio_open_project` / `generate_prototype` / `generate_from_image` |
 
-[Function registry](scripts/rplang/functions.json)　↗　[Gaps ledger](docs/gaps.md)　↗　[40-second workflow animation](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
+[Function registry](scripts/rplang/functions.json)　↗　[40-second workflow animation](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
 
 <br>
 
@@ -209,6 +209,6 @@ Structure, browser behavior and Axure save/reopen are separate checks. [Surface 
 
 ---
 
-[Agent Skill](SKILL.md)　/　[MIT License](LICENSE)
+[MIT License](LICENSE)
 
 <sub>Independently built by LilZee · Unaffiliated with Axure · Third-party photography retains its own credits and licenses</sub>

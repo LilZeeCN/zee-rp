@@ -72,7 +72,7 @@ page #notes name="手记" device=iphone-17-pro
 | **浏览器** | 运行拖拽/滑动/定时切态预览；免装 Axure 即可用 `verify_prototype(engine:"studio-html")` 真机验收 |
 | **网页 / 截图** | 直接传本地 `.html` 或 `http(s)://` URL 给 `studio_open_project` / `generate_prototype`，一步提取排版与表单进画布 |
 
-[函数真源](scripts/rplang/functions.json)　↗　[缺口台账](docs/gaps.md)　↗　[40 秒流程动画](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
+[函数真源](scripts/rplang/functions.json)　↗　[40 秒流程动画](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
 
 <br>
 
@@ -213,6 +213,6 @@ Agent 从 `studio_describe({"topic":"workflow"})` 开始。导入已有 RP/1 可
 
 ---
 
-[Agent Skill](SKILL.md)　/　[MIT License](LICENSE)
+[MIT License](LICENSE)
 
 <sub>由 LilZee 独立开发 · 与 Axure 无隶属关系 · 第三方案例照片按各自许可与署名使用</sub>
