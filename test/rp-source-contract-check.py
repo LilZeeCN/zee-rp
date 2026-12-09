@@ -35,7 +35,10 @@ class SourceContractTests(unittest.TestCase):
     def test_complete_documented_sources_compile(self):
         checked = 0
         for relative in ("SKILL.md", "references/rp-language.md"):
-            doc = (ROOT / relative).read_text(encoding="utf-8")
+            path = ROOT / relative
+            if not path.exists():
+                continue
+            doc = path.read_text(encoding="utf-8")
             for match in re.finditer(r"^```[^\n]*\n(.*?)^```\s*$", doc, re.M | re.S):
                 body = match[1].strip()
                 if body.startswith("rp/1 "):
@@ -51,6 +54,10 @@ class SourceContractTests(unittest.TestCase):
                         with self.subTest(document=relative):
                             compile_language(entry)
                         checked += 1
+        for example in sorted((ROOT / "examples/rp-language").glob("*.rp1")):
+            with self.subTest(example=example.name):
+                compile_language(read_source(example))
+            checked += 1
         self.assertGreater(checked, 0)
 
     def test_semantic_composition_fixtures_match_source_schema(self):

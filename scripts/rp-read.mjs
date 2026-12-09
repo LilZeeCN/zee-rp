@@ -862,10 +862,25 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
     const graph = graphs.get(record.index);
     if (!graph) continue;
     const page = [...graph.objects.values()].find(o => o.className === 'Axure:Page');
+    const pageName = strOf(field(page?.body ?? {}, 'name')) ?? `#${record.index}`;
     const diagram = graph.objects.get(field(page?.body ?? {}, 'diagram')?.value);
+    const pageGuids = guidsOf(graph);
     for (const item of field(diagram?.body ?? {}, 'diagram-objects')?.items ?? []) {
       const object = graph.objects.get(item.value);
-      if (object && isWidget(object)) visitWidgetContainers(graph, object, []);
+      if (!object || !isWidget(object)) continue;
+      for (const pitem of field(object.body, 'panel-diagrams')?.items ?? []) {
+        const guidIndex = pairValues(pitem)?.[1] ?? pitem.value;
+        const state = panelStates.get(pageGuids[guidIndex - 1]);
+        if (state && state.record > record.index) {
+          problem('panel-state-after-page', `页面「${pageName}」(记录 #${record.index}) 的面板状态「${state.name}」(记录 #${state.record}) 位于页面之后，Axure GUI 编辑可能失败`, {
+            page: pageName,
+            pageRecord: record.index,
+            panelState: state.name,
+            panelStateRecord: state.record,
+          });
+        }
+      }
+      visitWidgetContainers(graph, object, []);
     }
   }
   // 母版定义只读一次；页面中的实例仍保留为 ReferenceDiagramObject。

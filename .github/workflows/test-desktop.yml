@@ -31,6 +31,8 @@ jobs:
       - run: npm run test:native-oracle
       - run: npm run test:protocol
         timeout-minutes: 6
+      - run: npm run test:format-invariants
+      - run: npm run test:native-idiomatic
       - run: node --test test/studio-startup-normalization-check.mjs
       - run: npm run test:layers
       - run: npm run test:artifacts

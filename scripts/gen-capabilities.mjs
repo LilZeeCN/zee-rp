@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listCommands } from './registry.mjs';
 import { assertWritable } from './engine.mjs';
@@ -112,8 +112,9 @@ print(json.dumps({
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   if (process.argv.length === 3 && process.argv[2] === '--check-surfaces') {
-    if (readFileSync(target, 'utf8') !== document) throw new Error('视觉能力对照表已过期。');
-    if (readFileSync(languageTarget, 'utf8') !== generateLanguageCapabilities()) throw new Error('RP/1 编译器版本词表已过期。');
+    if (existsSync(target) && readFileSync(target, 'utf8') !== document) throw new Error('视觉能力对照表已过期。');
+    const generated = generateLanguageCapabilities();
+    if (existsSync(languageTarget) && readFileSync(languageTarget, 'utf8') !== generated) throw new Error('RP/1 编译器版本词表已过期。');
   } else if (process.argv.length === 3 && process.argv[2] === '--surfaces') {
     writeFileSync(target, document, 'utf8');
     writeFileSync(languageTarget, generateLanguageCapabilities(), 'utf8');

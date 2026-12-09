@@ -137,11 +137,22 @@ export function runDoctor({ strict = false } = {}) {
 
   const coreOk = nodeCheck.ok && pythonCheck.ok && pythonDepsCheck.ok;
   const strictOk = coreOk && capabilities.htmlImportAndChromeVerify && capabilities.nativeRpWrite;
+  const envOverrides = {
+    ZEE_PYTHON: process.env.ZEE_PYTHON || null,
+    CHROME_BIN: process.env.CHROME_BIN || null,
+    AXURE_BLANK_TEMPLATE_RP9: process.env.AXURE_BLANK_TEMPLATE_RP9 || null,
+    AXURE_BLANK_TEMPLATE_RP11: process.env.AXURE_BLANK_TEMPLATE_RP11 || null,
+    AXURE_APP_RP9: process.env.AXURE_APP_RP9 || null,
+    AXURE_APP_RP11: process.env.AXURE_APP_RP11 || null,
+    AXURE_SETTINGS_ROOT: process.env.AXURE_SETTINGS_ROOT || null,
+    AXURE_RUNTIME_SCRIPTS: process.env.AXURE_RUNTIME_SCRIPTS || null,
+  };
   return {
     ok: strict ? strictOk : coreOk,
     strict,
     platform: process.platform,
     arch: process.arch,
+    envOverrides,
     checks: {
       node: nodeCheck,
       python: pythonCheck,

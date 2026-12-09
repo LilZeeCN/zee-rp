@@ -454,7 +454,7 @@ python3 scripts/rp_oracle.py examples/rp-language/benchmark_1_smart_cart.json
 
 约束只对 `layout:"stack"` 的父容器生效；在 `row`/`column`/`grid` 里写会得到 `constraint_outside_stack` 告警（此前是静默失效）。`z` 同样只对 stack 有效，用于控制绘制顺序。
 
-`progress-bar` 的运行期填充**不使用**原生 Set Size（RP9 预览实测静默不执行），而是展开成 11 档动态面板，变量变化时按 `if / else-if` 链切换状态；真实预览点击验证见 `test/preview-progress-probe.mjs`。 填充条件使用与百分比文字相同的完整数值表达式（含文本转数字），跟踪全部变量及输入依赖；同页修改与页面 `OnLoad` 都会刷新状态，因此跨页进入/返回时也按当前值显示。绑定记录隔离于单次编译，不在编译间累积。
+`progress-bar` 的运行期填充**不使用**原生 Set Size（RP9 预览实测静默不执行），而是展开成 11 档动态面板，变量变化时按 `if / else-if` 链切换状态；真实预览点击验证见语言运行时回归测试。 填充条件使用与百分比文字相同的完整数值表达式（含文本转数字），跟踪全部变量及输入依赖；同页修改与页面 `OnLoad` 都会刷新状态，因此跨页进入/返回时也按当前值显示。绑定记录隔离于单次编译，不在编译间累积。
 
 ## `stack` 坐标语义、透明交互热区與三方一致性同步（2026-10-23）
 
