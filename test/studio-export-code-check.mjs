@@ -14,7 +14,11 @@ import { StudioPersistence } from '../studio/persistence.mjs';
 import { StudioDocumentStore } from '../studio/commands.mjs';
 import { startStudioServer } from '../studio/server.mjs';
 import { studioHandlers } from '../studio/mcp-adapter.mjs';
-import { launchChrome } from '../studio/cdp.mjs';
+import { launchChrome, findChromeExecutable } from '../studio/cdp.mjs';
+import { StudioRuntimeSession } from '../studio/runtime.mjs';
+import { spawnPythonSync } from '../scripts/python.mjs';
+import { generatePrototype } from '../scripts/mcp-tools.mjs';
+import { exportPrototype, runWorkflow, verifyOfficialPreview } from '../scripts/authoring-workflow.mjs';
 import { createDomainProjectDocument } from '../studio/scenarios.mjs';
 import { referencePackRoot } from '../studio/reference-packs.mjs';
 
@@ -643,4 +647,87 @@ test('Studio and relocated HTML run the same expression and conditional interact
   assert.equal(offline.rendered, 'again 2');
   assert.deepEqual(offline.conditions, studioResult.stepResults.map(step => step.executed.filter(action => action.action === 'condition')));
   assert.equal(offlinePage.scriptErrors.length, 0);
+});
+
+test('dynamic input value="=..." evaluates on initial load, updates across navigation, and preserves \\= and = literals', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zee-dynamic-input-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const rp1 = [
+    'rp/1 target=9 name="DynamicInputRegression"',
+    'var $status: text = "草稿"',
+    'page #submit name="报销申请"',
+    '  column #root padding=12 gap=8',
+    '    input #preview_out [320x40] readOnly=true value="=concat(\'状态: \', var.status)"',
+    '    input #editable_bound [320x40] value="=var.status"',
+    '    input #escaped_in [320x40] value="\\=var.status"',
+    '    input #literal_eq [120x40] value="="',
+    '    button #go [120x40] "提交"',
+    '      +onClick:',
+    '        set $status = "已提交"',
+    '        goto receipt',
+    'page #receipt name="提交回执"',
+    '  column #receipt_root padding=12 gap=8',
+    '    button #back [120x40] "返回"',
+    '      +onClick:',
+    '        goto submit',
+  ].join('\n');
+
+  const py = spawnPythonSync(
+    ['-B', '-c', 'import json, sys; sys.path.insert(0, sys.argv[1]); from rp_dsl import dsl_to_spec; print(json.dumps(dsl_to_spec(sys.stdin.read())))', path.resolve('scripts')],
+    { input: rp1, encoding: 'utf8' },
+  );
+  assert.equal(py.status, 0, py.stderr);
+  const spec = JSON.parse(py.stdout);
+  const doc = normalizeDocument(spec);
+
+  // 1. Headless StudioRuntimeSession verification
+  const rt = new StudioRuntimeSession(doc);
+  assert.equal(rt.getWidgetText('preview_out'), '状态: 草稿');
+  assert.equal(rt.getWidgetText('editable_bound'), '草稿');
+  assert.equal(rt.getWidgetText('escaped_in'), '=var.status');
+  assert.equal(rt.getWidgetText('literal_eq'), '=');
+
+  rt.click('go');
+  assert.equal(rt.currentPageId, 'receipt');
+  rt.click('back');
+  assert.equal(rt.currentPageId, 'submit');
+  assert.equal(rt.getWidgetText('preview_out'), '状态: 已提交');
+  assert.equal(rt.getWidgetText('editable_bound'), '已提交');
+
+  // Manual user input overrides dynamic binding cleanly
+  rt.setInput('editable_bound', '人工覆盖');
+  assert.equal(rt.getWidgetText('editable_bound'), '人工覆盖');
+  assert.equal(rt.getWidgetText('preview_out'), '状态: 已提交');
+
+  // 2. Real Chrome studio-html verification (when Chrome is available)
+  try {
+    findChromeExecutable();
+  } catch {
+    return;
+  }
+
+  const outRp = path.join(dir, 'dynamic-input.rp');
+  const gen = generatePrototype({ rp1, output: outRp, cwd: dir });
+  assert.equal(gen.status, 'completed', JSON.stringify(gen.diagnostics));
+
+  const steps = [
+    { action: 'expect', target: 'preview_out', expect: { text: '状态: 草稿' } },
+    { action: 'expect', target: 'editable_bound', expect: { text: '草稿' } },
+    { action: 'expect', target: 'escaped_in', expect: { text: '=var.status' } },
+    { action: 'expect', target: 'literal_eq', expect: { text: '=' } },
+    { action: 'click', target: 'go' },
+    { action: 'expect', target: 'back', expect: { visible: true } },
+    { action: 'click', target: 'back' },
+    { action: 'expect', target: 'preview_out', expect: { text: '状态: 已提交' } },
+    { action: 'expect', target: 'editable_bound', expect: { text: '已提交' } },
+    { action: 'fill', target: 'editable_bound', value: '人工覆盖' },
+    { action: 'expect', target: 'editable_bound', expect: { text: '人工覆盖' } },
+  ];
+  const verifyRes = await verifyOfficialPreview(
+    { rp: outRp, source: gen.source, engine: 'studio-html', cwd: dir, steps },
+    { runWorkflow, exportHtml: exportPrototype },
+  );
+  assert.equal(verifyRes.status, 'completed', JSON.stringify(verifyRes.failedStep ?? verifyRes.diagnostics ?? verifyRes.error));
+  assert.equal(verifyRes.passed, steps.length);
 });

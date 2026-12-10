@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { sha256 } from './document.mjs';
 import { resolveDocumentScene } from './scene-resolver.mjs';
-import { evaluatePrototypeExpression, executePrototypeInteraction, executeRp1DataAction, refreshRp1Bindings, readComputedWidgetStyle } from './prototype-runtime.mjs';
+import { evaluatePrototypeExpression, executePrototypeInteraction, executeRp1DataAction, isDynamicValueExpr, refreshRp1Bindings, readComputedWidgetStyle } from './prototype-runtime.mjs';
 import { textLayout, textSpanCss, visualCss } from './visual-style.mjs';
 import { repeaterDatasetName, repeaterInlineRows } from './repeater-view.mjs';
 import { locateDiagnostic } from './diagnostics.mjs';
@@ -354,8 +354,9 @@ function collectRawVisibilityMap(doc) {
     map.set(scopedId, ownVis);
     if (node.when !== undefined) map.set(`when:${scopedId}`, node.when);
     map.set(`sizing:${scopedId}`, Object.fromEntries(['w', 'h', 'minW', 'maxW', 'minH', 'maxH', 'layout', 'justify', 'align'].filter(key => node[key] !== undefined).map(key => [key, node[key]])));
-    if (node.text && typeof node.text === 'object' || (typeof node.text === 'string' && (node.text.startsWith('\\=') || (node.text.startsWith('=') && !node.text.startsWith('==') && /^[A-Za-z0-9_$@!('"+-]/.test(node.text.slice(1).trim()))))) {
-      map.set(`rawText:${scopedId}`, node.text);
+    const rawSource = node.type === 'input' && node.value !== undefined && node.value !== '' ? node.value : node.text;
+    if (isDynamicValueExpr(rawSource)) {
+      map.set(`rawText:${scopedId}`, rawSource);
     }
     if (Array.isArray(node.children)) {
       for (const ch of node.children) walk(ch, scopePath);
@@ -701,6 +702,7 @@ function buildAppJs(bundlePayload) {
 (function () {
   'use strict';
 
+  ${isDynamicValueExpr.toString()}
   ${evaluatePrototypeExpression.toString()}
   ${readComputedWidgetStyle.toString()}
   ${refreshRp1Bindings.toString()}
@@ -794,9 +796,14 @@ function buildAppJs(bundlePayload) {
             this.visibility[n.scopedId] = false;
           }
           if (n.type === 'input') {
-            const raw = (n.value !== undefined && n.value !== '') ? String(n.value) : String(n.rawText ?? n.text ?? '');
-            const val = Number.isInteger(n.maxLength) && n.maxLength >= 0 ? raw.slice(0, n.maxLength) : raw;
-            this.inputs[n.scopedId] = val;
+            const raw = isDynamicValueExpr(n.rawText)
+              ? n.rawText
+              : ((n.value !== undefined && n.value !== '') ? n.value : (n.rawText ?? n.text ?? ''));
+            if (!isDynamicValueExpr(raw)) {
+              const str = String(raw);
+              const val = Number.isInteger(n.maxLength) && n.maxLength >= 0 ? str.slice(0, n.maxLength) : str;
+              this.inputs[n.scopedId] = val;
+            }
           }
           if (n.type === 'checkbox' || n.type === 'radio') {
             this.checked[n.scopedId] = Boolean(n.checked);
@@ -964,11 +971,16 @@ function buildAppJs(bundlePayload) {
         const opts = Array.isArray(node.options) ? node.options : [];
         return String(opts[node.selectedIndex ?? 0] ?? '');
       }
-      const raw = node.rawText ?? node.text ?? node.value ?? '';
-      if (typeof raw === 'object' || (typeof raw === 'string' && (raw.startsWith('=') || raw.startsWith('\\\\=')))) {
-        return String(this.evaluateExpression(raw, null, { pageId: node.pageId, scopePrefix: this.nodeScope(node) }) ?? '');
+      const raw = node.type === 'input'
+        ? (isDynamicValueExpr(node.rawText) ? node.rawText : (node.value !== undefined && node.value !== '' ? node.value : (node.rawText ?? node.text ?? '')))
+        : (node.rawText ?? node.text ?? node.value ?? '');
+      let out = isDynamicValueExpr(raw)
+        ? String(this.evaluateExpression(raw, null, { pageId: node.pageId, scopePrefix: this.nodeScope(node) }) ?? '')
+        : String(raw);
+      if (node.type === 'input' && Number.isInteger(node.maxLength) && node.maxLength >= 0) {
+        out = out.slice(0, node.maxLength);
       }
-      return String(raw);
+      return out;
     }
 
     getWidgetState(widgetId, prop, { pageId = this.currentPageId, scopePrefix = this.interactionScope } = {}) {
@@ -2108,7 +2120,7 @@ function buildAppJs(bundlePayload) {
           el.textContent = n.name || n.id;
         }
       } else if (n.type === 'input') {
-        const val = this.inputs[n.scopedId] ?? n.value ?? '';
+        const val = this.getWidgetText(n.scopedId, { pageId: n.pageId, scopePrefix: this.nodeScope(n) });
         el.value = val;
         el.placeholder = n.placeholder || '';
         if (Number.isInteger(n.maxLength) && n.maxLength >= 0) el.maxLength = n.maxLength;

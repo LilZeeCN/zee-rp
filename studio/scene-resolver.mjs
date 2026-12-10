@@ -863,8 +863,19 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
     if (textKey !== null && textKey !== undefined) {
       node.text = String(values[textKey] ?? '');
       delete node.spans;
+    } else if (node.type === 'input' && typeof node.value === 'string' && !node.text) {
+      if (node.value.startsWith('\\=')) {
+        node.rawText = node.value;
+        node.text = '=' + node.value.slice(2);
+        node._literalText = true;
+      } else if (runtimeState?.evaluateText && node.value.startsWith('=') && !node.value.startsWith('==') && /^[A-Za-z0-9_$@!('"+-]/.test(node.value.slice(1).trim())) {
+        node.rawText = node.value;
+        node.text = String(runtimeState.evaluateText(node.value, { pageId, scopePrefix: prefix }) ?? '');
+      }
     } else if (typeof node.text === 'string' && node.text.startsWith('\\=')) {
+      node.rawText = node.text;
       node.text = '=' + node.text.slice(2);
+      node._literalText = true;
     } else if (runtimeState?.evaluateText && typeof node.text === 'string' && node.text.startsWith('=')) {
       node.text = String(runtimeState.evaluateText(node.text, { pageId, scopePrefix: prefix }));
     }
@@ -1727,7 +1738,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         rawText = entry && typeof entry === 'object' && 'value' in entry ? entry.value : (entry ?? '');
       }
       let displayText = rawText == null ? '' : String(rawText);
-      if (typeof displayText === 'string' && displayText.startsWith('=')) {
+      if (!n._literalText && typeof displayText === 'string' && displayText.startsWith('=')) {
         displayText = evaluateSimpleDisplayFormula(displayText, runtimeState?.variables || doc.variables || {}, layoutDocument, pg.root);
       }
 
@@ -1813,7 +1824,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         textPaddingY: typeof n.textPaddingY === 'number' ? n.textPaddingY : null,
         text: n._textMetrics?.truncated ? n._textMetrics.displayText : String(displayText),
         truncated: Boolean(n._textMetrics?.truncated),
-        rawText: n.text ?? n.content ?? null,
+        rawText: n.rawText ?? n.text ?? n.value ?? n.content ?? null,
         placeholder: n.placeholder ?? null,
         ...(Number.isInteger(n.maxLength) && n.maxLength >= 0 ? { maxLength: n.maxLength } : {}),
         ...(n.readOnly ? { readOnly: true } : {}),
