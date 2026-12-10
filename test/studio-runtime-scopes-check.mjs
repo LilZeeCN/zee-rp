@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importToStudioDocument } from '../studio/document.mjs';
 import { StudioRuntimeSession } from '../studio/runtime.mjs';
+import { resolveDocumentScene } from '../studio/scene-resolver.mjs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +14,30 @@ const label = text => ({ id: 'same', type: 'label', text, w: 'hug', h: 'hug' });
 const button = (id, actions) => ({ id, type: 'button', text: id, w: 100, h: 44, onClick: actions });
 const panel = (id, front, back) => ({ id, type: 'dynamic-panel', w: 300, h: 150, activeState: 'front', states: [{ id: 'front', root: box(front) }, { id: 'back', root: box(back) }] });
 const current = (rt, id) => rt.getState().activePageScene.nodes.find(n => n.id === id);
+
+test('escaped and user-entered formula text stays literal in measurement and runtime replay', () => {
+  const formula = '=var.code';
+  const escaped = '\\' + formula;
+  const doc = importToStudioDocument({ variables: { code: 'X', indirect: formula }, pages: [{ id: 'home', root: box([
+    { ...label(escaped), id: 'literal' },
+    { ...label(formula), id: 'expression' },
+    { ...label('=var.indirect'), id: 'indirect' },
+    { id: 'field', type: 'input', w: 160, h: 40 },
+  ]) }] });
+  const scene = resolveDocumentScene(doc);
+  const literal = scene.nodesByScopedId['home/literal'];
+  assert.equal(literal.rawText, escaped);
+  assert.equal(literal.text, formula);
+  assert.deepEqual(literal.lines, [formula]);
+  assert.equal(scene.nodesByScopedId['home/expression'].text, 'X');
+  assert.ok(literal.w > scene.nodesByScopedId['home/expression'].w);
+  const rt = new StudioRuntimeSession(doc);
+  rt.setInput('field', formula);
+  for (const id of ['literal', 'field', 'indirect']) {
+    assert.equal(rt.getWidgetText(id), formula, id);
+    assert.equal(current(rt, id).text, formula, id);
+  }
+});
 
 test('runtime text, visibility, input values and panel state stay within their page identity', () => {
   const page = id => ({ id, root: box([label(id), { id: 'input', type: 'input', value: id, w: 100, h: 44 }, panel('panel', [label('Front')], [label('Back')]),

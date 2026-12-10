@@ -146,6 +146,44 @@ with tempfile.TemporaryDirectory() as temp:
     assert subprocess.run(args,capture_output=True).returncode==1
     checks+=1;print('PASS formatter preserves meaning and refuses overwrite')
 
+    gestures = ROOT / 'examples/rp-language/native-gestures.rp1'
+    steps_file = Path(temp) / 'steps.json'
+    simulate = [sys.executable, str(cli), 'simulate', '--spec', str(gestures), '--steps', str(steps_file)]
+    steps_file.write_text(json.dumps([
+        {'target': 'start'}, {'advanceMs': 450},
+        {'target': 'horizontal', 'event': 'drag', 'dx': 12.5, 'dy': 9},
+        {'trigger': 'vertical', 'event': 'OnDrag', 'dy': -3},
+    ]))
+    final = json.loads(subprocess.check_output(simulate))['final']
+    assert final['panels']['panel-carousel'] == 'second'
+    assert final['widgets']['panel-horizontal']['dx'] == 12.5
+    assert final['widgets']['panel-vertical']['dy'] == -3
+    for step, key in [
+        ({'advanceMs': -1}, 'advanceMs'), ({'advanceMs': True}, 'advanceMs'),
+        ({'advanceMs': 0, 'target': 'start'}, 'target'),
+        ({'target': 'horizontal', 'event': 'drag', 'dx': '12'}, 'dx'),
+        ({'target': 'start', 'dx': 2}, 'dx'),
+    ]:
+        steps_file.write_text(json.dumps([step]))
+        proc = subprocess.run(simulate, capture_output=True)
+        assert proc.returncode == 1 and json.loads(proc.stdout)['diagnostics'][0]['pointer'] == '/steps/0/' + key
+    checks += 1; print('PASS CLI simulates clock and drag steps and identifies invalid fields')
+
+    report = Path(temp) / 'diagnostics.json'
+    source.write_text(json.dumps({'language': 'rp/1', 'target': 11}))
+    diagnose = [sys.executable, str(cli), 'diagnose', '--spec', str(source), '--out', str(report)]
+    proc = subprocess.run(diagnose, capture_output=True)
+    assert proc.returncode == 1 and json.loads(proc.stdout) == {'ok': False, 'output': str(report.resolve())}
+    assert json.loads(report.read_text())['diagnostics'][0]['code'] == 'E_TARGET_UNSUPPORTED'
+    proc = subprocess.run(diagnose, capture_output=True)
+    assert json.loads(proc.stdout)['diagnostics'][0]['code'] == 'E_OUTPUT_EXISTS'
+    source.write_text('{\n"language": ,}')
+    syntax_report = Path(temp) / 'syntax.json'
+    proc = subprocess.run([*diagnose[:-1], str(syntax_report)], capture_output=True)
+    issue = json.loads(syntax_report.read_text())['diagnostics'][0]
+    assert proc.returncode == 1 and issue['code'] == 'E_JSON_SYNTAX' and issue['line'] == 2
+    checks += 1; print('PASS CLI writes a failing diagnostic report and preserves existing outputs')
+
 def spatial_and_bounded_motion():
     from rp_language import ReferenceRuntime, compile_language
     from rp_language_cli import read_source

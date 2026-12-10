@@ -380,7 +380,8 @@ function errorCandidates(command, input, args, source, message) {
   if (!source || !/unique|multiple|ambig|exactly one|重名|唯一|匹配/i.test(message)) return [];
   try {
     assertNotProtected(source);
-    const rp = readRp(readFileSync(source));
+    const bytes = readFileSync(source);
+    const rp = readRp(bytes);
     const targetCommands = ['add-interaction', 'remove-interaction', 'add-click-link'];
     const namedCommands = ['set-widget-text', 'set-combobox-options', 'set-listbox-options', 'set-connector-anchors'];
     let query = input.widget ?? (targetCommands.includes(command.command) ? input.target ?? args[2] : namedCommands.includes(command.command) ? args[3] : null);
@@ -392,7 +393,7 @@ function errorCandidates(command, input, args, source, message) {
       else return [];
     }
     if (!query) return [];
-    const state = { rp, chain: [source] };
+    const state = { rp, bytes, chain: [source] };
     const page = typeof input.page === 'string' ? input.page : input.onPage ?? (namedCommands.includes(command.command) || command.command === 'remove-panel-state-content' ? args[2] : undefined);
     return widgetIndex(state).filter(w => w.name === query && (page === undefined || w.page === page) && (container === undefined || w.container.join('/') === container)).map(candidateView);
   } catch { return []; }
@@ -462,7 +463,10 @@ const writablePath = file => { assertWritable(file); const result = join(realpat
 function refreshState(state) {
   const tail = state.chain.at(-1);
   assertNotProtected(tail);
-  state.rp = readRp(readFileSync(tail), { path: tail });
+  const bytes = readFileSync(tail);
+  if (state.rp?.path === tail && state.bytes?.equals(bytes)) return state;
+  state.rp = readRp(bytes, { path: tail });
+  state.bytes = bytes;
   state.index = null;
   state.graphs = null;
   return state;
@@ -537,9 +541,7 @@ const scalar = (node, graph, depth = 0) => {
 
 function graphsOf(state) {
   if (state.graphs) return state.graphs;
-  const file = state.chain.at(-1);
-  assertNotProtected(file);
-  state.graphs = new Map(readRecords(readFileSync(file)).filter(r => r.strings).map(r => [r.index, parsePayload(r)]));
+  state.graphs = new Map(readRecords(state.bytes).filter(r => r.strings).map(r => [r.index, parsePayload(r)]));
   return state.graphs;
 }
 
@@ -778,7 +780,7 @@ export function openSession(path) {
     throw error;
   } finally { releaseWorkNode(node); }
   const sourceFileShaAtOpen = createHash('sha256').update(bytes).digest('hex');
-  session = { sourceFile, sourceFileShaAtOpen, chain: [node], timeline: [{ op: 'open', at: now(), source: sourceFile, node }], rp };
+  session = { sourceFile, sourceFileShaAtOpen, chain: [node], timeline: [{ op: 'open', at: now(), source: sourceFile, node }], rp, bytes };
   return session;
 }
 
@@ -786,8 +788,11 @@ export function openSession(path) {
 export function commitChainNode(state, node, entry) {
   assertNotProtected(state.chain.at(-1));
   assertWritable(node);
-  let rp;
-  try { rp = readRp(readFileSync(node), { path: node }); }
+  let rp, bytes;
+  try {
+    bytes = readFileSync(node);
+    rp = readRp(bytes, { path: node });
+  }
   catch (error) {
     const kept = rejectNode(node);
     throw new Error(`新链节点 ${node} rp-read 解析失败（${error.message}）；坏节点保留为 ${kept}，链回退到 ${state.chain.at(-1)}`);
@@ -799,6 +804,7 @@ export function commitChainNode(state, node, entry) {
   }
   state.chain.push(node);
   state.rp = rp;
+  state.bytes = bytes;
   state.index = null;
   state.graphs = null;
   state.timeline.push(entry);
@@ -813,10 +819,8 @@ const RUN_STYLE_FIELDS = {
 
 function richRunsDetail(state, cand) {
   try {
-    assertNotProtected(state.chain.at(-1));
-    const record = readRecords(readFileSync(state.chain.at(-1))).find(r => r.index === cand.record);
-    if (!record?.strings) return { paragraphs: null, note: `记录 #${cand.record} 不可解析` };
-    const graph = parsePayload(record);
+    const graph = graphsOf(state).get(cand.record);
+    if (!graph) return { paragraphs: null, note: `记录 #${cand.record} 不可解析` };
     const widget = graph.objects.get(cand.id);
     if (!widget) return { paragraphs: null, note: `对象 ${cand.id} 不在记录 #${cand.record} 中` };
     let block = field(widget.body, 'RichTextBlock') ?? field(widget.body, 'TextBlock');
@@ -1054,6 +1058,7 @@ function applyPatchItemsToBuffer(initialBuf, items, { sourcePath, sessionState =
       chain: sessionState?.chain ?? [sourcePath],
       timeline: sessionState?.timeline ?? [],
       rp: readRp(buf, { path: sourcePath }),
+      bytes: buf,
     };
     const effTarget = rawEdit.target ?? (rawEdit.widget !== undefined ? { name: rawEdit.widget, ...(rawEdit.page !== undefined ? { page: rawEdit.page } : {}) } : undefined);
     if (effTarget === undefined) {
@@ -3349,6 +3354,9 @@ function procStdoutJson(stdout) {
   return start >= 0 && end >= start ? text.slice(start, end + 1) : '';
 }
 
+// Keep one explicit-path inspection warm. Every request still reads the file
+// so an external save with the same size and timestamp is immediately visible.
+let lastInspectedFile;
 function resolveReadOnlyState(pathArg, { cwd } = {}) {
   if (pathArg === undefined) return refreshState(requireSession());
   const resolved = resolveInWork(pathArg, cwd);
@@ -3357,8 +3365,10 @@ function resolveReadOnlyState(pathArg, { cwd } = {}) {
   const sourceFile = realpathSync.native(resolved);
   assertNotProtected(sourceFile);
   if (extname(sourceFile).toLowerCase() !== '.rp') throw new Error(`只接受 .rp 源文件：${sourceFile}`);
-  const rp = readRp(readFileSync(sourceFile), { path: sourceFile });
-  return { sourceFile, chain: [sourceFile], timeline: [], rp };
+  const state = lastInspectedFile?.sourceFile === sourceFile ? lastInspectedFile
+    : { sourceFile, chain: [sourceFile], timeline: [] };
+  lastInspectedFile = refreshState(state);
+  return lastInspectedFile;
 }
 
 function resolveRegistryCommand(rawName) {
@@ -3437,6 +3447,7 @@ const sessionHandlers = {
       const cleanedWorkFiles = [];
       if (cleanup) {
         const keep = new Set([state.sourceFile, target].filter(Boolean));
+        for (const entry of state.timeline) if (entry.op === 'save') keep.add(entry.path);
         for (const workPath of state.chain) {
           if (!workPath || keep.has(workPath)) continue;
           try {

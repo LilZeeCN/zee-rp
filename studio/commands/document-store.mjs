@@ -26,8 +26,6 @@ function boardOverflowDiagnostics(resolvedScene, affectedPageIds = null) {
     const boardH = Number(page.board?.screenH || 0);
     if (boardW <= 0 || boardH <= 0) continue;
     const scrollableScopedIds = new Set();
-    const byScoped = new Map();
-    for (const n of page.nodes || []) byScoped.set(n.scopedId, n);
     for (const n of page.nodes || []) {
       const parentScroll = n.parentScopedId && scrollableScopedIds.has(n.parentScopedId);
       const selfScroll = Boolean(n.scroll && n.scroll !== 'none') || n.overflow === 'scroll' || n.overflow === 'auto';
@@ -275,7 +273,8 @@ export class StudioDocumentStore {
     const key = request.idempotencyKey ? String(request.idempotencyKey) : null;
     const previous = key && this.idempotencyMap.get(key);
     if (!previous) return null;
-    if (previous.requestHash !== this.requestHash(request)) return {
+    const changedPage = !request.sourceIdentity && (previous.pageId || null) !== (request.pageId || null);
+    if (changedPage || previous.requestHash !== this.requestHash(request)) return {
       ok: false, status: 'failed', code: 'E_IDEMPOTENCY_CONFLICT', idempotencyKey: key,
       originalRevision: previous.revision, message: `幂等键 "${key}" 已被用于不同内容，请使用新的幂等键`,
     };
@@ -534,6 +533,7 @@ export class StudioDocumentStore {
       delete storedRes.scene;
       this.idempotencyMap.set(idempotencyKey, {
         requestHash: reqHash,
+        pageId: txRecord.pageId,
         revision: this.doc.revision,
         txId,
         timestamp: txRecord.timestamp,

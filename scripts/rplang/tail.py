@@ -807,7 +807,8 @@ def auto_heal_spec(spec, max_rounds=5, base_dir=None):
                     import tempfile
                     from proto import compile_spec_bundle
                     with tempfile.TemporaryDirectory(prefix="zee-rp-heal-") as _td:
-                        _bres = compile_spec_bundle(copy.deepcopy(cur_spec), _td, base_dir=base_dir, strict_audit=False)
+                        _bres = compile_spec_bundle(copy.deepcopy(cur_spec), _td, base_dir=base_dir,
+                                                    strict_audit=False, skip_previews=True)
                     if not _bres.get("structural_ok", True):
                         _raw_fails = _bres.get("failures") or (_bres.get("audit") or {}).get("failures") or []
                         for _f in _raw_fails:
@@ -897,7 +898,8 @@ def auto_heal_spec(spec, max_rounds=5, base_dir=None):
                         from proto import compile_spec_bundle
                         compile_language(copy.deepcopy(trial))
                         with tempfile.TemporaryDirectory(prefix="zee-rp-cand-") as _ctd:
-                            _cbres = compile_spec_bundle(copy.deepcopy(trial), _ctd, strict_audit=False)
+                            _cbres = compile_spec_bundle(copy.deepcopy(trial), _ctd, base_dir=base_dir,
+                                                         strict_audit=False, skip_previews=True)
                         if not _cbres.get("structural_ok", True):
                             continue
                     cur_spec = trial

@@ -3,6 +3,7 @@
 import argparse
 import copy
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -54,6 +55,8 @@ def _apply_numeric_tokens(spec):
 
 def read_source(path):
     global _LAST_SPAN_MAP, _LAST_RAW_RP1_TEXT
+    _LAST_SPAN_MAP = {}
+    _LAST_RAW_RP1_TEXT = None
     text = Path(path).read_text(encoding="utf-8")
     if str(path).endswith(".rp1"):
         from rp_dsl import dsl_to_spec
@@ -66,8 +69,6 @@ def read_source(path):
         validate_source_tree(spec)
         return _apply_numeric_tokens(spec)
 
-    _LAST_RAW_RP1_TEXT = None
-
     def pairs(items):
         value = {}
         for key, item in items:
@@ -76,7 +77,6 @@ def read_source(path):
             value[key] = item
         return value
     try:
-        _LAST_SPAN_MAP = {}
         _loaded = json.loads(text, object_pairs_hook=pairs,
                           parse_constant=lambda v: (_ for _ in ()).throw(LanguageError("E_JSON_NUMBER", "/", f"Non-finite JSON number {v}")))
         validate_source_tree(_loaded)
@@ -105,10 +105,24 @@ def validate_steps(steps):
         pointer = f"/steps/{index}"
         if not isinstance(step, dict):
             raise LanguageError("E_OBJECT", pointer, "Simulation step must be an object")
-        allowed = {"input", "value"} if "input" in step else {"target", "trigger", "event", "rowIndex"}
+        if "advanceMs" in step:
+            allowed = {"advanceMs"}
+        elif "input" in step:
+            allowed = {"input", "value"}
+        else:
+            allowed = {"target", "trigger", "event", "rowIndex"}
+            if step.get("event") in ("drag", "OnDrag"):
+                allowed.update(("dx", "dy"))
         for key in step:
             if key not in allowed:
                 raise LanguageError("E_PROPERTY", pointer + "/" + key, f"Unknown simulation property '{key}'")
+        if "advanceMs" in step:
+            if type(step["advanceMs"]) is not int or step["advanceMs"] < 0:
+                raise LanguageError("E_TYPE", pointer + "/advanceMs", "advanceMs must be a nonnegative integer")
+            continue
+        for axis in ("dx", "dy"):
+            if axis in step and (type(step[axis]) not in (int, float) or not math.isfinite(step[axis])):
+                raise LanguageError("E_TYPE", pointer + "/" + axis, f"{axis} must be a finite number")
         target = step.get("input") if "input" in step else step.get("target", step.get("trigger"))
         if not isinstance(target, str) or not target:
             raise LanguageError("E_REFERENCE", pointer, "Simulation step requires an input or target name")
@@ -185,11 +199,45 @@ def _emit_rp1_preserving_comments(spec, raw_rp1_text=None):
     return dsl_out
 
 
+def source_error_report(error):
+    if not isinstance(error, LanguageError):
+        diagnostic = LanguageError("E_SOURCE_IO", "/", str(error)).diagnostic
+        return {"ok": False, "language": "rp/1", "diagnostics": [diagnostic]}
+    if _LAST_SPAN_MAP and "sourceSpan" not in error.diagnostic:
+        p = error.diagnostic.get("pointer", "/")
+        cur = p
+        while cur:
+            if cur in _LAST_SPAN_MAP:
+                error.diagnostic["sourceSpan"] = _LAST_SPAN_MAP[cur]
+                break
+            cur = cur.rpartition("/")[0]
+        if "sourceSpan" not in error.diagnostic and "/" in _LAST_SPAN_MAP:
+            error.diagnostic["sourceSpan"] = _LAST_SPAN_MAP["/"]
+    if "sourceSpan" in error.diagnostic and isinstance(error.diagnostic["sourceSpan"], dict):
+        error.diagnostic.setdefault("line", error.diagnostic["sourceSpan"].get("line"))
+        error.diagnostic.setdefault("column", error.diagnostic["sourceSpan"].get("column"))
+    elif "line" in error.diagnostic and "column" in error.diagnostic:
+        error.diagnostic["sourceSpan"] = {"line": error.diagnostic["line"], "column": error.diagnostic["column"]}
+    return {"ok": False, "language": "rp/1", "diagnostics": [error.diagnostic]}
+
+
 def main():
     args = parse_args()
     if args.command == "schema":
         from rp_schema import language_schema
         result = language_schema()
+    elif args.command == "diagnose":
+        from rp_workflow import diagnose_spec
+        try:
+            source = read_source(args.spec)
+            result = diagnose_spec(source, args.limit, _LAST_SPAN_MAP, _LAST_RAW_RP1_TEXT)
+        except (LanguageError, OSError, UnicodeError) as error:
+            result = source_error_report(error)
+        if args.out:
+            print(json.dumps({"ok": result["ok"], "output": write_new(args.out, result)}))
+        else:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
     elif args.command == "decompile":
         if getattr(args, "out", None) and not (str(args.out).endswith(".rp1") or str(args.out).endswith(".json")):
             raise LanguageError("E_CLI", "/arguments/out", f"Unsupported output extension for decompile: {args.out} (expected .rp1 or .json)")
@@ -253,11 +301,6 @@ def main():
                 return 0
             print(dsl_out, end="")
             return 0
-        elif args.command == "diagnose":
-            from rp_workflow import diagnose_spec
-            result = diagnose_spec(source, args.limit, _LAST_SPAN_MAP, raw_rp1)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return 0 if result["ok"] else 1
         elif args.command == "binding":
             from rp_workflow import explain_binding
             result = explain_binding(source, args.target)
@@ -301,6 +344,7 @@ def main():
                         tmp_dir,
                         base_dir=str(Path(spec_abs).parent),
                         source_path=spec_abs,
+                        skip_previews=True,
                     )
                 layout_diags = _build_layout_diagnostics(bundle_res, ir)
                 structural_ok = bool(bundle_res.get("structural_ok", True))
@@ -345,6 +389,7 @@ def main():
                             tmp_dir,
                             base_dir=str(Path(spec_abs).parent),
                             source_path=spec_abs,
+                            skip_previews=True,
                         )
                     layout_diags = _build_layout_diagnostics(bundle_res, ir)
                     structural_ok = bool(bundle_res.get("structural_ok", True))
@@ -396,24 +441,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except LanguageError as error:
-        if _LAST_SPAN_MAP and "sourceSpan" not in error.diagnostic:
-            p = error.diagnostic.get("pointer", "/")
-            cur = p
-            while cur:
-                if cur in _LAST_SPAN_MAP:
-                    error.diagnostic["sourceSpan"] = _LAST_SPAN_MAP[cur]
-                    break
-                cur = cur.rpartition("/")[0]
-            if "sourceSpan" not in error.diagnostic and "/" in _LAST_SPAN_MAP:
-                error.diagnostic["sourceSpan"] = _LAST_SPAN_MAP["/"]
-        if "sourceSpan" in error.diagnostic and isinstance(error.diagnostic["sourceSpan"], dict):
-            error.diagnostic.setdefault("line", error.diagnostic["sourceSpan"].get("line"))
-            error.diagnostic.setdefault("column", error.diagnostic["sourceSpan"].get("column"))
-        elif "line" in error.diagnostic and "column" in error.diagnostic:
-            error.diagnostic["sourceSpan"] = {"line": error.diagnostic["line"], "column": error.diagnostic["column"]}
-        print(json.dumps({"ok": False, "language": "rp/1", "diagnostics": [error.diagnostic]}, ensure_ascii=False))
-        sys.exit(1)
     except (OSError, UnicodeError, RuntimeError, ValueError) as error:
-        print(json.dumps({"ok": False, "language": "rp/1", "diagnostics": [{"code": "E_SOURCE_IO", "pointer": "/", "severity": "error", "message": str(error)}]}, ensure_ascii=False))
+        print(json.dumps(source_error_report(error), ensure_ascii=False))
         sys.exit(1)

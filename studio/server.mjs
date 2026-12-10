@@ -252,6 +252,7 @@ export class StudioServer {
     this.versions = new StudioVersions(this.persistence);
     const { store, recoveryReport } = this.persistence.initOrLoad({ sourcePath, name, domain });
     this.store = store;
+    this.authoringQueryCache = {};
     this.selections = new StudioSelections();
     this.recoveryReport = recoveryReport;
     this.scene = resolveDocumentScene(this.store.doc, { projectDir: this.projectDir });
@@ -271,7 +272,7 @@ export class StudioServer {
     return `http://${this.host}:${this.port}`;
   }
 
-  buildContextPayload() {
+  instanceInfo() {
     return {
       ok: true,
       instanceId: this.instanceId,
@@ -282,6 +283,12 @@ export class StudioServer {
       durableRevision: this.store.durableRevision,
       renderedRevision: this.renderedRevision,
       contentHash: this.store.doc.contentHash,
+    };
+  }
+
+  buildContextPayload() {
+    return {
+      ...this.instanceInfo(),
       importCompatibility: importCompatibility(this.store.doc),
       rendererVersion: RENDERER_VERSION,
       sourceFingerprint: loadedSourceFingerprint,
@@ -510,7 +517,8 @@ export class StudioServer {
   }
 
   async routeGetContext(req, res, { parsedUrl, pathname }) {
-        sendJson(res, 200, this.buildContextPayload());
+        const instanceOnly = parsedUrl.searchParams.get('view') === 'instance';
+        sendJson(res, 200, instanceOnly ? this.instanceInfo() : this.buildContextPayload());
         return;
   }
 
@@ -521,7 +529,7 @@ export class StudioServer {
   async routePostQuery(req, res, { parsedUrl, pathname }) {
         const body = await readJsonBody(req);
         if (body.view || body.cursor || body.role || body.within || body.fields || body.nodeIds || body.limit || body.offset !== undefined) {
-          sendJson(res, 200, { ...queryAuthoringNodes({ doc: this.store.doc, scene: this.scene, args: body }),
+          sendJson(res, 200, { ...queryAuthoringNodes({ doc: this.store.doc, scene: this.scene, args: body, cache: this.authoringQueryCache }),
             appliedRevision: this.store.appliedRevision, durableRevision: this.store.durableRevision, renderedRevision: this.renderedRevision });
           return;
         }
@@ -569,12 +577,20 @@ export class StudioServer {
           });
         }
         let sourcePreparation = null, sourceIdentity = null, replay = null;
+        if (body.documentId && body.documentId !== this.store.doc.documentId) {
+          return sendJson(res, 400, {
+            ok: false, status: 'failed', code: 'E_DOCUMENT_ID_MISMATCH',
+            expectedDocumentId: this.store.doc.documentId, actualDocumentId: body.documentId,
+            appliedRevision: this.store.appliedRevision, durableRevision: this.store.durableRevision,
+            renderedRevision: this.renderedRevision,
+            message: 'documentId 与当前工程不匹配，未修改文档',
+          });
+        }
         const rp1Payload = body.rp1 !== undefined
           ? body.rp1
           : (body.sourceMode && body.commands === undefined && typeof body.source === 'string' ? body.source : undefined);
         if (rp1Payload !== undefined) {
           if (!body.idempotencyKey || typeof body.idempotencyKey !== 'string') throw Object.assign(new Error('RP/1 写入需要唯一 idempotencyKey'), { code: 'E_IDEMPOTENCY_REQUIRED' });
-          if (body.documentId && body.documentId !== this.store.doc.documentId) throw Object.assign(new Error('documentId 与当前工程不匹配，未修改文档'), { code: 'E_DOCUMENT_ID_MISMATCH' });
           if (body.commands !== undefined) throw Object.assign(new Error('rp1 与 commands 必须二选一'), { code: 'E_RP1_INPUT' });
           sourceIdentity = { rp1: rp1Payload, mode: body.sourceMode, pageId: body.pageId, parentId: body.parentId || null, index: body.index ?? null };
           replay = this.store.getIdempotentResult({ idempotencyKey: body.idempotencyKey, sourceIdentity, selectionId:body.selectionId });
@@ -587,7 +603,9 @@ export class StudioServer {
         const commands = sourcePreparation?.commands || body.commands || [];
         // Asset bytes are prepared outside the document transaction; reject a
         // stale or invented registration before changing nodes or history.
-        if(!replay&&rp1Payload===undefined)replay=this.store.getIdempotentResult({idempotencyKey:body.idempotencyKey,commands,selectionId:body.selectionId});
+        if (!replay && rp1Payload === undefined) {
+          replay = this.store.getIdempotentResult({ idempotencyKey: body.idempotencyKey, commands, pageId: body.pageId, selectionId: body.selectionId });
+        }
         for (const command of replay?[]:commands) {
           if(command.type==='restoreDocument' && this.versions.read(command.versionId).sha256!==sha256(canonicalJson(command.document)))throw Object.assign(new Error('恢复源与命名版本不一致'),{code:'E_VERSION_CORRUPT'});
           if (command.type !== 'registerAsset') continue;
@@ -598,7 +616,6 @@ export class StudioServer {
             throw Object.assign(new Error('资源不存在或 SHA 已变化，请重新准备素材'), { code: 'E_ASSET_BYTES_MISMATCH' });
           }
         }
-        if(!replay&&body.selectionId)replay=this.store.getIdempotentResult({idempotencyKey:body.idempotencyKey,commands,sourceIdentity,selectionId:body.selectionId});
         const selectionGuard=!replay&&body.selectionId?this.selections.guard(this.store.doc,this.scene,body.selectionId):null;
         const txResult = replay || this.persistence.commit(this.store, beforeCommit => this.store.applyTransaction({
           selectionId: body.selectionId || null, selectionGuard,

@@ -1,6 +1,6 @@
 // 特殊形态保留理由（gaps #7）：单会话 MCP stdio 客户端顺序流门禁，在末行输出结构化 JSON 汇总供打包与发布脚本解析。
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +89,35 @@ try {
     ] });
     assert.equal(bulk.edits.length, 2);
     assert.equal((await call('axure_save', {})).chain.length, start + 1);
+  });
+  await check('cleanup on a later save keeps earlier explicitly saved files', async () => {
+    await call('axure_open', { path: source });
+    const first = await call('axure_save', { as: join(work, 'first-save.rp'), cleanup: true });
+    const original = readFileSync(first.physicalPath);
+    const edited = await call('rp_patch', { target: { name: 'StatusBanner' }, text: 'Version two' });
+    const second = await call('axure_save', { as: join(work, 'second-save.rp'), cleanup: true });
+    assert.deepEqual(readFileSync(first.physicalPath), original);
+    assert(!existsSync(edited.chainTail));
+    assert.equal(readRp(readFileSync(second.physicalPath)).pages[0].widgets.find(w => w.name === 'StatusBanner').text, 'Version two');
+  });
+  await check('session and explicit inspection both see external file replacements after warming the index', async () => {
+    const opened = await call('axure_open', { path: source });
+    const tail = opened.session.chainTail;
+    const target = { name: 'StatusBanner' };
+    const queries = [{ view: 'widget', target }, { view: 'widget', target, path: tail }];
+    const original = readFileSync(tail);
+    const edited = await call('rp_patch', { source, output: join(work, 'replacement.rp'), target, text: 'External edit' });
+    for (const query of queries) assert.notEqual((await call('rp_inspect', query)).text, 'External edit');
+    copyFileSync(edited.output, tail);
+    for (const query of queries) {
+      const widget = await call('rp_inspect', query);
+      assert.equal(widget.text, 'External edit');
+      assert.equal(widget.richText.paragraphs[0].runs[0].text, 'External edit');
+    }
+    writeFileSync(tail, Buffer.alloc(12));
+    for (const query of queries) assert((await client.callTool({ name: 'rp_inspect', arguments: query })).isError);
+    writeFileSync(tail, original);
+    for (const query of queries) assert.notEqual((await call('rp_inspect', query)).text, 'External edit');
   });
   await check('stdio rejects unknown rich-text fields, retired tool names with migration hints, and protected paths', async () => {
     const invalid=await client.callTool({name:'rp_patch',arguments:{target:{name:'StatusBanner'},richRuns:[{runs:[{text:'x'}],unknown:true}]}});

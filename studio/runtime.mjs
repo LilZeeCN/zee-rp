@@ -274,7 +274,7 @@ export class StudioRuntimeSession {
       return String(opts[node.selectedIndex ?? 0] ?? '');
     }
     const raw = node.text ?? node.value ?? '';
-    if (typeof raw === 'object' || typeof raw === 'string' && raw.startsWith('=')) {
+    if (typeof raw === 'object' || typeof raw === 'string' && (raw.startsWith('=') || raw.startsWith('\\='))) {
       return String(this.evaluateExpression(raw, { pageId: entry.pageId, scopePrefix: entry.scopePrefix }) ?? '');
     }
     return String(raw);

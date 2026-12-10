@@ -23,14 +23,18 @@ function instanceRecordFor(projectDir) {
   }
 }
 
-async function probeInstance(record, expectedProjectDir = null) {
+// Older servers ignore this projection and return the same identity in their full context.
+const instanceInfoPath = '/api/context?view=instance';
+
+async function probeInstance(record, expectedProjectDir = null, { fullContext = false } = {}) {
   if (!record?.url) return null;
   if (expectedProjectDir && record.projectDir && resolve(record.projectDir) !== resolve(expectedProjectDir)) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 800);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 800);
-    const res = await fetch(`${record.url}/api/context`, { signal: controller.signal });
-    clearTimeout(timer);
+    const path = fullContext ? '/api/context' : instanceInfoPath;
+    const res = await fetch(record.url + path, { signal: controller.signal });
+    clearTimeout(timer); // The deadline covers connection/headers, including for older servers.
     if (!res.ok) return null;
     const body = await res.json();
     if (!body?.ok) return null;
@@ -38,6 +42,8 @@ async function probeInstance(record, expectedProjectDir = null) {
     return body;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -82,7 +88,7 @@ async function manageStudioInstances(action, { projectDir, port, url, cwd }) {
     if (record.projectDir === lastActiveProjectDir) lastActiveProjectDir = null;
     let portReleased = false;
     for (let attempt = 0; attempt < 20; attempt++) {
-      try { await fetch(record.url + '/api/context', { signal: AbortSignal.timeout(200) }); }
+      try { await fetch(record.url + instanceInfoPath, { signal: AbortSignal.timeout(200) }); }
       catch (error) {
         if (error.cause?.code === 'ECONNREFUSED') { portReleased = true; break; }
       }
@@ -112,8 +118,9 @@ async function resolveServerUrl({ url = null, port = null, projectDir = null } =
     }
   }
   if (inProcessServers.size === 1 && !projectDir) {
-    const only = [...inProcessServers.values()][0];
-    return only.kind === 'local' ? only.studio.url : only.url;
+    const [[dir, only]] = inProcessServers;
+    if (only.kind === 'local' && only.studio.server?.listening && only.studio.projectDir === dir) return only.studio.url;
+    if (only.kind === 'remote' && dir !== targetDir && await probeInstance(only, dir)) return only.url;
   }
 
   if (!projectDir && existsSync(INSTANCE_REGISTRY_PATH)) {
@@ -122,10 +129,7 @@ async function resolveServerUrl({ url = null, port = null, projectDir = null } =
       if (Array.isArray(list)) {
         for (let i = list.length - 1; i >= 0; i--) {
           const cand = list[i];
-          if (cand?.url) {
-            const ping = await fetch(`${cand.url}/api/context`).catch(() => null);
-            if (ping && ping.ok) return cand.url;
-          }
+          if (await probeInstance(cand, cand?.projectDir)) return cand.url;
         }
       }
     } catch {}
@@ -508,7 +512,7 @@ export const studioHandlers = {
     }
     // 跨进程复用前先确认服务仍在运行且打开的是该工程。
     const record = instanceRecordFor(absDir) || (known?.kind === 'remote' ? known : null);
-    const live = await probeInstance(record, absDir);
+    const live = await probeInstance(record, absDir, { fullContext: !resolvedSourcePath });
     if (live) {
       const endpoint = new URL(live.url || record.url);
       const currentPort = Number(endpoint.port || (endpoint.protocol === 'https:' ? 443 : 80));

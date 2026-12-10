@@ -8,6 +8,7 @@ const DEFAULT_LIMIT = 8;
 const QUERY_KEYS = ['pageId', 'nodeIds', 'role', 'type', 'textContains', 'within', 'view', 'fields', 'limit'];
 const ALLOWED_ARGS = new Set([...QUERY_KEYS, 'nodeId', 'offset', 'cursor', 'url', 'port', 'projectDir']);
 const MACRO_TYPES = new Set(['card', 'stat-row', 'list-item', 'phone-shell', 'tab-bar', 'nav-bar', 'progress-bar', 'form-card', 'kv-list', 'detail-card', 'wizard-card', 'master-detail']);
+const AUTHORING_FIELDS = new Set(['id', 'scopedId', 'pageId', 'name', 'type', 'role', 'text', 'textLength', 'textTruncated', 'visible', 'locked', 'bounds', 'editableTargetId', 'target', 'capabilities', 'source', 'layoutContext', 'vector', 'controls', 'interactions', 'suggestedEdit']);
 
 function decodeCursor(value) {
   if (typeof value !== 'string' || value.length > 65536 || !/^[A-Za-z0-9_-]+$/.test(value)) fail('E_QUERY_CURSOR', '查询游标格式无效，请重新查询');
@@ -51,13 +52,19 @@ function ownerEntryFor(id, node, index) {
   return entry?.pageId === node.pageId ? entry : null;
 }
 
-function instanceTarget(node, source, entries) {
+function instanceTarget(node, source, index) {
   const metadata = node.componentSource;
   if (!metadata) return null;
   if (source && (source.node.type === 'instance' || source.node.component)) return { entry: source, subNodeId: '$root' };
-  const hits = entries.filter(entry => entry.pageId === node.pageId && (entry.node.type === 'instance' || entry.node.component)
-    && node.id.startsWith(`${entry.node.id}__`) && node.scopedId === `${entry.scope}/${node.id}`
-    && (metadata.instanceId === entry.node.id || String(metadata.instancePath || '').split('/').includes(entry.node.id)));
+  const owners = new Set(String(metadata.instancePath || '').split('/'));
+  owners.add(metadata.instanceId);
+  const hits = [];
+  for (const id of owners) {
+    if (!id || !node.id.startsWith(`${id}__`)) continue;
+    const entry = ownerEntryFor(id, node, index);
+    if (entry?.id === id && node.scopedId === `${entry.scope}/${node.id}` &&
+        (entry.node.type === 'instance' || entry.node.component)) hits.push(entry);
+  }
   if (hits.length !== 1) return null;
   const entry = hits[0];
   let subNodeId = node.id.slice(entry.node.id.length + 2).split('__').join('/');
@@ -65,7 +72,7 @@ function instanceTarget(node, source, entries) {
   return { entry, subNodeId };
 }
 
-function editableInfo(node, index, entries) {
+function editableInfo(node, index) {
   const source = sourceEntryFor(node, index);
   if (node.controlledByMacro) {
     const owner = ownerEntryFor(node.controlledByMacro, node, index);
@@ -122,7 +129,7 @@ function editableInfo(node, index, entries) {
     } };
   }
   if (node.componentSource) {
-    const mapped = instanceTarget(node, source, entries);
+    const mapped = instanceTarget(node, source, index);
     return { source, owner: mapped?.entry || null, target: {
       kind: mapped ? 'instance-override' : 'controlled', nodeId: mapped?.entry.scopedId || null,
       ...(mapped ? { subNodeId: mapped.subNodeId } : {}), editable: Boolean(mapped) && !mapped.entry.node.locked,
@@ -169,8 +176,8 @@ function suggestedEdit(node, info) {
   return { purpose: '修改源节点属性', editableFields: Object.keys(properties), command: { type: 'setProperties', pageId, nodeId: info.target.nodeId, properties } };
 }
 
-function authoringNode(node, index, entries, resolvedById) {
-  const info = editableInfo(node, index, entries);
+function authoringNode(node, index, resolvedById) {
+  const info = editableInfo(node, index);
   const raw = info.source?.node;
   const parent = resolvedById.get(node.parentScopedId);
   const controls = [];
@@ -178,7 +185,7 @@ function authoringNode(node, index, entries, resolvedById) {
   if (node.controlledByMacro || node.componentSource) controls.push({ kind: node.controlledByMacro ? 'macro' : 'component', ownerId: info.target.nodeId, reason: info.target.reason, ...(edit ? { suggestion: edit } : {}) });
   if (raw?.locked || info.owner?.node.locked || node.locked) controls.push({ kind: 'locked', ownerId: info.owner?.scopedId || node.scopedId, reason: '节点或控制它的源实例已锁定，请先确认锁定范围' });
   if (parent && ['row', 'column', 'grid'].includes(node.parentLayout)) {
-    const parentInfo = editableInfo(parent, index, entries);
+    const parentInfo = editableInfo(parent, index);
     const command = parentInfo.target.editable && parentInfo.target.kind === 'node'
       ? { type: 'setLayout', pageId: node.pageId, nodeId: parentInfo.target.nodeId, layout: { mode: parent.layout, gap: parent.gap } } : null;
     controls.push({ kind: 'flow-layout', ownerId: parent.scopedId, reason: '位置由父容器顺序、gap 与 padding 决定；只改 x/y 不会改变排布',
@@ -227,8 +234,44 @@ function authoringNode(node, index, entries, resolvedById) {
   };
 }
 
+// A server or a sync operation owns at most one indexed snapshot. Callers working
+// on mutable drafts can omit the cache and always index the supplied objects.
+function indexForQuery(doc, scene, cache) {
+  if (cache?.doc === doc && cache.scene === scene && cache.revision === doc.revision && cache.hash === doc.contentHash) return cache.index;
+  const all = scene.pages.flatMap(page => page.nodes);
+  const resolvedById = new Map();
+  const positionsByKey = new Map();
+  for (const [position, node] of all.entries()) {
+    resolvedById.set(node.scopedId, node);
+    for (const key of [node.id, node.scopedId]) {
+      const positions = positionsByKey.get(key);
+      if (positions) positions.push(position);
+      else positionsByKey.set(key, [position]);
+    }
+  }
+  const sourceIndex = buildNodeIndex(doc);
+  const index = { all, resolvedById, positionsByKey, sourceIndex };
+  if (cache) Object.assign(cache, { doc, scene, revision: doc.revision, hash: doc.contentHash, index });
+  return index;
+}
+
+function exactMatches(index, id, norm, pageId) {
+  const positions = new Set(index.positionsByKey.get(id));
+  if (norm !== id) {
+    for (const pos of index.positionsByKey.get(norm) || []) positions.add(pos);
+  }
+  if (pageId) {
+    const scoped = `${pageId}/${norm}`;
+    for (const pos of index.positionsByKey.get(scoped) || []) {
+      if (index.all[pos].scopedId === scoped) positions.add(pos);
+    }
+  }
+  // Ambiguous IDs retain the scene order of the original query.
+  return [...positions].sort((a, b) => a - b).map(pos => index.all[pos]).filter(node => !pageId || node.pageId === pageId);
+}
+
 /** Read the same authored document and resolved scene used by the command bus. */
-export function queryAuthoringNodes({ doc, scene, args = {} }) {
+export function queryAuthoringNodes({ doc, scene, args = {}, cache }) {
   if (!isObject(args)) fail('E_QUERY_FIELD', '查询参数必须是对象');
   for (const key of Object.keys(args)) if (!ALLOWED_ARGS.has(key)) fail('E_QUERY_FIELD', `未知查询字段 ${key}`);
   if (!doc || !Array.isArray(scene?.pages)) fail('E_QUERY_DOCUMENT', '查询需要当前权威文档与解算场景');
@@ -241,21 +284,14 @@ export function queryAuthoringNodes({ doc, scene, args = {} }) {
   if (cursor && cursor.binding !== binding) fail('E_STALE_QUERY_CURSOR', '文档已变化或游标属于其他工程，请从当前版本重新查询', { currentRevision: doc.revision });
   const offset = cursor?.offset ?? args.offset ?? 0;
   if (!Number.isInteger(offset) || offset < 0) fail('E_QUERY_OFFSET', 'offset 必须是非负整数');
-  if (shape.pageId && !scene.pages.some(page => page.id === shape.pageId)) fail('E_PAGE_NOT_FOUND', `页面不存在：${shape.pageId}`);
-  const all = scene.pages.flatMap(page => page.nodes);
-  const resolvedById = new Map(all.map(node => [node.scopedId, node]));
-  const sourceIndex = buildNodeIndex(doc);
-  const entries = [...new Set(sourceIndex.byScopedId.values())];
-  let nodes = shape.pageId ? all.filter(node => node.pageId === shape.pageId) : all;
+  const page = shape.pageId && scene.pages.find(item => item.id === shape.pageId);
+  if (shape.pageId && !page) fail('E_PAGE_NOT_FOUND', `页面不存在：${shape.pageId}`);
+  const index = indexForQuery(doc, scene, cache);
+  const { all, resolvedById, sourceIndex } = index;
+  let nodes = page ? page.nodes : all;
   const one = id => {
     const norm = String(id || '').replace(/^@/, '').replace(/:/g, '/');
-    let matches = nodes.filter(node =>
-      node.scopedId === id
-      || node.scopedId === norm
-      || node.id === id
-      || node.id === norm
-      || (shape.pageId && node.scopedId === `${shape.pageId}/${norm}`)
-    );
+    let matches = exactMatches(index, id, norm, shape.pageId);
     if (!matches.length && norm.includes('/')) {
       const [firstSeg, ...restSegs] = norm.split('/');
       const tail = restSegs.join('/');
@@ -311,11 +347,16 @@ export function queryAuthoringNodes({ doc, scene, args = {} }) {
   for (const key of ['role', 'type', 'textContains']) if (shape[key] !== null) nodes = nodes.filter(node => key === 'textContains'
     ? String(node.rawText ?? node.text ?? '').includes(shape[key]) : node[key] === shape[key]);
   const total = nodes.length;
-  const available = new Set(['id', 'scopedId', 'pageId', 'name', 'type', 'role', 'text', 'textLength', 'textTruncated', 'visible', 'locked', 'bounds', 'editableTargetId', 'target', 'capabilities', 'source', 'layoutContext', 'vector', 'controls', 'interactions', 'suggestedEdit']);
-  if (shape.view === 'full') { available.clear(); available.add('authoring'); for (const node of all) for (const key of Object.keys(node)) available.add(key); }
-  if (shape.fields) for (const field of shape.fields) if (!available.has(field)) fail('E_QUERY_FIELDS', `当前 ${shape.view} 视图没有字段 ${field}`, { candidates: [...available].sort() });
+  if (shape.fields) {
+    if (shape.view === 'full' && !index.fullFields) {
+      index.fullFields = new Set(['authoring']);
+      for (const node of all) for (const key of Object.keys(node)) index.fullFields.add(key);
+    }
+    const available = shape.view === 'full' ? index.fullFields : AUTHORING_FIELDS;
+    for (const field of shape.fields) if (!available.has(field)) fail('E_QUERY_FIELDS', `当前 ${shape.view} 视图没有字段 ${field}`, { candidates: [...available].sort() });
+  }
   const result = nodes.slice(offset, offset + shape.limit).map(node => {
-    const authoring = authoringNode(node, sourceIndex, entries, resolvedById);
+    const authoring = authoringNode(node, sourceIndex, resolvedById);
     const value = shape.view === 'full' ? { ...structuredClone(node), authoring } : authoring;
     return shape.fields ? Object.fromEntries([...new Set(['id', 'scopedId', 'pageId', ...shape.fields])].filter(key => value[key] !== undefined).map(key => [key, value[key]])) : value;
   });

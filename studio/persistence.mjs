@@ -203,8 +203,37 @@ export class StudioPersistence {
     } catch { return null; }
   }
 
+  readHistorySnapshot(revision, editsByRevision) {
+    // Earlier deferred checkpoints could save only the last revision of a burst.
+    // Recover a missing intermediate revision only if its recorded content hash matches.
+    const pending = [];
+    let snapshot = this.readSnapshot(revision);
+    while (!snapshot) {
+      const edit = editsByRevision.get(revision);
+      if (existsSync(join(this.snapshotsDir, `rev-${revision}.json`)) ||
+          !edit || (edit.kind && edit.kind !== 'edit') || !(edit.baseRevision < revision) ||
+          !Array.isArray(edit.commands) || !(edit.contentHash || edit.afterContentHash)) return null;
+      pending.push(edit);
+      revision = edit.baseRevision;
+      snapshot = this.readSnapshot(revision);
+    }
+    for (const edit of pending.reverse()) {
+      try {
+        applyCommandBatch(snapshot, edit.commands, { pageId: edit.pageId, projectDir: this.projectDir });
+        snapshot.diagnostics = currentDocumentDiagnostics(snapshot);
+        snapshot.contentHash = computeContentHash(snapshot);
+      } catch { return null; }
+      if (snapshot.contentHash !== (edit.contentHash || edit.afterContentHash)) return null;
+      snapshot.revision = edit.revision ?? edit.appliedRevision;
+      snapshot.updatedAt = edit.timestamp;
+      writeJsonAtomic(join(this.snapshotsDir, `rev-${snapshot.revision}.json`), snapshot);
+    }
+    return snapshot;
+  }
+
   restoreHistory(store, records) {
     const history = structuredClone(this.checkpoint?.history || []), redo = structuredClone(this.checkpoint?.redo || []);
+    const editsByRevision = new Map([...history, ...redo, ...records].map(record => [record.revision ?? record.appliedRevision, record]));
     for (const record of records) {
       const revision = record.appliedRevision || record.revision;
       if(revision <= (this.checkpoint?.revision || 0))continue;
@@ -225,13 +254,25 @@ export class StudioPersistence {
     // infer a history stack from a document that advanced past the last record.
     const lastRevision = records.at(-1)?.appliedRevision || records.at(-1)?.revision || this.checkpoint?.revision;
     if (lastRevision !== store.appliedRevision) { history.length = 0; redo.length = 0; }
-    const loadWindow=items=>{
-      const kept=[];let bytes=0;
-      for(const record of [...items].reverse()){
-        const size=[record.baseRevision,record.revision].reduce((sum,rev)=>{try{return sum+statSync(join(this.snapshotsDir,`rev-${rev}.json`)).size}catch{return sum}},0);
-        if(kept.length && (kept.length>=store.maxSnapshots || bytes+size>store.maxHistoryBytes))break;
-        kept.push({...record,beforeSnapshot:this.readSnapshot(record.baseRevision),afterSnapshot:this.readSnapshot(record.revision),snapshotBytes:size});bytes+=size;
-      }return kept.reverse();
+    const snapshotSize = revision => {
+      try { return statSync(join(this.snapshotsDir, `rev-${revision}.json`)).size; }
+      catch { return 0; }
+    };
+    const loadWindow = items => {
+      const kept = [];
+      let bytes = 0;
+      for (const record of [...items].reverse()) {
+        const beforeBytes = snapshotSize(record.baseRevision);
+        const afterBytes = snapshotSize(record.revision);
+        if (kept.length && (kept.length >= store.maxSnapshots || bytes + beforeBytes + afterBytes > store.maxHistoryBytes)) break;
+        const beforeSnapshot = this.readHistorySnapshot(record.baseRevision, editsByRevision);
+        const afterSnapshot = this.readHistorySnapshot(record.revision, editsByRevision);
+        const snapshotBytes = (beforeBytes || snapshotSize(record.baseRevision)) + (afterBytes || snapshotSize(record.revision));
+        if (kept.length && bytes + snapshotBytes > store.maxHistoryBytes) break;
+        kept.push({ ...record, beforeSnapshot, afterSnapshot, snapshotBytes });
+        bytes += snapshotBytes;
+      }
+      return kept.reverse();
     };
     store.history = loadWindow(history);
     store.transactions = store.history;
@@ -347,8 +388,11 @@ export class StudioPersistence {
     if (existsSync(this.idempotencyPath)) {
       try {
         const idemRaw = JSON.parse(readFileSync(this.idempotencyPath, 'utf8'));
+        // Older sidecars omitted the transaction's page. Recover it from the original journal.
+        const pagesByKey = new Map([...(this.checkpoint?.history || []), ...(this.checkpoint?.redo || []), ...sortedRecords]
+          .filter(record => record.idempotencyKey).map(record => [record.idempotencyKey, record.pageId]));
         for (const [k, v] of Object.entries(idemRaw || {})) {
-          if (v.revision <= store.appliedRevision) store.idempotencyMap.set(k, v);
+          if (v.revision <= store.appliedRevision) store.idempotencyMap.set(k, { ...v, pageId: v.pageId ?? pagesByKey.get(k) ?? null });
         }
       } catch {
         // Rebuild from transaction records
@@ -359,6 +403,7 @@ export class StudioPersistence {
       if (rev <= store.appliedRevision && tx.idempotencyKey && !store.idempotencyMap.has(tx.idempotencyKey)) {
         store.idempotencyMap.set(tx.idempotencyKey, {
           requestHash: tx.requestHash || '',
+          pageId: tx.pageId || null,
           revision: rev,
           txId: tx.txId || tx.transactionId,
           timestamp: tx.timestamp,
@@ -398,6 +443,16 @@ export class StudioPersistence {
     if (this._pendingStore && !this.walWriteError) {
       const store = this._pendingStore;
       this.saveIdempotency(store);
+      const saved = new Set(readdirSync(this.snapshotsDir));
+      for (const tx of [...store.history, ...store.redoStack]) {
+        for (const snapshot of [tx.beforeSnapshot, tx.afterSnapshot]) {
+          if (!snapshot || snapshot.revision === store.appliedRevision) continue;
+          const file = `rev-${snapshot.revision}.json`;
+          if (saved.has(file)) continue;
+          writeJsonAtomic(join(this.snapshotsDir, file), snapshot);
+          saved.add(file);
+        }
+      }
       this.saveFullSnapshot(store.doc, { recomputeHash: false, preserveUpdatedAt: true });
       if (this.walCount >= 120 || (existsSync(this.transactionsPath) && statSync(this.transactionsPath).size > 8 * 1024 * 1024)) {
         this.checkpointHistory(store);

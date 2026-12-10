@@ -19,6 +19,20 @@ test('grid spans consume distinct cells, fit measured rows and retain editable l
  const frozen=store.applyTransaction({commands:[{type:'switchLayoutMode',nodeId:'grid',mode:'stack'}]});assert(frozen.ok);for(const id of['wide','tall','small'])for(const key of['x','y','w','h'])assert.equal(node(frozen.scene,id)[key],node(scene,id)[key],`${id}.${key} changed while switching layout`);
 });
 
+test('dense grid backfills earlier holes when alternating tile sizes', () => {
+ const store = new StudioDocumentStore(createEmptyStudioDocument({ domain: 'web' }));
+ const spans = [[3, 2], [2, 1], [1, 1], [2, 1], [1, 1], [1, 2]];
+ const children = spans.map(([colSpan, rowSpan], i) => ({ type: 'box', id: 'tile' + i, colSpan, rowSpan, w: 'fill', h: 10 }));
+ const tx = store.applyTransaction({ commands: [{ type: 'addNode', node: {
+  type: 'box', id: 'tiles', layout: 'grid', columns: 4, w: 400, h: 'hug', children,
+ } }] });
+ assert.equal(tx.ok, true, tx.message);
+ assert.deepEqual(children.map(({ id }) => {
+  const { relX, relY } = node(tx.scene, id);
+  return [relX, relY];
+ }), [[0, 0], [0, 20], [300, 0], [200, 20], [300, 10], [0, 30]]);
+});
+
 test('right/bottom anchors and equal-height rows affect real geometry instead of inert stored fields',()=>{
  const {store}=seed();const result=store.applyTransaction({commands:[{type:'addNode',node:{type:'box',id:'anchor',x:10,y:300,w:400,h:200,padding:20,children:[{type:'label',id:'pinned',text:'Pinned',w:100,h:30,right:12,bottom:16}]}},{type:'addNode',node:{type:'box',id:'row',layout:'row',equalHeight:true,x:10,y:550,w:400,h:100,gap:12,children:[{type:'box',id:'short',w:100,h:30},{type:'box',id:'high',w:100,h:70}]}}]});assert(result.ok);assert.deepEqual(['x','y','w','h'].map(key=>node(result.scene,'pinned')[key]),[278,434,100,30]);assert.equal(node(result.scene,'short').h,100);assert.equal(node(result.scene,'high').h,100);
  const moved=store.applyTransaction({commands:[{type:'moveNode',nodeId:'pinned',deltaX:10,deltaY:20}]});assert(moved.ok);assert.deepEqual(['x','y'].map(key=>node(moved.scene,'pinned')[key]),[288,454]);const resized=store.applyTransaction({commands:[{type:'resizeNode',nodeId:'pinned',w:120,h:50,x:258,y:134}]});assert(resized.ok);assert.deepEqual(['x','y','w','h'].map(key=>node(resized.scene,'pinned')[key]),[288,454,120,50]);

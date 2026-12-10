@@ -510,6 +510,7 @@
     "benchmarks/studio/fixtures/local-edit.json",
     "benchmarks/studio/fixtures/records.json",
     "benchmarks/studio/perf-fixtures.mjs",
+    "benchmarks/studio/inspect-performance.mjs",
     "benchmarks/studio/replay.mjs",
     "benchmarks/studio/result-template.json",
     "benchmarks/studio/result.schema.json",

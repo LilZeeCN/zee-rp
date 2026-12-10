@@ -784,17 +784,26 @@ function planGrid(node) {
   const columns = node.columns ?? 2;
   if (!Number.isInteger(columns) || columns < 1) throw Object.assign(new Error('grid.columns必须是正整数'), {code:'E_GRID_SIZE',nodeId:node.id,field:'columns'});
   const occupied = new Set(), placements = [];
+  // Occupied cells never become free. For another tile of the same shape,
+  // every position up to and including its predecessor is already ruled out.
+  const nextPositionBySpan = new Map();
   let rows = 0;
   for (const child of node.children || []) {
     const colSpan = Math.min(columns, child.colSpan ?? 1), rowSpan = child.rowSpan ?? 1;
     if (![colSpan,rowSpan].every(value => Number.isInteger(value) && value > 0)) throw Object.assign(new Error('网格跨行/跨列必须是正整数'), {code:'E_GRID_SIZE',nodeId:child.id,field:'colSpan/rowSpan'});
-    let placed = false;
-    for (let row = 0; !placed; row++) for (let col = 0; col <= columns - colSpan; col++) {
+    const spanKey = `${rowSpan}:${colSpan}`;
+    const positionsPerRow = columns - colSpan + 1;
+    for (let pos = nextPositionBySpan.get(spanKey) ?? 0; ; pos++) {
+      const row = Math.floor(pos / positionsPerRow);
+      const col = pos % positionsPerRow;
       let free = true;
       for (let r = 0; r < rowSpan && free; r++) for (let c = 0; c < colSpan; c++) if (occupied.has(`${row+r}:${col+c}`)) { free = false; break; }
       if (!free) continue;
       for (let r = 0; r < rowSpan; r++) for (let c = 0; c < colSpan; c++) occupied.add(`${row+r}:${col+c}`);
-      placements.push({child,row,col,rowSpan,colSpan});rows = Math.max(rows,row+rowSpan);placed = true;break;
+      placements.push({child,row,col,rowSpan,colSpan});
+      rows = Math.max(rows,row+rowSpan);
+      nextPositionBySpan.set(spanKey, pos + 1);
+      break;
     }
   }
   return {columns,rows,placements,columnGap:Number(node.columnGap ?? node.gap ?? 0),rowGap:Number(node.rowGap ?? node.gap ?? 0),equalHeight:Boolean(node.equalHeight)};
@@ -862,11 +871,15 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
     const textKey = values && (Object.hasOwn(values, fullScopedId) ? fullScopedId : null);
     if (textKey !== null && textKey !== undefined) {
       node.text = String(values[textKey] ?? '');
+      node._textResolved = true;
       delete node.spans;
-    } else if (typeof node.text === 'string' && node.text.startsWith('\\=')) {
-      node.text = '=' + node.text.slice(2);
-    } else if (runtimeState?.evaluateText && typeof node.text === 'string' && node.text.startsWith('=')) {
+    } else if (!node._textResolved && typeof node.text === 'string' && node.text.startsWith('\\=')) {
+      node._authoredText = node.text;
+      node.text = node.text.slice(1);
+      node._textResolved = true;
+    } else if (!node._textResolved && runtimeState?.evaluateText && typeof node.text === 'string' && node.text.startsWith('=')) {
       node.text = String(runtimeState.evaluateText(node.text, { pageId, scopePrefix: prefix }));
+      node._textResolved = true;
     }
     if (['checkbox', 'radio'].includes(node.type) && runtimeState?.checked && Object.hasOwn(runtimeState.checked, fullScopedId)) {
       node.checked = Boolean(runtimeState.checked[fullScopedId]);
@@ -1085,7 +1098,7 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
     const innerAvailW = w !== null ? Math.max(0, w - padH) : Math.max(0, (availW || canvasW) - padH);
 
     if (['label', 'paragraph', 'button', 'input', 'badge'].includes(node.type)) {
-      const measuredText = (typeof node.text === 'string' && node.text.startsWith('='))
+      const measuredText = (!node._textResolved && typeof node.text === 'string' && node.text.startsWith('='))
         ? evaluateSimpleDisplayFormula(node.text, doc.variables || {}, doc, rootNode)
         : node.text;
       const tm = measureTextBox(
@@ -1337,7 +1350,7 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
 
       if (['label', 'paragraph', 'button', 'input', 'badge'].includes(node.type)) {
         if (node._w !== node._mw || !node._textMetrics) {
-          const measuredText = (typeof node.text === 'string' && node.text.startsWith('='))
+          const measuredText = (!node._textResolved && typeof node.text === 'string' && node.text.startsWith('='))
             ? evaluateSimpleDisplayFormula(node.text, doc.variables || {}, doc, rootNode)
             : node.text;
           const tm = measureTextBox(
@@ -1477,9 +1490,11 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
           const plan = planGrid(node), cellW = Math.max(0,(innerW-plan.columnGap*(plan.columns-1))/plan.columns);
           for (const {child,colSpan} of plan.placements) measure(child,cellW*colSpan+plan.columnGap*(colSpan-1));
           const heights = gridRowHeights(plan,node.h === 'hug' || node.h === undefined ? null : innerH);
+          const rowOffsets = [0];
+          for (const height of heights) rowOffsets.push(rowOffsets.at(-1) + height);
           for (const {child,row,col,rowSpan,colSpan} of plan.placements) {
             const left = col*(cellW+plan.columnGap), right = col+colSpan===plan.columns ? innerW : left+cellW*colSpan+plan.columnGap*(colSpan-1);
-            const top = heights.slice(0,row).reduce((sum,value)=>sum+value,0)+row*plan.rowGap;
+            const top = rowOffsets[row]+row*plan.rowGap;
             const spanH = heights.slice(row,row+rowSpan).reduce((sum,value)=>sum+value,0)+plan.rowGap*(rowSpan-1);
             layout(child,innerX+left,innerY+top,child.w==='fill'||child.w===undefined?right-left:child._mw,node.equalHeight||child.h==='fill'||child.h===undefined||rowSpan>1?spanH:child._mh,node._x,node._y);
           }
@@ -1727,7 +1742,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         rawText = entry && typeof entry === 'object' && 'value' in entry ? entry.value : (entry ?? '');
       }
       let displayText = rawText == null ? '' : String(rawText);
-      if (typeof displayText === 'string' && displayText.startsWith('=')) {
+      if (!n._textResolved && displayText.startsWith('=')) {
         displayText = evaluateSimpleDisplayFormula(displayText, runtimeState?.variables || doc.variables || {}, layoutDocument, pg.root);
       }
 
@@ -1813,7 +1828,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         textPaddingY: typeof n.textPaddingY === 'number' ? n.textPaddingY : null,
         text: n._textMetrics?.truncated ? n._textMetrics.displayText : String(displayText),
         truncated: Boolean(n._textMetrics?.truncated),
-        rawText: n.text ?? n.content ?? null,
+        rawText: n._authoredText ?? n.text ?? n.content ?? null,
         placeholder: n.placeholder ?? null,
         ...(Number.isInteger(n.maxLength) && n.maxLength >= 0 ? { maxLength: n.maxLength } : {}),
         ...(n.readOnly ? { readOnly: true } : {}),

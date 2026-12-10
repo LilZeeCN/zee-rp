@@ -208,6 +208,7 @@ function buildCompleteAuthoringMap(doc) {
   const index = buildNodeIndex(doc);
 
   const collectFromScene = scene => {
+    const cache = {};
     for (const pg of scene.pages || []) {
       for (const node of pg.nodes || []) {
         if (!resolvedByScopedId.has(node.scopedId)) {
@@ -218,6 +219,7 @@ function buildCompleteAuthoringMap(doc) {
             const q = queryAuthoringNodes({
               doc,
               scene,
+              cache,
               args: { pageId: pg.id, nodeIds: [node.scopedId], limit: 1 },
             });
             if (q.nodes?.[0]) authoringByScopedId.set(node.scopedId, q.nodes[0]);

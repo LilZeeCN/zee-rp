@@ -45,6 +45,37 @@ test('cross-page repeated IDs require a scoped target and never select another p
   assert.equal(query(doc, { pageId: 'home', nodeId: 'title' }).nodes[0].text, '首页标题');
 });
 
+test('repeated queries track panel state, edits and undo while keeping ambiguous candidates in scene order', () => {
+  const doc = fixture();
+  doc.pages[0].root.children.push({
+    id: 'panel', type: 'dynamic-panel', activeState: 'front', x: 20, y: 600, w: 160, h: 40,
+    states: ['front', 'back'].map(id => ({ id, root: { id: 'caption', type: 'label', text: id, w: 140, h: 32 } })),
+  });
+  const store = new StudioDocumentStore(doc);
+  const cache = {};
+  const lookup = (args, scene = resolveDocumentScene(store.doc)) => queryAuthoringNodes({ doc: store.doc, scene, cache, args });
+  const front = resolveDocumentScene(store.doc);
+  const back = resolveDocumentScene(store.doc, { activePanelStates: { 'home/panel': 'back' } });
+  assert.equal(front.revision, back.revision);
+  for (const [scene, state] of [[front, 'front'], [back, 'back'], [front, 'front']]) {
+    const node = lookup({ pageId: 'home', nodeId: 'caption' }, scene).nodes[0];
+    assert.equal(node.text, state);
+    assert.equal(node.scopedId, 'home/panel/' + state + '/caption');
+    assert.deepEqual(lookup({ nodeId: '@home:panel:' + state + ':caption' }, scene).nodes[0], node);
+  }
+  assert.throws(() => lookup({ nodeId: 'title' }, front), error => {
+    assert.equal(error.code, 'E_AMBIGUOUS_NODE');
+    assert.deepEqual(error.candidates, ['home/title', 'other/title']);
+    return true;
+  });
+  const args = { pageId: 'home', nodeId: 'title' };
+  const initial = lookup(args, front).nodes[0];
+  run(store, { type: 'setText', nodeId: 'home/title', text: '改稿' });
+  assert.equal(lookup(args).nodes[0].text, '改稿');
+  assert.equal(store.undo().ok, true);
+  assert.deepEqual(lookup(args).nodes[0], initial);
+});
+
 test('source coordinates and parent padding stay separate from resolved screen coordinates', () => {
   const result = query(fixture(), { pageId: 'home', nodeIds: ['note'] }).nodes[0];
   assert.deepEqual(result.bounds, { x: 64, y: 127, w: 180, h: 32 });
@@ -84,6 +115,24 @@ test('component descendants map to a real instance override and preserve its def
   const command = node.suggestedEdit.command; command.properties.text = '只改实例'; run(store, command);
   assert.equal(query(store.doc, { pageId: 'home', nodeId: 'small__caption' }).nodes[0].text, '只改实例');
   assert.equal(JSON.stringify(store.doc.components.Small), original);
+});
+
+test('nested component labels resolve to their own page instance and override path', () => {
+  const doc = fixture();
+  doc.components.Wrapper = { root: { id: 'wrapper', type: 'box', w: 180, h: 44,
+    children: [{ id: 'nested', type: 'instance', component: 'Small' }] } };
+  for (const page of doc.pages) page.root.children.push({ id: 'shared', type: 'instance', component: 'Wrapper' });
+  const scene = resolveDocumentScene(doc);
+  const cache = {};
+  for (const pageId of ['other', 'home']) {
+    const q = nodeId => queryAuthoringNodes({ doc, scene, cache, args: { pageId, nodeId } }).nodes[0].target;
+    for (const [nodeId, subNodeId] of [['shared__nested', 'nested/$root'], ['shared__nested__caption', 'nested/caption']]) {
+      const target = q(nodeId);
+      assert.equal(target.kind, 'instance-override');
+      assert.equal(target.nodeId, pageId + '/shared');
+      assert.equal(target.subNodeId, subNodeId);
+    }
+  }
 });
 
 test('pagination resumes its original query and rejects stale documents, changed scopes and invalid cursors', () => {

@@ -13,6 +13,7 @@ import { StudioDocumentStore } from '../studio/commands.mjs';
 import { createEmptyStudioDocument, buildNodeIndex } from '../studio/document.mjs';
 import { studioHandlers } from '../studio/mcp-adapter.mjs';
 import { callCommandTool, listMcpTools } from '../scripts/mcp-tools.mjs';
+import { makePerfFixture } from '../benchmarks/studio/perf-fixtures.mjs';
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'zee-reliable-'));
@@ -189,11 +190,36 @@ test('Studio reports a legacy server fingerprint and checks a reused instance be
   assert.equal(studioRuntime.sourceFingerprint, null);
   assert.match(studioRuntime.diskFingerprint, /^[a-f0-9]{64}$/);
   assert.equal(studioRuntime.restartRequired, true);
+  assert.equal((await studioHandlers.studio_inspect({ projectDir, nodeId: 'title' })).projectDir, dir);
   await assert.rejects(studioHandlers.studio_open_project({ projectDir, port: port === 4310 ? 4311 : 4310 }),
     { code: 'E_INSTANCE_PORT_MISMATCH' });
   projectDir = join(dir, 'different-project');
   await assert.rejects(studioHandlers.studio_command({ projectDir: dir, commands: [] }), { code: 'E_NO_STUDIO_INSTANCE' });
   assert.equal(commandRequests, 0);
+});
+
+test('locating an external Studio reads only its identity, and reopening still returns the full project on request', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'zee-inspect-project-'));
+  const { studio } = await startStudioServer({ projectDir: dir, port: 0 });
+  t.after(async () => { await studio.close(); rmSync(dir, { recursive: true, force: true }); });
+  const full = await (await fetch(studio.url + '/api/context')).json();
+  const info = await (await fetch(studio.url + '/api/context?view=instance')).json();
+  assert.equal(info.projectDir, dir);
+  assert.equal(info.appliedRevision, full.doc.revision);
+  for (const [key, value] of Object.entries(info)) assert.deepEqual(value, full[key]);
+  assert.equal(info.doc, undefined);
+  assert.equal(info.scene, undefined);
+
+  const paths = [];
+  studio.server.on('request', req => paths.push(req.url));
+  const root = full.doc.pages[0].root.id;
+  const read = await studioHandlers.studio_inspect({ projectDir: dir, nodeId: root });
+  assert.equal(read.nodes[0].id, root);
+  assert.deepEqual(paths, ['/api/context?view=instance', '/api/query']);
+  const reopened = await studioHandlers.studio_open_project({ projectDir: dir, verbose: true });
+  assert.equal(reopened.reusedInstance, true);
+  assert.deepEqual(reopened.doc, full.doc);
+  assert.deepEqual(reopened.scene, full.scene);
 });
 
 async function postStudio(studio, route, body) {
@@ -334,4 +360,77 @@ test('a committed undo reopens correctly when the earlier checkpoint omitted its
     assert.equal(store.redo().ok, true);
     assert.equal(title(store), 'B');
   });
+});
+
+test('coalesced large-document edits survive close, reopen, undo and redo', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-burst-history-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const projectDir = join(dir, 'project');
+  const sourcePath = join(dir, 'fixture.json');
+  writeFileSync(sourcePath, JSON.stringify(makePerfFixture({ size: 600, category: 'text' })));
+  const { studio } = await startStudioServer({ projectDir, sourcePath, port: 0 });
+  const hashes = [studio.store.doc.contentHash];
+  try {
+    for (const text of ['B', 'C', 'D']) {
+      const result = await postStudio(studio, '/api/commands', {
+        baseRevision: studio.store.appliedRevision, pageId: 'p0', commands: [{ type: 'setText', nodeId: 'probe', text }],
+      });
+      assert.equal(result.status, 200);
+      hashes.push(result.body.contentHash);
+    }
+  } finally { await studio.close(); }
+
+  for (const revision of [2, 3]) {
+    const path = join(studio.persistence.snapshotsDir, `rev-${revision}.json`);
+    assert.equal(JSON.parse(readFileSync(path)).contentHash, hashes[revision - 1]);
+    rmSync(path); // The older saver omitted these two intermediate snapshots.
+  }
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+    import { startStudioServer } from ${JSON.stringify(new URL('../studio/server.mjs', import.meta.url).href)};
+    const { studio } = await startStudioServer({ projectDir: process.argv[1], port: 0 });
+    try {
+      const hashes = [studio.store.doc.contentHash];
+      for (const action of ['undo', 'undo', 'undo', 'redo', 'redo', 'redo']) {
+        const response = await fetch(studio.url + '/api/' + action, {
+          method: 'POST', body: JSON.stringify({ expectedRevision: studio.store.appliedRevision }),
+        });
+        const body = await response.json();
+        if (!body.ok) throw new Error(JSON.stringify(body));
+        hashes.push(body.contentHash);
+      }
+      console.log(JSON.stringify(hashes));
+    } finally { await studio.close(); }
+  `, projectDir]);
+  assert.deepEqual(JSON.parse(stdout), [...hashes].reverse().concat(hashes.slice(1)));
+});
+
+test('raw command retries bind the original page and document across restart', async t => {
+  const { dir, studio, request } = await startDurabilityFixture(t);
+  const firstPage = studio.store.doc.pages[0].id;
+  const addedPage = await postStudio(studio, '/api/commands', {
+    baseRevision: 1, commands: [{ type: 'addPage', pageId: 'second', name: 'Second' }],
+  });
+  assert.equal(addedPage.status, 200);
+  const scoped = { ...request, pageId: firstPage, baseRevision: addedPage.body.appliedRevision };
+  const addedNode = await postStudio(studio, '/api/commands', scoped);
+  assert.equal(addedNode.status, 200);
+  assert.equal((await postStudio(studio, '/api/commands', scoped)).body.txId, addedNode.body.txId);
+  for (const pageId of ['second', null]) {
+    const collision = await postStudio(studio, '/api/commands', { ...scoped, pageId });
+    assert.equal(collision.status, 409);
+    assert.equal(collision.body.code, 'E_IDEMPOTENCY_CONFLICT');
+  }
+  const wrongDoc = await postStudio(studio, '/api/commands', { ...scoped, documentId: 'other-document' });
+  assert.equal(wrongDoc.body.code, 'E_DOCUMENT_ID_MISMATCH');
+  assert.equal(studio.store.appliedRevision, addedNode.body.appliedRevision);
+
+  const legacy = JSON.parse(readFileSync(studio.persistence.idempotencyPath));
+  delete legacy[scoped.idempotencyKey].pageId;
+  writeFileSync(studio.persistence.idempotencyPath, JSON.stringify(legacy));
+  for (const sidecar of ['legacy', 'missing']) {
+    if (sidecar === 'missing') rmSync(studio.persistence.idempotencyPath);
+    const reopened = new StudioPersistence(dir).initOrLoad().store;
+    assert.equal(reopened.getIdempotentResult(scoped).txId, addedNode.body.txId);
+    assert.equal(reopened.getIdempotentResult({ ...scoped, pageId: 'second' }).code, 'E_IDEMPOTENCY_CONFLICT');
+  }
 });

@@ -108,7 +108,7 @@ def main(argv=None):
         sink = []
         with tempfile.TemporaryDirectory(prefix="rp-measure-") as tmp_dir:
             compile_spec_bundle(spec_obj, tmp_dir, theme_override=args.theme, base_dir=os.path.dirname(spec_abs),
-                                strict_audit=False, source_path=spec_abs, ink_sink=sink)
+                                strict_audit=False, source_path=spec_abs, ink_sink=sink, skip_previews=True)
         _off = (sink[0].get("offset") if sink else None) or {"x": 0, "y": 0}
         print(json.dumps({"ok": True, "previewOffset": _off,
                           "note": "ink 坐标为页面坐标；若 offset 非 0，说明该页套了设备壳，预览图坐标 = ink + offset",
@@ -156,7 +156,8 @@ def main(argv=None):
             _, ir = compile_language(copy.deepcopy(spec_obj))
         import tempfile
         with tempfile.TemporaryDirectory(prefix="rp1-check-") as tmp_dir:
-            bundle_res = compile_spec_bundle(copy.deepcopy(spec_obj), tmp_dir, base_dir=os.path.dirname(spec_abs), source_path=spec_abs)
+            bundle_res = compile_spec_bundle(copy.deepcopy(spec_obj), tmp_dir, base_dir=os.path.dirname(spec_abs),
+                                             source_path=spec_abs, skip_previews=True)
         _fails = _build_layout_diagnostics(bundle_res, ir)
         out_payload = {
             "ok": bool(bundle_res.get("ok", True)),
