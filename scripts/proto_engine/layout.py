@@ -9,7 +9,7 @@ import os
 import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, RADIUS_TOKENS, SPACING_TOKENS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
-from .fonts import ASSETS_SPEC_DIR, load_font, load_image_asset, measure_text, wrap_text
+from .fonts import ASSETS_SPEC_DIR, image_asset_bytes, load_font, load_image_asset, measure_text, wrap_text
 from .tokens import blend_hex_over_rgb, contrast_ratio_hex, hex_to_rgb_float, hex_to_rgba_tuple, parse_padding, resolve_color, snap_token
 
 # -------------------- 3. TWO-PASS AUTO-LAYOUT ENGINE & DUAL EMITTER --------------------
@@ -1307,7 +1307,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             opacity = max(0, min(1, float(node.get("opacity", 1))))
             if radius or opacity != 1:
                 # Bake the alpha mask once so native ImageBox and offline preview agree.
-                pic = Image.open(img_info["path"]).convert("RGBA").resize(
+                pic = Image.open(io.BytesIO(image_asset_bytes(img_info["path"]))).convert("RGBA").resize(
                     (max(1, int(nw * 2)), max(1, int(nh * 2))), Image.Resampling.LANCZOS)
                 alpha = pic.getchannel("A")
                 if radius:
@@ -1815,8 +1815,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
 def compose_device_shell(emitted, page_prefix, shell_name="iphone-x"):
     """将已发射的内屏 (375×812、393×852 或 402×874) 自动装入内置手机壳画板，叠加外框、状态栏与 Home Indicator。"""
     manifest_path = os.path.join(ASSETS_SPEC_DIR, "manifest.json")
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
+    manifest = json.loads(image_asset_bytes(manifest_path).decode("utf-8"))
     shells = manifest.get("shells", {})
     modern_shells = {
         "iphone-17": {"outerSize": [442, 914], "screenRect": [20, 20, 402, 874], "synthetic": True},

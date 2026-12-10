@@ -14,7 +14,7 @@ import { buildInteractiveRp, compilePrototype } from '../scripts/proto.mjs';
 import { pythonInvocation, spawnPythonSync } from '../scripts/python.mjs';
 import { setWidgetRichText } from '../scripts/set-widget-richtext.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
-import { readRecords, encodeRecord, replaceRecord } from '../scripts/rp-records.mjs';
+import { readRecords, encodeRecord, replaceRecords } from '../scripts/rp-records.mjs';
 import { parsePayload, encodePayload, field } from '../scripts/parse-payload.mjs';
 import { resolveFontDescriptor } from './typography.mjs';
 
@@ -432,9 +432,8 @@ export function findRpWidgetByNodeId(widgets, nodeId) {
   return primary || bg || null;
 }
 
-function patchAndVerifyRpTypography(absOutRp, scene, sourceMap) {
+function patchAndVerifyRpTypography(absOutRp, scene, sourceMap, rpInitial) {
   let buf = readFileSync(absOutRp);
-  const rpInitial = readRp(buf, { path: absOutRp });
   const targetsByRecord = new Map();
   const symbolById = new Map(sourceMap.map(symbol => [symbol.id, symbol]));
   const addTarget = (record, id, props) => {
@@ -477,8 +476,10 @@ function patchAndVerifyRpTypography(absOutRp, scene, sourceMap) {
     }
   }
 
+  const records = new Map(readRecords(buf).map(record => [record.index, record]));
+  const replacements = [];
   for (const [recIdx, items] of targetsByRecord.entries()) {
-    const record = readRecords(buf).find(r => r.index === recIdx);
+    const record = records.get(recIdx);
     if (!record) continue;
     const graph = parsePayload(record);
     const strings = [...record.strings];
@@ -534,11 +535,14 @@ function patchAndVerifyRpTypography(absOutRp, scene, sourceMap) {
     }
 
     if (modified) {
-      buf = replaceRecord(buf, record, encodeRecord(record, strings, encodePayload(graph.roots)));
+      replacements.push({ record, raw: encodeRecord(record, strings, encodePayload(graph.roots)) });
     }
   }
 
-  writeFileSync(absOutRp, buf);
+  if (replacements.length) {
+    buf = replaceRecords(buf, replacements);
+    writeFileSync(absOutRp, buf);
+  }
 
   // Verify from saved .rp buffer
   const finalRecords = new Map(readRecords(buf).map(r => [r.index, r]));
@@ -703,9 +707,7 @@ function buildRichTextSpecFromNode(node, paletteColors = {}) {
   return { defaults: defaultStyle, paragraphs };
 }
 
-function patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, paletteColors = {}) {
-  let buf = readFileSync(absOutRp);
-  const rpInitial = readRp(buf, { path: absOutRp });
+function patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, rpInitial, paletteColors = {}) {
   const sourceMap = Array.isArray(buildRes?.sourceMap) ? buildRes.sourceMap : [];
   const targets = [];
 
@@ -732,6 +734,7 @@ function patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, paletteC
   if (!targets.length) {
     return { totalSpanNodes: 0, patchedCount: 0, allSpansPreserved: true, items: [] };
   }
+  let buf = readFileSync(absOutRp);
 
   const hasRichTextBlock = (records, recIdx, wId) => {
     const rec = records.find(r => r.index === Number(recIdx) && ['Axure:Page', 'Axure:PanelState'].includes(r.className));
@@ -821,9 +824,7 @@ function patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, paletteC
   };
 }
 
-function patchAndVerifyRpVectors(absOutRp, scene) {
-  let buf = readFileSync(absOutRp);
-  const rpInitial = readRp(buf, { path: absOutRp });
+function patchAndVerifyRpVectors(absOutRp, scene, rpInitial) {
   const targetsByRecord = new Map();
 
   for (const pgScene of scene.pages) {
@@ -832,15 +833,15 @@ function patchAndVerifyRpVectors(absOutRp, scene) {
       rpInitial.pages[scene.pages.indexOf(pgScene)];
     if (!rpPage || rpPage.record === undefined) continue;
 
+    const allWidgets = [
+      ...(rpPage.widgets || []),
+      ...(rpInitial.containedWidgets || []).filter(cw => cw.record === rpPage.record),
+    ];
     for (const resNode of pgScene.nodes) {
       if (resNode.type !== 'path' || resNode.booleanOperand || !resNode.subpaths?.length) continue;
       const esc = String(resNode.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const primaryRe = new RegExp(`^(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
       const bgRe = new RegExp(`^bg-(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
-      const allWidgets = [
-        ...(rpPage.widgets || []),
-        ...(rpInitial.containedWidgets || []).filter(cw => cw.record === rpPage.record),
-      ];
       const vecWidget =
         allWidgets.find(w => !bgRe.test(w.name) && (w.name === resNode.id || primaryRe.test(w.name) || w.name?.endsWith(`-${resNode.id}`))) ||
         null;
@@ -851,15 +852,20 @@ function patchAndVerifyRpVectors(absOutRp, scene) {
     }
   }
 
+  if (!targetsByRecord.size) {
+    return { totalVectorNodes: 0, nativeShape300Count: 0, allVectorsPreserved: true, items: [] };
+  }
+  let buf = readFileSync(absOutRp);
+  const records = new Map(readRecords(buf).map(record => [record.index, record]));
+  const replacements = [];
   for (const [recIdx, items] of targetsByRecord.entries()) {
-    const record = readRecords(buf).find(r => r.index === recIdx);
+    const record = records.get(recIdx);
     if (!record) continue;
     const graph = parsePayload(record);
     const strings = [...record.strings];
     const intern = text => {
       let idx = strings.indexOf(text);
       if (idx < 0) {
-        idx = strings.indexOf(text);
         idx = strings.length;
         strings.push(text);
       }
@@ -908,11 +914,14 @@ function patchAndVerifyRpVectors(absOutRp, scene) {
     }
 
     if (modified) {
-      buf = replaceRecord(buf, record, encodeRecord(record, strings, encodePayload(graph.roots)));
+      replacements.push({ record, raw: encodeRecord(record, strings, encodePayload(graph.roots)) });
     }
   }
 
-  writeFileSync(absOutRp, buf);
+  if (replacements.length) {
+    buf = replaceRecords(buf, replacements);
+    writeFileSync(absOutRp, buf);
+  }
 
   const rpVerified = readRp(buf, { path: absOutRp, includeVectors: true });
   const verifiedItems = [];
@@ -1729,7 +1738,10 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     writeFileSync(specPath, JSON.stringify(exportSpec, null, 2), 'utf8');
 
     const bundleDir = join(workDir, 'bundle');
-    const invocation = pythonInvocation([join(ROOT, 'scripts/proto.py'), 'compile', '--spec', specPath, '--out-dir', bundleDir]);
+    // Studio's separately version-bound screenshot route renders the editable
+    // document a user sees. Native export uses the compile plan and audits,
+    // never the compiler's temporary PNGs (including the contact sheets).
+    const invocation = pythonInvocation([join(ROOT, 'scripts/proto.py'), 'compile', '--spec', specPath, '--out-dir', bundleDir, '--skip-previews']);
     const compileProc = await new Promise(resolveProc => {
       const child = spawn(invocation.command, invocation.args, { stdio: ['ignore', 'pipe', 'pipe'] });
       child.stdout.setEncoding('utf8');
@@ -1761,12 +1773,17 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     copyFileSync(specPath, sourcePath);
     const studioSourceBytes=JSON.stringify(snapshotDoc,null,2)+'\n';
     writeFileSync(studioSourcePath,studioSourceBytes);
-    const buildRes = buildInteractiveRp(planPath, absOutRp, { sourcePath });
+    let nativeIdentity;
+    const buildRes = buildInteractiveRp(planPath, absOutRp, { sourcePath,
+      captureNativeSummary: value => { nativeIdentity = value; } });
 
     // Patch native AxRun.Family, multi-run RichTextBlock spans, and vector ControlPoints
-    const typographyAlignment = patchAndVerifyRpTypography(absOutRp, scene, buildRes.sourceMap);
-    const richTextAlignment = patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, cleanPalette);
-    const vectorAlignment = patchAndVerifyRpVectors(absOutRp, scene);
+    // Native record/widget identities stay fixed through typography and
+    // ControlPoints writes. Carry the assembler's readback forward, and keep
+    // the final independent parse below for post-patch structure and counts.
+    const typographyAlignment = patchAndVerifyRpTypography(absOutRp, scene, buildRes.sourceMap, nativeIdentity);
+    const richTextAlignment = patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, nativeIdentity, cleanPalette);
+    const vectorAlignment = patchAndVerifyRpVectors(absOutRp, scene, nativeIdentity);
     // Typography & vector patching are part of generation, not a later native user edit.
     const finalBytes = readFileSync(absOutRp), baselinePath = `${absOutRp}.baseline.json`;
     const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));

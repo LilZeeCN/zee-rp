@@ -7,7 +7,7 @@ import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, LanguageError, RADIUS_TOKENS, SPACING_TOKENS, compile_language
 from rplang.core import NODE_PROPS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
-from .fonts import find_unrenderable_glyphs, load_font, measure_text, wrap_text
+from .fonts import find_unrenderable_glyphs, image_asset_session, load_font, measure_text, wrap_text
 from .tokens import THEMES, resolve_color, snap_token
 from .expander import expand_chart_state, expand_kpi_card, expand_modal_new_dish, expand_notice_card, expand_sidebar, expand_table_four_states, expand_topbar, make_box, make_button, make_label
 from .layout import compose_device_shell, emit_tree_to_axvg, is_fill, is_hug, layout_node, measure_node, resolve_size
@@ -1948,6 +1948,7 @@ def _heal_property_changes(before, after, pointer=""):
     return changes
 
 
+@image_asset_session()
 def compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None, no_interactions=False, strict_audit=False, source_path=None, ink_sink=None, auto_heal=False, skip_previews=False, page_cache_dir=None):
     """Treat automatic changes as a transaction, checked against the original gates."""
     import copy
@@ -2151,21 +2152,6 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         source_symbols = [s for s in language_ir["symbols"] if s["pageId"] == p_slug] if language_ir else []
         cache_key = None
         state_previews_start = len(STATE_PREVIEWS)
-        if cache_context is not None and not page_cache.has_external_assets(p_spec.get("root")):
-            cache_key = page_cache.page_key(cache_context, p_spec, p_slug, p_name)
-            cache_keys[p_slug] = cache_key
-            cached = page_cache.restore(page_cache_dir, cache_key, out_dir)
-            if cached:
-                p_plan, page_audit, state_previews = cached
-                p_plan["sourceSymbols"] = source_symbols
-                page_plans.append(p_plan)
-                page_audits.append(page_audit)
-                STATE_PREVIEWS.extend(state_previews)
-                if p_plan["previews"]["preview2x"]:
-                    all_previews[p_slug] = p_plan["previews"]
-                reused_pages.append(p_slug)
-                continue
-
         p_schema_warnings = []
         if "root" not in p_spec or not isinstance(p_spec["root"], dict):
             if isinstance(p_spec.get("children"), list) or isinstance(p_spec.get("widgets"), list):
@@ -2183,6 +2169,27 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             else:
                 from rp_language import fail
                 fail("E_SCHEMA", f"/pages/{idx}/root", f"Page '{p_name}' is missing required 'root' container object")
+
+        def restore_page(key):
+            cached = page_cache.restore(page_cache_dir, key, out_dir)
+            if not cached:
+                return False
+            p_plan, page_audit, state_previews = cached
+            p_plan["sourceSymbols"] = source_symbols
+            page_plans.append(p_plan)
+            page_audits.append(page_audit)
+            STATE_PREVIEWS.extend(state_previews)
+            if p_plan["previews"]["preview2x"]:
+                all_previews[p_slug] = p_plan["previews"]
+            cache_keys[p_slug] = key
+            reused_pages.append(p_slug)
+            return True
+
+        # Only a previously compiled page with no external image dependencies
+        # can be stored under this key. Do not re-expand those trees on a hit.
+        empty_key = page_cache.page_key(cache_context, p_spec, p_slug, p_name, []) if cache_context is not None else None
+        if empty_key and restore_page(empty_key):
+            continue
         validate_node_schema(p_spec["root"], warnings_out=p_schema_warnings, path=f"{p_slug}.root", allow_fallback=bool(language_ir))
         if heal_enabled:
             before_heal = copy.deepcopy(p_spec["root"])
@@ -2191,6 +2198,13 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                                      _heal_property_changes(before_heal, p_spec["root"], f"/pages/{idx}/root"))
 
         root_main = expand_declarative_tree(copy.deepcopy(p_spec["root"]), prefix=p_slug)
+        if cache_context is not None:
+            dependencies = page_cache.image_dependencies(root_main, base_dir)
+            if dependencies is not None:
+                cache_key = page_cache.page_key(cache_context, p_spec, p_slug, p_name, dependencies) if dependencies else empty_key
+                cache_keys[p_slug] = cache_key
+                if dependencies and restore_page(cache_key):
+                    continue
         ensure_unique_names(root_main, scope_prefix=p_slug, skip_legacy_prefix=bool(language_ir))
         measure_node(root_main, base_dir=base_dir, available_w=cw)
         layout_node(root_main, 0, 0, cw, ch)

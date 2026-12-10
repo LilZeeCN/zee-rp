@@ -5,7 +5,7 @@ import os
 import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, RADIUS_TOKENS, SPACING_TOKENS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
-from .fonts import KINSOKU_HEAD, KINSOKU_TAIL, _measure_line_with_fallbacks, describe_unrenderable_glyphs, is_glyph_renderable_in_pingfang, load_fallback_font, load_font, resolve_glyph_font_path, wrap_text
+from .fonts import KINSOKU_HEAD, KINSOKU_TAIL, _measure_line_with_fallbacks, describe_unrenderable_glyphs, has_image_asset_bytes, image_asset_bytes, is_glyph_renderable_in_pingfang, load_fallback_font, load_font, resolve_glyph_font_path, wrap_text
 from .tokens import blend_hex_over_rgb, contrast_ratio_rgb, hex_to_rgba_tuple, parse_padding
 
 
@@ -57,9 +57,11 @@ def render_flat_children_png(w, h, bg_hex, flat_children, include_modal=False, s
     draw = ImageDraw.Draw(img, "RGBA")
 
     def render_one(ch):
-        if ch.get("kind") == "image" and ((ch.get("pngPath") and os.path.isfile(ch["pngPath"])) or ch.get("b64")):
-            if ch.get("pngPath") and os.path.isfile(ch["pngPath"]):
-                pic = Image.open(ch["pngPath"]).convert("RGBA")
+        path = ch.get("pngPath")
+        path_available = path and has_image_asset_bytes(path)
+        if ch.get("kind") == "image" and (path_available or ch.get("b64")):
+            if path_available:
+                pic = Image.open(io.BytesIO(image_asset_bytes(path))).convert("RGBA")
             else:
                 pic = Image.open(io.BytesIO(base64.b64decode(ch["b64"]))).convert("RGBA")
             tw = max(1, int(round(ch["w"] * s)))

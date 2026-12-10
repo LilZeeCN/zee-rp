@@ -201,7 +201,7 @@ Agents start with `studio_describe({"topic":"workflow"})`. Use `sourcePath` in `
 
 Native generation targets RP9; file tools handle RP9 / RP11 by version. Host evidence mainly covers macOS + Axure RP9. Some effects use embedded raster assets; fonts and previews depend on the host. Fractional-zoom sharpness and very large single boards remain bounded.
 
-Structure, browser behavior and Axure save/reopen are separate checks. [Surface capabilities](scripts/surface-capabilities.json) · [Function registry](scripts/rplang/functions.json)
+Structure, browser behavior and Axure save/reopen are separate checks. The offline browser reports its preview input. After a native edit it imports the current `.rp`, rather than accepting a stale project companion. The import may not reproduce every native image, control, or action and is not an official Axure preview. [Surface capabilities](scripts/surface-capabilities.json) · [Function registry](scripts/rplang/functions.json)
 
 </details>
 

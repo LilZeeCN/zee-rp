@@ -1,5 +1,7 @@
 # 从 scripts/proto.py 原样迁移(2026-11-08 RP/1 编译链拆分批次 1;行为不变,勿手改)。
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 import glob
 import hashlib
 from functools import lru_cache
@@ -445,15 +447,43 @@ def _wrap_shaped_text(raw, max_w, font_size, font_weight):
 
 
 ASSETS_SPEC_DIR = os.path.normpath(os.path.join(HERE, "..", "assets", "mobile-primitives"))
-_IMAGE_ASSET_CACHE = {}
+_IMAGE_SNAPSHOT = ContextVar("image_snapshot", default=None)
+
+
+@contextmanager
+def image_asset_session():
+    """Read each resource once per compile; resident compiler requests are independent."""
+    token = _IMAGE_SNAPSHOT.set(({}, {}))
+    try:
+        yield
+    finally:
+        _IMAGE_SNAPSHOT.reset(token)
+
+
+def image_asset_bytes(path):
+    snapshot = _IMAGE_SNAPSHOT.get()
+    if snapshot is None:
+        with open(path, "rb") as f:
+            return f.read()
+    by_path = snapshot[0]
+    key = os.path.abspath(path)
+    if key not in by_path:
+        with open(key, "rb") as f:
+            by_path[key] = f.read()
+    return by_path[key]
+
+
+def has_image_asset_bytes(path):
+    snapshot = _IMAGE_SNAPSHOT.get()
+    return (snapshot is not None and os.path.abspath(path) in snapshot[0]) or os.path.isfile(path)
 
 
 def load_image_asset(path_or_name, base_dir=None):
     """加载 PNG/JPG 图标或手机壳素材（支持内置 app-design-spec 别名、相对路径与绝对路径），返回 {name, path, b64, key}。"""
-    import base64
+    snapshot = _IMAGE_SNAPSHOT.get()
     key_lookup = (str(path_or_name), str(base_dir or ""))
-    if key_lookup in _IMAGE_ASSET_CACHE:
-        return _IMAGE_ASSET_CACHE[key_lookup]
+    if snapshot is not None and key_lookup in snapshot[1]:
+        return snapshot[1][key_lookup]
     cand_paths = []
     s = str(path_or_name or "").strip()
     if os.path.isabs(s):
@@ -476,13 +506,14 @@ def load_image_asset(path_or_name, base_dir=None):
             break
     if not resolved:
         raise FileNotFoundError(f"Image asset not found: {path_or_name} (searched {cand_paths[:4]})")
-    with open(resolved, "rb") as f:
-        data = f.read()
+    data = image_asset_bytes(resolved)
     info = {
         "name": os.path.basename(resolved),
         "path": resolved,
         "b64": base64.b64encode(data).decode("ascii"),
         "key": hashlib.sha1(data).hexdigest(),
+        "sha256": hashlib.sha256(data).hexdigest(),
     }
-    _IMAGE_ASSET_CACHE[key_lookup] = info
+    if snapshot is not None:
+        snapshot[1][key_lookup] = info
     return info

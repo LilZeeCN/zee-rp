@@ -975,30 +975,54 @@ export async function captureOfficialHtmlScreenshot({
   }
 }
 
-async function exportStudioHtmlForVerify({ rpPath, sourcePath, tempStageDir }) {
-  const { importToStudioDocument } = await import('../studio/document.mjs');
-  const { exportStudioDocumentToCode } = await import('../studio/export-code.mjs');
-  let docInput = sourcePath || rpPath;
-  if (rpPath) {
+const verifyFileHash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+function portablePreviewInput({ rpPath, rpHash, sourcePath, baselinePath }) {
+  if (!rpPath) return { path: sourcePath, kind: 'explicit-source' };
+  const sidecar = baselinePath ?? `${rpPath}.baseline.json`;
+  assertNotProtected(sidecar);
+  let base;
+  try { base = JSON.parse(readFileSync(sidecar, 'utf8')); } catch { /* No reliable companion. */ }
+  if (base?.rpSha256 === rpHash) {
+    const sameBytes = (path, expected) => {
+      if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) return false;
+      assertNotProtected(path);
+      try { return verifyFileHash(path) === expected; } catch { return false; }
+    };
     const studioDocFile = `${rpPath}.source/studio-document.json`;
-    if (existsSync(studioDocFile)) {
-      docInput = studioDocFile;
-    } else if (!sourcePath) {
-      const stemRp1 = rpPath.replace(/\.rp$/i, '.rp1');
-      if (existsSync(stemRp1)) {
-        docInput = stemRp1;
-      } else if (existsSync(`${rpPath}.baseline.json`)) {
-        try {
-          const base = JSON.parse(readFileSync(`${rpPath}.baseline.json`, 'utf8'));
-          if (base?.sourcePath && existsSync(base.sourcePath)) docInput = base.sourcePath;
-        } catch {}
+    if (sameBytes(studioDocFile, base.studioOrigin?.sha256)) {
+      return { path: studioDocFile, kind: 'matching-studio-snapshot', hash: base.studioOrigin.sha256 };
+    }
+    const candidates = sourcePath ? [sourcePath] : [rpPath.replace(/\.rp$/i, '.rp1'), base.sourcePath];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate !== rpPath && sameBytes(candidate, base.sourceSha256)) {
+        return { path: candidate, kind: 'matching-companion', hash: base.sourceSha256 };
       }
     }
   }
-  const doc = importToStudioDocument(docInput, { projectDir: tempStageDir });
-  const htmlDir = join(tempStageDir, 'studio-html');
-  await exportStudioDocumentToCode(doc, { outDir: htmlDir, registerExport: false });
-  return { htmlDir, doc };
+  // An editable native patch keeps the old source/map as a merge base. It is
+  // not the file under test. Import the current binary instead of reporting
+  // a passing browser step against its old source, even if source was supplied.
+  return { path: rpPath, kind: 'current-rp-import', hash: rpHash };
+}
+
+async function exportStudioHtmlForVerify({ rpPath, rpHash, sourcePath, baselinePath, tempStageDir }) {
+  const { importToStudioDocument } = await import('../studio/document.mjs');
+  const { exportStudioDocumentToCode } = await import('../studio/export-code.mjs');
+  try {
+    const docInput = portablePreviewInput({ rpPath, rpHash, sourcePath, baselinePath });
+    const watchedHash = docInput.hash ?? verifyFileHash(docInput.path);
+    const doc = importToStudioDocument(docInput.path, { projectDir: tempStageDir });
+    const htmlDir = join(tempStageDir, 'studio-html');
+    await exportStudioDocumentToCode(doc, { outDir: htmlDir, registerExport: false });
+    if (verifyFileHash(docInput.path) !== watchedHash || (rpPath && verifyFileHash(rpPath) !== rpHash)) {
+      throw Object.assign(new Error('离线预览准备期间输入发生变化，请重新验收。'), { code: 'E_CONCURRENT_MODIFICATION' });
+    }
+    return { htmlDir, kind: docInput.kind };
+  } catch (error) {
+    rmSync(tempStageDir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 async function officialHtmlCachePath(workDir, rp, rpHash, baseline) {
@@ -1120,6 +1144,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
   let officialHtmlExported = false;
   let interactionCompilation;
   let studioHtmlExported = false;
+  let previewInput = null;
   let engineFallbackReason = null;
   const cacheStats = { officialHtmlHit: false, cachedStepCount: 0, reexecutedStepCount: 0 };
   const verifyStarted = performance.now();
@@ -1178,9 +1203,10 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
   if (!activeHtmlDir) {
     tempStageDir = mkdtempSync(join(tmpdir(), 'zee-verify-'));
     if (engine === 'studio-html') {
-      const studioExp = await exportStudioHtmlForVerify({ rpPath, sourcePath, tempStageDir });
+      const studioExp = await exportStudioHtmlForVerify({ rpPath, rpHash, sourcePath, baselinePath, tempStageDir });
       activeHtmlDir = studioExp.htmlDir;
       studioHtmlExported = true;
+      previewInput = studioExp.kind;
       activeEngine = 'studio-html';
     } else {
       const exportedHtml = join(tempStageDir, 'html');
@@ -1222,9 +1248,10 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
         };
       } else {
         engineFallbackReason = exp.diagnostics?.[0]?.message || '本机 Axure 官方 HTML 导出不可用，已自动切换 Studio 离线 HTML 引擎';
-        const studioExp = await exportStudioHtmlForVerify({ rpPath, sourcePath, tempStageDir });
+        const studioExp = await exportStudioHtmlForVerify({ rpPath, rpHash, sourcePath, baselinePath, tempStageDir });
         activeHtmlDir = studioExp.htmlDir;
         studioHtmlExported = true;
+        previewInput = studioExp.kind;
         activeEngine = 'studio-html';
       }
     }
@@ -1275,6 +1302,10 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
     engine: activeEngine,
     frame: frameMode,
     evidence: activeEngine === 'official' ? 'axure-official-html-cdp' : 'studio-html-cdp',
+    ...(activeEngine === 'studio-html' ? { previewInput: previewInput ?? 'provided-html' } : {}),
+    ...(previewInput === 'current-rp-import' ? { previewLimitations: [
+      '离线 HTML 来自当前 .rp 的解析。部分原生控件、图像或行为可能无法还原；不是 Axure 官方预览或视觉等价证明。',
+    ] } : {}),
     ...(activeEngine === 'official' ? {
       officialHtmlSource: officialHtmlExported ? 'exported' : 'provided',
       officialHtmlReady: true,

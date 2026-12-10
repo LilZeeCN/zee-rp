@@ -7,7 +7,7 @@ import shutil
 import tempfile
 
 import PIL
-from .fonts import FONT_PATHS, FALLBACK_FONT_PATHS
+from .fonts import ASSETS_SPEC_DIR, FONT_PATHS, FALLBACK_FONT_PATHS, image_asset_bytes, load_image_asset
 
 
 def fingerprint():
@@ -18,6 +18,14 @@ def fingerprint():
     digest = hashlib.sha256(PIL.__version__.encode())
     for path in inputs:
         digest.update(path.read_bytes())
+    # Device shells can use the bundled manifest and raster slices implicitly.
+    # The .spec also carries absolute asset paths; don't reuse those across installs.
+    assets = Path(ASSETS_SPEC_DIR)
+    digest.update(str(assets).encode())
+    for path in sorted(assets.rglob("*")):
+        if path.is_file():
+            digest.update(str(path.relative_to(assets)).encode())
+            digest.update(hashlib.sha256(image_asset_bytes(path)).digest())
     for name in (*FONT_PATHS, *FALLBACK_FONT_PATHS):
         try:
             info = os.stat(name)
@@ -27,18 +35,39 @@ def fingerprint():
     return digest.hexdigest()
 
 
-def has_external_assets(node):
-    if isinstance(node, list):
-        return any(has_external_assets(item) for item in node)
-    if not isinstance(node, dict):
-        return False
-    if node.get("type") == "image" or any(key in node for key in ("src", "image", "file", "leftIcon")):
-        return True
-    return any(has_external_assets(value) for value in node.values())
+def image_dependencies(root, base_dir):
+    """Hash exactly the ordinary lowered image sources, including in panel/row trees.
+
+    Return None for dependencies this index does not understand. Compilation
+    then runs uncached and still emits its normal errors/diagnostics.
+    """
+    result = {}
+
+    def visit(node):
+        if isinstance(node, list):
+            return all(visit(child) for child in node)
+        if not isinstance(node, dict):
+            return True
+        if node.get("type") == "image":
+            ref = node.get("src") or node.get("image") or node.get("file")
+            if not isinstance(ref, str) or not ref.strip():
+                return False
+            try:
+                if ref not in result:
+                    image = load_image_asset(ref, base_dir=base_dir)
+                    result[ref] = (ref, image["path"], image["sha256"])
+            except OSError:
+                return False
+        elif any(key in node for key in ("src", "image", "file", "leftIcon")):
+            return False
+        # Only visit typed layout branches, never arbitrary data records.
+        return all(visit(node.get(key)) for key in ("children", "states", "root", "tree", "template"))
+
+    return [result[key] for key in sorted(result)] if visit(root) else None
 
 
-def page_key(context, page, slug, name):
-    data = json.dumps([context, page, slug, name], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+def page_key(context, page, slug, name, dependencies):
+    data = json.dumps([context, page, slug, name, dependencies], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode()).hexdigest()
 
 

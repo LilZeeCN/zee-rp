@@ -69,8 +69,10 @@ page #notes name="手记" device=iphone-17-pro
 | **Studio** | 和 AI 共用设计文档、事务、原子 `fix_plan(apply:true)` 自愈与撤销历史 |
 | **Axure** | 打开原生 `.rp`，或反编译已有 `.rp` 进 Studio，再 `studio_export(format:"rp1")` 导出源码 |
 | **二进制工程链** | `diff-rp`（GUID 对齐对比）、`repair-rp`（损坏抢救）、`downgrade-rp`（RP11→RP9 降级）、`build-library`（`.rplib` 编译）、[在线工作台](https://lilzeecn.github.io/zee-rp/)（[离线单文件版](tools/rp-inspector/index.html)）、[格式不变量测试](test/rp-format-invariants-check.mjs) 与 `native-check --compile` |
-| **浏览器** | 运行拖拽/滑动/定时切态预览；免装 Axure 即可用 `verify_prototype(engine:"studio-html")` 真机验收 |
+| **浏览器** | 运行拖拽/滑动/定时切态预览；免装 Axure 即可用 `verify_prototype(engine:"studio-html")` 在 Chromium 验证离线行为 |
 | **网页 / 截图** | 直接传本地 `.html` 或 `http(s)://` URL 给 `studio_open_project` / `generate_prototype`，一步提取排版与表单进画布 |
+
+离线验证会报告预览来源。原生文件修改后，使用当前 `.rp` 导入预览，不使用旧源码来证明改稿通过。离线预览不等于 Axure 官方预览，部分图片、原生控件或行为可能无法还原。
 
 [函数真源](scripts/rplang/functions.json)　↗　[40 秒流程动画](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
 

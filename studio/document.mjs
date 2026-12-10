@@ -808,20 +808,12 @@ export function importToStudioDocument(sourcePathOrObject, { projectDir = null, 
       const altCandidate = resolve(resolvedBaseDir, '..', src);
       if (existsSync(altCandidate)) absCandidate = altCandidate;
     }
-    const relName = `assets/${basename(src)}`;
     if (existsSync(absCandidate)) {
       assertNotProtected(absCandidate);
       const buf = readFileSync(absCandidate);
       const dims = readImageDimensions(buf);
       const fileSha = sha256(buf);
-      if (projectDir) {
-        const assetsDir = join(projectDir, 'assets');
-        mkdirSync(assetsDir, { recursive: true });
-        const targetFile = join(projectDir, relName);
-        if (!existsSync(targetFile)) {
-          copyFileSync(absCandidate, targetFile);
-        }
-      }
+      const relName = storeStudioImage(src, buf, fileSha, assetsManifest, projectDir);
       node.src = relName;
       assetsManifest[relName] = {
         relativePath: relName,
@@ -969,6 +961,23 @@ export function importToStudioDocument(sourcePathOrObject, { projectDir = null, 
   return normalizeStudioDocument(doc);
 }
 
+function storeStudioImage(src, bytes, digest, manifest, projectDir) {
+  const extension = extname(src);
+  const hashed = `assets/${digest}${/^\.[a-z0-9]{1,10}$/i.test(extension) ? extension : ''}`;
+  if (projectDir) mkdirSync(join(projectDir, 'assets'), { recursive: true });
+  for (const relName of new Set([`assets/${basename(src)}`, hashed])) {
+    const existing = manifest[relName]?.sha256;
+    if (existing && existing !== digest) continue;
+    if (!projectDir) return relName;
+    const path = join(projectDir, relName);
+    assertNotProtected(path);
+    try { writeFileSync(path, bytes, { flag: 'wx' }); return relName; }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    if (sha256(readFileSync(path)) === digest) return relName;
+  }
+  throw Object.assign(new Error('无法无覆盖地保存 Studio 图片。'), { code: 'E_ASSET_COLLISION' });
+}
+
 export function localizeAssets(doc, baseDir, projectDir) {
   if (!projectDir) return;
   const assetsDir = join(projectDir, 'assets');
@@ -978,23 +987,23 @@ export function localizeAssets(doc, baseDir, projectDir) {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'image' && node.src) {
       const src = String(node.src);
-      const relName = `assets/${basename(src)}`;
       const cand1 = join(projectDir, src);
       const cand2 = isAbsolute(src) ? src : resolve(baseDir, src);
-      const found = existsSync(cand1) ? cand1 : existsSync(cand2) ? cand2 : null;
+      // When importing a snapshot into another directory, its supplied asset
+      // is authoritative over an unrelated same-name file already there.
+      const found = existsSync(cand2) ? cand2 : existsSync(cand1) ? cand1 : null;
       if (found) {
-        const target = join(projectDir, relName);
-        if (resolve(found) !== resolve(target) && !existsSync(target)) {
-          copyFileSync(found, target);
-        }
-        const buf = readFileSync(target);
+        assertNotProtected(found);
+        const buf = readFileSync(found);
         const dims = readImageDimensions(buf);
+        const fileSha = sha256(buf);
+        const relName = storeStudioImage(src, buf, fileSha, doc.assetsManifest, projectDir);
         node.src = relName;
         doc.assetsManifest[relName] = {
           ...doc.assetsManifest[src],
           relativePath: relName,
           originalSrc: src,
-          sha256: sha256(buf),
+          sha256: fileSha,
           bytes: buf.length,
           width: dims.width,
           height: dims.height,
