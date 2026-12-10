@@ -5,6 +5,7 @@
 //   C. 核心层(core)不得反向依赖命令层/服务层/特性层(figcraft L0-L6 方向约束的 JS 落地)
 //   D. scripts/mcp-tools.mjs 对 studio 的引用面冻结在 mcp-contract（发现）、mcp-adapter（执行）与 schema-validation（校验）
 //   E. web/src/** 必须保持外部 CDP/截图全局契约 window.__STUDIO_*
+//   F. scripts/proto_engine/*.py 与 scripts/rplang/*.py 内部相对依赖必须为严格无环 DAG
 // 违例即非零退出;新增分层约束先改本文件并说明理由,再进 CI。
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { builtinModules } from 'node:module';
@@ -206,9 +207,48 @@ if (existsSync(webSrcDir)) {
   }
 }
 
+// ---- F. Python 编译链包内相对导入严格无环 DAG (proto_engine & rplang) ----
+let pyModuleCount = 0;
+for (const pkgRel of ['scripts/proto_engine', 'scripts/rplang']) {
+  const pkgDir = join(ROOT, pkgRel);
+  if (!existsSync(pkgDir)) continue;
+  const pyFiles = readdirSync(pkgDir).filter(f => f.endsWith('.py') && f !== '__init__.py').sort();
+  const modSet = new Set(pyFiles.map(f => f.slice(0, -3)));
+  pyModuleCount += modSet.size;
+  const pyGraph = new Map();
+  for (const f of pyFiles) {
+    const mod = f.slice(0, -3);
+    const src = readFileSync(join(pkgDir, f), 'utf8');
+    const deps = new Set();
+    for (const m of src.matchAll(/^\s*from\s+\.([A-Za-z_][A-Za-z0-9_]*)\s+import\b/gm)) {
+      if (modSet.has(m[1])) deps.add(m[1]);
+    }
+    for (const m of src.matchAll(/^\s*from\s+\.\s+import\s+([^\n#]+)/gm)) {
+      for (const part of m[1].split(',')) {
+        const name = part.trim().split(/\s+as\s+/)[0].trim();
+        if (modSet.has(name)) deps.add(name);
+      }
+    }
+    pyGraph.set(mod, deps);
+  }
+  const pyColor = new Map();
+  function pyDfs(u, stack) {
+    pyColor.set(u, 1);
+    for (const v of pyGraph.get(u) || []) {
+      if ((pyColor.get(v) ?? 0) === 1) {
+        violations.push(`F Python 包内循环依赖 (${pkgRel}): ${u} -> ${v} (栈: ${[...stack, u].join(' -> ')})`);
+      } else if ((pyColor.get(v) ?? 0) === 0) {
+        pyDfs(v, [...stack, u]);
+      }
+    }
+    pyColor.set(u, 2);
+  }
+  for (const mod of modSet) if ((pyColor.get(mod) ?? 0) === 0) pyDfs(mod, []);
+}
+
 if (violations.length) {
   console.error(`check-layers: ${violations.length} 处违例`);
   for (const v of violations) console.error('  ' + v);
   process.exit(1);
 }
-console.log(`check-layers: OK(${studioFiles.length} 个 studio 模块,静态图无环,延迟环在白名单内,web 无 Node 依赖,核心层方向正确,scripts 引用面冻结,截图契约完整)`);
+console.log(`check-layers: OK(${studioFiles.length} 个 studio 模块,静态图无环,延迟环在白名单内,web 无 Node 依赖,核心层方向正确,scripts 引用面冻结,截图契约完整,${pyModuleCount} 个 Python 编译链模块无环)`);

@@ -1,5 +1,5 @@
 import { resolveDocumentScene } from './scene-resolver.mjs';
-import { evaluatePrototypeExpression, executePrototypeInteraction, refreshRp1Bindings } from './prototype-runtime.mjs';
+import { evaluatePrototypeExpression, executePrototypeInteraction, isDynamicValueExpr, refreshRp1Bindings } from './prototype-runtime.mjs';
 import { repeaterDatasetName, repeaterInlineRows } from './repeater-view.mjs';
 import { lintDocumentInteractions } from './interaction-lint.mjs';
 
@@ -102,9 +102,12 @@ export class StudioRuntimeSession {
       this.visibility[scopedId] = false;
     }
     if (node.type === 'input') {
-      const raw = node.value !== undefined ? String(node.value) : '';
-      const val = Number.isInteger(node.maxLength) && node.maxLength >= 0 ? raw.slice(0, node.maxLength) : raw;
-      this.inputs[scopedId] = val;
+      const raw = node.value !== undefined ? node.value : '';
+      if (!isDynamicValueExpr(raw)) {
+        const str = String(raw);
+        const val = Number.isInteger(node.maxLength) && node.maxLength >= 0 ? str.slice(0, node.maxLength) : str;
+        this.inputs[scopedId] = val;
+      }
     }
     if (node.type === 'checkbox' || node.type === 'radio') {
       this.checked[scopedId] = Boolean(node.checked ?? node.selected);
@@ -273,11 +276,16 @@ export class StudioRuntimeSession {
       const opts = Array.isArray(node.options) ? node.options : [];
       return String(opts[node.selectedIndex ?? 0] ?? '');
     }
-    const raw = node.text ?? node.value ?? '';
-    if (typeof raw === 'object' || typeof raw === 'string' && (raw.startsWith('=') || raw.startsWith('\\='))) {
-      return String(this.evaluateExpression(raw, { pageId: entry.pageId, scopePrefix: entry.scopePrefix }) ?? '');
+    const raw = node.type === 'input'
+      ? (isDynamicValueExpr(node.rawText) ? node.rawText : (node.value !== undefined && node.value !== '' ? node.value : (node.rawText ?? node.text ?? '')))
+      : (node.text ?? node.value ?? '');
+    let out = isDynamicValueExpr(raw)
+      ? String(this.evaluateExpression(raw, { pageId: entry.pageId, scopePrefix: entry.scopePrefix }) ?? '')
+      : String(raw);
+    if (node.type === 'input' && Number.isInteger(node.maxLength) && node.maxLength >= 0) {
+      out = out.slice(0, node.maxLength);
     }
-    return String(raw);
+    return out;
   }
 
   getWidgetState(widgetId, prop, { pageId = this.currentPageId, scopePrefix = this.interactionScope } = {}) {

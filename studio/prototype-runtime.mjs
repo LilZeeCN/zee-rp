@@ -15,6 +15,12 @@ export function readComputedWidgetStyle(el, { shape = el, textNode = el, svg = n
   };
 }
 
+export function isDynamicValueExpr(raw) {
+  if (raw !== null && typeof raw === 'object') return true;
+  if (typeof raw !== 'string') return false;
+  return raw.startsWith('\\=') || (raw.startsWith('=') && !raw.startsWith('==') && /^[A-Za-z0-9_$@!('"+-]/.test(raw.slice(1).trim()));
+}
+
 export function evaluatePrototypeExpression(expression, { variables, getWidgetText, getWidgetState, resolveDatasetPath, itemRow = null, getWidgetRect = null }) {
   if (expression == null) return '';
   if (typeof expression === 'number' || typeof expression === 'boolean') return expression;

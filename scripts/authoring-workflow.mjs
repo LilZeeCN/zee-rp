@@ -267,7 +267,7 @@ export function recipeCatalog({ recipe, capability, includeSource = false } = {}
     '复杂交互可通过 program 编写条件、循环及可复用过程，先查看 native-calculator 范例',
     '调用 generate_prototype 一次生成并直接查看 contactSheet / statesSheet 拼图',
     '使用 revise_prototype 按逻辑 ID 改属性或增删改节点（支持直接传 .rp1 片段）',
-    '需要官方 HTML 时，把生成结果的 output 作为 export_prototype.rp；用真实浏览器验收交互'], guide: join(ROOT, 'references/rp-language.md') };
+    '需要官方 HTML 时，把生成结果的 output 作为 export_prototype.rp；用真实浏览器验收交互'], guide: existsSync(join(ROOT, 'references/rp-language.md')) ? join(ROOT, 'references/rp-language.md') : join(ROOT, 'references/rp-language.schema.json') };
 }
 
 export function runWorkflow(command, source, extra = {}) {
@@ -293,7 +293,9 @@ export function runtimeInfo(toolList) {
   const compilerKeys = ['scripts/rp_language.py', 'scripts/rp_dsl.py', 'scripts/proto.py', 'scripts/rp_workflow.py', 'scripts/mcp-tools.mjs', 'scripts/authoring-workflow.mjs'];
   const compilerHashes = Object.fromEntries(compilerKeys.filter(k => disk[k] || loadedFiles[k]).map(k => [k, { loaded: loadedFiles[k] ?? null, disk: disk[k] ?? null }]));
   return { status: 'completed', name: 'zee-rp', version: packageVersion, root: ROOT, pid: process.pid, startedAt,
-    capabilitiesMatrixPath: join(ROOT, 'references', 'versioned-capabilities.md'),
+    capabilitiesMatrixPath: existsSync(join(ROOT, 'references', 'versioned-capabilities.md'))
+      ? join(ROOT, 'references', 'versioned-capabilities.md')
+      : join(ROOT, 'scripts', 'rplang', 'functions.json'),
     languageFeatureVersion: packageVersion,
     quickstart: {
       capabilitiesCall: { tool: 'diagnose_prototype', arguments: { mode: 'capabilities', topic: 'summary' } },

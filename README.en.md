@@ -56,7 +56,7 @@ page #notes name="Journal" device=iphone-17-pro
 
 Grow a page into a complete flow, revise with `revise_prototype`, and merge supported native edits back into source.
 
-[RP/1 reference](references/rp-language.md)　↗　[Examples](examples/authoring/mobile-cards.rp1)
+[RP/1 Schema](references/rp-language.schema.json)　↗　[Examples](examples/authoring/mobile-cards.rp1)
 
 <br>
 
@@ -68,11 +68,11 @@ Generate a native **`.rp`** and continue editing supported text, controls and la
 | :--- | :--- |
 | **Studio** | A shared design document, transactions, atomic `fix_plan(apply:true)` healing and undo history |
 | **Axure** | Open native `.rp`, decompile existing `.rp` into Studio, or export back to `.rp1` via `studio_export(format:"rp1")` |
-| **Binary Toolchain** | `diff-rp` (GUID semantic diff), `repair-rp` (corrupt salvage), `downgrade-rp` (RP11→RP9), `build-library` (`.rplib`), [Live Web Workbench](https://lilzeecn.github.io/zee-rp/) ([offline standalone HTML](tools/rp-inspector/index.html)), [binary format spec](docs/rp-format-spec.md), and `native-check --compile` |
+| **Binary Toolchain** | `diff-rp` (GUID semantic diff), `repair-rp` (corrupt salvage), `downgrade-rp` (RP11→RP9), `build-library` (`.rplib`), [Live Web Workbench](https://lilzeecn.github.io/zee-rp/) ([offline standalone HTML](tools/rp-inspector/index.html)), [format invariant tests](test/rp-format-invariants-check.mjs), and `native-check --compile` |
 | **The browser** | Drag/swipe/timer previews; run cross-platform Chrome verification without Axure via `verify_prototype(engine:"studio-html")` |
 | **HTML / URL / Image** | Pass local `.html`, `http(s)://` URLs or UI screenshots to `studio_open_project` / `generate_prototype` / `generate_from_image` |
 
-[Capabilities](references/capabilities.md)　↗　[Gaps ledger](docs/gaps.md)　↗　[40-second workflow animation](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
+[Function registry](scripts/rplang/functions.json)　↗　[40-second workflow animation](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
 
 <br>
 
@@ -201,7 +201,7 @@ Agents start with `studio_describe({"topic":"workflow"})`. Use `sourcePath` in `
 
 Native generation targets RP9; file tools handle RP9 / RP11 by version. Host evidence mainly covers macOS + Axure RP9. Some effects use embedded raster assets; fonts and previews depend on the host. Fractional-zoom sharpness and very large single boards remain bounded.
 
-Structure, browser behavior and Axure save/reopen are separate checks. [Capabilities](references/capabilities.md) · [Versioned capabilities](references/versioned-capabilities.md)
+Structure, browser behavior and Axure save/reopen are separate checks. [Surface capabilities](scripts/surface-capabilities.json) · [Function registry](scripts/rplang/functions.json)
 
 </details>
 
@@ -209,6 +209,6 @@ Structure, browser behavior and Axure save/reopen are separate checks. [Capabili
 
 ---
 
-[Agent Skill](SKILL.md)　/　[Contributing](CONTRIBUTING.md)　/　[MIT License](LICENSE)
+[MIT License](LICENSE)
 
 <sub>Independently built by LilZee · Unaffiliated with Axure · Third-party photography retains its own credits and licenses</sub>

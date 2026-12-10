@@ -873,6 +873,18 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
       node.text = String(values[textKey] ?? '');
       node._textResolved = true;
       delete node.spans;
+    } else if (!node._textResolved && node.type === 'input' && typeof node.value === 'string' && !node.text) {
+      if (node.value.startsWith('\\=')) {
+        node._authoredText = node.value;
+        node.text = node.value.slice(1);
+        node._textResolved = true;
+      } else if (node.value.startsWith('=') && !node.value.startsWith('==') && /^[A-Za-z0-9_$@!('"+-]/.test(node.value.slice(1).trim())) {
+        node._authoredText = node.value;
+        if (runtimeState?.evaluateText) {
+          node.text = String(runtimeState.evaluateText(node.value, { pageId, scopePrefix: prefix }) ?? '');
+          node._textResolved = true;
+        }
+      }
     } else if (!node._textResolved && typeof node.text === 'string' && node.text.startsWith('\\=')) {
       node._authoredText = node.text;
       node.text = node.text.slice(1);

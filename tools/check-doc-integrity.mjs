@@ -35,6 +35,8 @@ function listMarkdownFiles() {
   return files.sort();
 }
 
+const BACKTICK_PATH_RE = /`((?:docs|references|scripts|studio|test|tools|examples|benchmarks|bin)\/[A-Za-z0-9._/-]+\.(?:md|mjs|py|json|rp1|html|swift))(?:#[^`]*)?`/g;
+
 const mdFiles = listMarkdownFiles();
 for (const rel of mdFiles) {
   const lines = readFileSync(join(ROOT, rel), 'utf8').split(/\r?\n/);
@@ -53,6 +55,13 @@ for (const rel of mdFiles) {
         : posix.normalize(posix.join(posix.dirname(rel), target));
       if (!existsSync(join(ROOT, dest))) {
         violations.push(`${rel}:${i + 1} broken relative link -> ${match[1]} (resolved: ${dest})`);
+      }
+    }
+    for (const match of lines[i].matchAll(BACKTICK_PATH_RE)) {
+      const candidate = match[1];
+      if (candidate.includes('*') || candidate.includes('<') || candidate.includes('..')) continue;
+      if (!existsSync(join(ROOT, candidate))) {
+        violations.push(`${rel}:${i + 1} broken backticked repo path -> ${candidate}`);
       }
     }
   }

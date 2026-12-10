@@ -56,7 +56,7 @@ page #notes name="手记" device=iphone-17-pro
 
 从一个页面到完整流程，`revise_prototype` 继续改稿；已有原生修改也能在支持范围内合并回源码。
 
-[RP/1 手册](references/rp-language.md)　↗　[完整示例](examples/authoring/mobile-cards.rp1)
+[RP/1 Schema](references/rp-language.schema.json)　↗　[完整示例](examples/authoring/mobile-cards.rp1)
 
 <br>
 
@@ -68,11 +68,11 @@ page #notes name="手记" device=iphone-17-pro
 | :--- | :--- |
 | **Studio** | 和 AI 共用设计文档、事务、原子 `fix_plan(apply:true)` 自愈与撤销历史 |
 | **Axure** | 打开原生 `.rp`，或反编译已有 `.rp` 进 Studio，再 `studio_export(format:"rp1")` 导出源码 |
-| **二进制工程链** | `diff-rp`（GUID 对齐对比）、`repair-rp`（损坏抢救）、`downgrade-rp`（RP11→RP9 降级）、`build-library`（`.rplib` 编译）、[在线工作台](https://lilzeecn.github.io/zee-rp/)（[离线单文件版](tools/rp-inspector/index.html)）、[二进制格式规范](docs/rp-format-spec.md) 与 `native-check --compile` |
+| **二进制工程链** | `diff-rp`（GUID 对齐对比）、`repair-rp`（损坏抢救）、`downgrade-rp`（RP11→RP9 降级）、`build-library`（`.rplib` 编译）、[在线工作台](https://lilzeecn.github.io/zee-rp/)（[离线单文件版](tools/rp-inspector/index.html)）、[格式不变量测试](test/rp-format-invariants-check.mjs) 与 `native-check --compile` |
 | **浏览器** | 运行拖拽/滑动/定时切态预览；免装 Axure 即可用 `verify_prototype(engine:"studio-html")` 真机验收 |
 | **网页 / 截图** | 直接传本地 `.html` 或 `http(s)://` URL 给 `studio_open_project` / `generate_prototype`，一步提取排版与表单进画布 |
 
-[能力范围](references/capabilities.md)　↗　[缺口台账](docs/gaps.md)　↗　[40 秒流程动画](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
+[函数真源](scripts/rplang/functions.json)　↗　[40 秒流程动画](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
 
 <br>
 
@@ -205,7 +205,7 @@ Agent 从 `studio_describe({"topic":"workflow"})` 开始。导入已有 RP/1 可
 
 原生生成当前以 RP9 为目标，RP9 / RP11 文件工具按版本处理。宿主证据主要来自 macOS + Axure RP9；部分效果采用嵌入位图，字体和预览可能受宿主影响。任意小数缩放清晰度、单画板海量节点仍有边界。
 
-结构检查、浏览器行为与 Axure 保存重开分别验证。[能力范围](references/capabilities.md) · [版本词表](references/versioned-capabilities.md)
+结构检查、浏览器行为与 Axure 保存重开分别验证。[四端能力表](scripts/surface-capabilities.json) · [函数真源](scripts/rplang/functions.json)
 
 </details>
 
@@ -213,6 +213,6 @@ Agent 从 `studio_describe({"topic":"workflow"})` 开始。导入已有 RP/1 可
 
 ---
 
-[Agent Skill](SKILL.md)　/　[贡献指南](CONTRIBUTING.md)　/　[MIT License](LICENSE)
+[MIT License](LICENSE)
 
 <sub>由 LilZee 独立开发 · 与 Axure 无隶属关系 · 第三方案例照片按各自许可与署名使用</sub>
