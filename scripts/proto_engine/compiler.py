@@ -943,7 +943,7 @@ def _expand_declarative_tree_core(node, prefix="p1"):
             "backdropBlur", "innerGlow", "noise", "gradient", "shadow", "aurora",
             "x", "y", "right", "bottom", "anchor", "colSpan", "rowSpan",
             "spans", "italic", "underline", "strikethrough", "letterSpacing", "fontFamily",
-            "after", "afterGap", "alignX", "z",
+            "after", "afterGap", "alignX", "z", "verticalAlignment", "icon", "iconSize",
         ):
             if k in node and node.get(k) is not None:
                 btn_extra[k] = node.get(k)

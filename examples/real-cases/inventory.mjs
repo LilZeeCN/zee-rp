@@ -1,8 +1,7 @@
-import { act, btn, check, click, doc, event, expect, fallback, fill, geo, hide, input, label, option, page, rect, select, set, show, text, type, updateText, when } from './authoring.mjs';
+import { act, btn, check, click, doc, event, expect, fallback, fill, geo, input, label, option, page, rect, select, set, text, type, updateText, when, icon, ink, font, size, radius } from './authoring.mjs';
 
-const dark = '#183E3A', mint = '#EBF4F0', muted = '#51676A', line = '#E1E9E7', paper = '#F3F6F5', red = '#9C2D38';
-const plain = { fill: '#F4F7F6', stroke: '#F4F7F6', color: dark };
-const danger = { fill: '#A23740', stroke: '#A23740', color: '#FFFFFF' };
+const plain = {tone:'plain'};
+const danger = {tone:'danger'};
 const ctl = (name, x, y, w, actions) => ({ type:'checkbox', id:name, text:'', ...geo(x,y,w,28), on:{click:event(actions)} });
 const categories = ['电子产品','家居用品','食品','文具'];
 const products = [
@@ -67,68 +66,92 @@ const openForm = (mode, name, category, qty) => [
 const form = node => ({...node, hidden:true});
 const heading = (id, title, x, y, w, h, fontSize, props = {}) => label(id,title,x,y,w,h,{fontSize,fontWeight:700,...props});
 
-export function inventory({draft = false} = {}) {
-  const row = rect('row',0,0,1088,62,'#FFFFFF',{children:[
-    ctl('picked',22,17,29,rowPick), heading('product','=item.title',67,4,315,36,14,{wrap:true}),
-    label('sku','=concat("SKU · ", item.id)',67,41,210,18,{fontSize:11,color:muted}),
-    label('category','=item.category',410,14,180,34,{color:muted}),
-    heading('quantity','=text(item.qty)',640,14,62,34,15),
-    label('out','',702,19,56,24,{color:red,align:'center',fontSize:12,fontWeight:700}),
-    btn('edit','编辑',830,13,77,36,[set('activeId','=item.id'),...openForm('edit','=item.title','=item.category','=text(item.qty)')],plain),
-    btn('remove','删除',920,13,77,36,[set('activeId','=item.id'),updateText('confirmTitle','删除这件商品？'),updateText('confirmDetail','=concat("将从目录移除：", item.title)'),...modal('single')],{...plain,color:red}),
-    rect('rowRule',0,61,1088,1,line),
+export function inventory() {
+  const row = rect('row',0,0,1088,size('row'),ink('surface'),{children:[
+    ctl('picked',20,29,24,rowPick),
+    heading('product','=item.title',68,5,350,39,font('body'),{wrap:true,lineHeight:19,verticalAlignment:'bottom'}),
+    label('sku','=concat("SKU · ", item.id)',68,46,350,18,{fontSize:font('caption'),color:ink('muted'),verticalAlignment:'top'}),
+    label('category','=item.category',448,0,171,size('row'),{color:ink('muted')}),
+    heading('quantity','=text(item.qty)',632,0,68,size('row'),16,{align:'right',styles:{selected:{color:ink('danger')}}}),
+    label('outPill','',705,23,67,24,{fill:ink('surface'),radius:12,styles:{selected:{fill:ink('dangerTint')}}}),
+    label('outDot','',713,32,6,6,{fill:ink('surface'),radius:3,styles:{selected:{fill:ink('danger')}}}),
+    label('out','',724,23,47,24,{color:ink('danger'),fontSize:12,fontWeight:600}),
+    btn('edit','编辑',850,15,64,40,[set('activeId','=item.id'),...openForm('edit','=item.title','=item.category','=text(item.qty)')],plain),
+    btn('remove','删除',927,15,64,40,[set('activeId','=item.id'),updateText('confirmTitle','删除这件商品？'),
+      updateText('confirmDetail','=concat("将从目录移除：", item.title)'),...modal('single')],danger),
+    rect('rowRule',0,69,1088,1,ink('line')),
   ]});
-  delete row.x; delete row.y;
-  const rep = {type:'repeater',id:'products',...geo(40,322,1088,372),rowHeight:62,dataset:'stock',key:'id',template:row,
-    on:{ itemload:[check('picked', '=item.picked'),{cases:[when('=item.qty == 0',[updateText('out','缺货')]),fallback(updateText('out',''))]}] }};
-  const p = page('inventory','商品管理',1168,800,[
-    rect('top',0,0,1168,64,dark), label('brand','方仓  /  库存工作台',40,0,390,64,{color:'#FFFFFF',fontSize:20,fontWeight:700}),
-    label('account','库存运营  ·  商品目录',899,0,229,64,{color:'#CFE2DA',align:'right'}),
-    label('crumb','商品目录  /  日常运营',40,84,320,26,{fontSize:12,color:muted}),
-    heading('title','商品管理',40,113,400,46,34),
-    label('desc','录入和维护商品基础信息，按名称定位商品并核对库存。',40,164,650,26,{color:muted}),
-    label('inventoryCount','=concat("目录商品  ", var.totalCount, " 件")',948,124,180,36,{align:'center',fill:mint,radius:18,color:dark,fontWeight:700}),
-    rect('tableSurface',40,216,1088,481,'#FFFFFF',{radius:14}),
-    input('search','请输入商品名称',56,233,273,42),
-    btn('query','查询',339,233,76,42,[set('keyword','=trim(@search)'),...resetPicks,repo('filter',{where:visible,name:'name'}),banner('搜索条件已应用。')],plain),
-    btn('create','＋  新建',872,233,105,42,openForm('new','','电子产品',''),{fill:dark,stroke:dark}),
-    btn('bulk','批量删除',988,233,124,42,[updateText('confirmTitle','=concat("删除 ", var.selectedCount, " 件商品？")'),updateText('confirmDetail','仅移除本次勾选的商品。删除后无法恢复。'),...modal('bulk')],{...plain,color:red,disabled:true,styles:{disabled:{fill:'#EDF1EF',color:'#899694',stroke:'#E2E9E6'}}}),
-    rect('header',40,281,1088,41,mint),
-    ctl('all',62,288,28,headerPick), label('nameHeader','商品名称',107,282,270,40,{color:dark,fontWeight:700}),
-    label('categoryHeader','分类',450,282,180,40,{color:dark,fontWeight:700}),
-    label('qtyHeader','库存数量',680,282,140,40,{color:dark,fontWeight:700}),
-    label('actionHeader','操作',870,282,130,40,{color:dark,fontWeight:700}),
+  delete row.x;
+  delete row.y;
+  const rep = {type:'repeater',id:'products',...geo(0,103,1088,420),rowHeight:size('row'),dataset:'stock',key:'id',template:row,
+    on:{itemload:[check('picked','=item.picked'),
+      ...['quantity','outPill','outDot'].map(target=>act('set-selected',target,{selected:'=item.qty == 0'})),
+      {cases:[
+      when('=item.qty == 0',[updateText('out','缺货')]),
+      fallback(updateText('out','')),
+    ]}]}};
+  const masthead = [
+    rect('mastheadSurface',0,0,1168,64,ink('surface')),rect('mastheadRule',0,63,1168,1,ink('line')),
+    rect('brandMark',40,15,34,34,ink('tint'),{radius:8}),icon('inventoryLogo','box',47,22,20,{color:ink('accent')}),
+    heading('brand','方仓',85,0,59,64,20),rect('logoRule',163,23,1,18,ink('line')),
+    label('crumb','库存　/　商品目录',182,0,270,64,{color:ink('muted')}),
+    icon('accountIcon','user',1002,22,20,{color:ink('muted')}),
+    label('account','库存运营',1030,0,98,64,{color:ink('muted')}),
+  ];
+  const overview = [
+    heading('title','商品管理',0,0,470,47,font('title')),
+    label('desc','录入、查询并维护商品库存。',0,47,600,28,{color:ink('muted')}),
+    label('inventoryCount','=concat("目录商品  ", var.totalCount, " 件")',897,13,190,30,{align:'right',color:ink('muted')}),
+  ];
+  const catalog = [
+    rect('tableSurface',0,0,1088,523,ink('surface'),{stroke:ink('line'),radius:radius('card')}),
+    input('search','请输入商品名称',16,13,294,size('control'),{textPaddingX:38}),
+    icon('inventorySearchIcon','search',25,21,22,{color:ink('muted')}),
+    btn('query','查询',320,13,72,size('control'),[set('keyword','=trim(@search)'),...resetPicks,
+      repo('filter',{where:visible,name:'name'}),banner('搜索条件已应用。')],{tone:'secondary'}),
+    btn('create','新建商品',820,13,112,size('control'),openForm('new','','电子产品',''),{icon:'plus'}),
+    btn('bulk','批量删除',944,13,127,size('control'),[updateText('confirmTitle','=concat("删除 ", var.selectedCount, " 件商品？")'),
+      updateText('confirmDetail','仅移除本次勾选的商品。删除后无法恢复。'),...modal('bulk')],
+      {tone:'secondary',color:ink('danger'),disabled:true,styles:{disabled:{fill:ink('subtle'),color:ink('faint'),stroke:ink('line')}}}),
+    rect('header',0,62,1088,41,ink('subtle')),rect('headerRule',0,102,1088,1,ink('line')),
+    ctl('all',20,77,24,headerPick),
+    ...[['nameHeader','商品名称',68,350],['categoryHeader','分类',448,171],['qtyHeader','库存数量',662,130],
+        ['actionHeader','操作',850,180]].map(([id,copy,x,w])=>label(id,copy,x,62,w,41,{color:ink('muted'),fontWeight:600})),
     rep,
-    {...heading('emptyTitle','没有符合条件的商品',390,402,388,42,20,{align:'center'}),when:'=var.visibleCount == 0'},
-    {...label('emptyHint','试试更短的关键词，或清空搜索框后重新查询。',320,449,528,28,{align:'center',color:muted}),when:'=var.visibleCount == 0'},
-    label('counts','=concat("显示 ", var.visibleCount, " 件  ·  已选 ", var.selectedCount, " 件")',40,712,360,32,{color:muted}),
-    label('activity','',600,712,528,32,{color:dark,align:'right'}),
-    { ...label('selectionSync','',0,0,1,1), hidden:true, on:{click:event(syncSelection)} },
-    { ...btn('shade','',0,0,1168,800,modal(''),{fill:'#101F22',stroke:'#101F22',opacity:0.56,radius:0,z:20}),hidden:true },
-    form(rect('sheet',364,158,440,472,'#FFFFFF',{ radius:18, z:21 })),
-    form(heading('dialogTitle','新增商品',392,182,284,42,25,{z:22})),
-    form(btn('close','×',739,183,37,37,modal(''),{...plain,z:22})),
-    form(label('formSub','请填写基础信息，提交后立即更新目录。',392,230,380,28,{color:muted,z:22})),
-    form(label('nameLabel','商品名称',392,273,385,24,{fontWeight:600,z:22})),
-    form(input('productName','如：无线静音鼠标',392,302,384,40,{maxLength:48,z:22,styles:{focused:{stroke:dark}}})),
-    form(label('catLabel','商品分类',392,355,184,24,{fontWeight:600,z:22})),
-    form(select('productCategory',categories,392,384,384,40,{z:22,disabled:true,
-      fill:'#F4F7F6',stroke:'#BDCDCA',radius:8,fontSize:14,color:dark,fontFamily:'PingFang SC',
-      styles:{focused:{stroke:dark,strokeWidth:2},disabled:{fill:'#EDF1EF',color:'#899694'}}})),
-    form(label('qtyLabel','库存数量',392,437,184,24,{fontWeight:600,z:22})),
-    form(input('stockQty','请输入库存件数',392,466,384,40,{maxLength:8,z:22,styles:{focused:{stroke:dark}}})),
-    form(label('formError','',392,510,384,25,{color:red,z:22,fontSize:13})),
-    form(btn('cancel','取消',584,556,88,42,modal(''),{...plain,z:22})),
-    form(btn('save','确定',682,556,94,42,save,{...({fill:dark,stroke:dark}),z:22})),
-    form(rect('confirmCard',364,42,440,208,'#FFFFFF',{ radius:18,z:21 }),'bulk'),
-    form(heading('confirmTitle',draft ? '确认删除' : '=concat("删除 ", var.selectedCount, " 件商品？")',392,61,384,42,24,{z:22}),'bulk'),
-    form(label('confirmDetail',draft ? '此操作不可恢复。' : '仅移除本次勾选的商品。删除后无法恢复。',392,112,384,32,{color:muted,z:22}),'bulk'),
-    form(btn('cancelBulk','保留商品',553,180,104,42,modal(''),{...plain,z:22}),'bulk'),
-    form(btn('confirmBulk','确认删除',669,180,107,42,[
+    {...heading('emptyTitle','没有符合条件的商品',350,200,388,42,20,{align:'center'}),when:'=var.visibleCount == 0'},
+    {...label('emptyHint','试试更短的关键词，或清空搜索框后重新查询。',280,247,528,28,{align:'center',color:ink('muted')}),when:'=var.visibleCount == 0'},
+  ];
+  const footer = [
+    label('counts','=concat("显示 ", var.visibleCount, " 件  ·  已选 ", var.selectedCount, " 件")',0,0,500,34,{color:ink('muted')}),
+    label('activity','',560,0,528,34,{color:ink('muted'),align:'right'}),
+  ];
+  const dialogs = [
+    {...label('selectionSync','',0,0,1,1),hidden:true,on:{click:event(syncSelection)}},
+    {...btn('shade','',0,0,1168,800,modal(''),{fill:ink('shade'),opacity:0.44,radius:0,z:20}),hidden:true},
+    form(rect('sheet',359,148,450,450,ink('surface'),{radius:radius('dialog'),z:21})),
+    form(heading('dialogTitle','新增商品',387,168,284,42,24,{z:22})),
+    form(btn('close','关闭',730,173,50,32,modal(''),{tone:'muted',fontSize:12,z:22})),
+    form(label('formSub','请填写基础信息，提交后立即更新目录。',387,218,391,26,{color:ink('muted'),z:22})),
+    form(label('nameLabel','商品名称',387,258,390,24,{fontWeight:600,z:22})),
+    form(input('productName','如：无线静音鼠标',387,286,394,40,{maxLength:48,z:22,styles:{focused:{stroke:ink('accent')}}})),
+    form(label('catLabel','商品分类',387,338,184,24,{fontWeight:600,z:22})),
+    form(select('productCategory',categories,387,366,394,40,{z:22,disabled:true,
+      styles:{focused:{stroke:ink('accent'),strokeWidth:2},disabled:{fill:ink('subtle'),color:ink('faint')}}})),
+    form(label('qtyLabel','库存数量',387,418,184,24,{fontWeight:600,z:22})),
+    form(input('stockQty','请输入库存件数',387,445,394,40,{maxLength:8,z:22,styles:{focused:{stroke:ink('accent')}}})),
+    form(label('formError','',387,491,394,25,{color:ink('danger'),z:22,fontSize:13})),
+    form(btn('cancel','取消',587,537,88,42,modal(''),{tone:'secondary',z:22})),
+    form(btn('save','确定',686,537,95,42,save,{z:22})),
+    form(rect('confirmCard',359,43,450,208,ink('surface'),{radius:radius('dialog'),z:21})),
+    form(heading('confirmTitle','=concat("删除 ", var.selectedCount, " 件商品？")',387,60,394,42,24,{z:22})),
+    form(label('confirmDetail','仅移除本次勾选的商品。删除后无法恢复。',387,111,394,40,{color:ink('muted'),z:22,wrap:true})),
+    form(btn('cancelBulk','保留商品',551,184,110,42,modal(''),{tone:'secondary',z:22})),
+    form(btn('confirmBulk','确认删除',673,184,108,42,[
       when('=var.dialog == "single"',[repo('delete',{where:byRow}),...modal(''),banner('已删除一条商品记录。'),sync]),
       fallback(repo('delete',{where:selected}),check('all',false),setBatch(false),...modal(''),banner('已移除所选商品。')),
-    ],{...danger,z:22}),'bulk'),
-  ],paper);
+    ],{tone:'destructive',z:22})),
+  ];
+  const p = page('inventory','方仓 · 商品管理',1168,800,{masthead,overview,catalog,footer,dialogs});
   return doc('方仓 · 商品管理', [p],{
     models:{Product:{id:'text',title:'text',category:'text',qty:'number',picked:'boolean'}},
     datasets:{stock:{model:'Product',rows:products.map(([id,title,category,qty])=>({id,title,category,qty,picked:false}))}},

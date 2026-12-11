@@ -1,73 +1,102 @@
 import { fileURLToPath } from 'node:url';
 
-export const assetPath = name => fileURLToPath(new URL('./assets/' + name, import.meta.url));
-const photo = (node, file, subject, x = .5, y = .5) => ({
-  node, subject, source: { kind: 'image', path: assetPath(file) }, focus: { x, y }, safeSide: 'left',
+export const assetPath = name => fileURLToPath(new URL('./assets/'+name,import.meta.url));
+const region=(id,x,y,w,h)=>({id,x,y,w,h});
+const alt=(id,lead,order,action,regions)=>({id,lead,order,action,regions});
+const intent=(surface,focal,medium,firstScreen,informationOrder,primaryAction,visualPurpose,alternatives,rationale,assets=[])=>({
+  surface,focal,medium,firstScreen,informationOrder,primaryAction,visualPurpose,alternatives,choice:alternatives[0].id,rationale,assets,
 });
-const chapter = (node, directorShot, subject) => ({ node, directorShot, subject });
-const selection = (surface, focal, medium, task, density, operation, visual, chosen, alternate, rationale, assets = []) => ({
-  surface, focal, medium, firstScreen: task, informationOrder: density, primaryAction: operation, visualPurpose: visual,
-  alternatives: [{ id: 'selected', ...chosen }, { id: 'alternate', ...alternate }], choice: 'selected', rationale, assets,
-});
-const option = (lead, order, action) => ({ lead, order, action });
-const palette = (background, surface, ink, muted, accent) => ({ background, surface, ink, muted, accent, onAccent: '#FFFFFF' });
-const design = (audience, rationale, colors, pages) => ({
-  version: 1, audience, direction: { font: 'PingFang SC', rationale, palette: colors }, pages,
-});
+const asset=(node,file,subject,x=.5,y=.5)=>({node,subject,source:{kind:'image',path:assetPath(file)},focus:{x,y},safeSide:'none'});
+const dir=(rationale,palette,surface,density,typography)=>({font:'PingFang SC',rationale,palette,surface,density,typography});
 
-export const inventoryDesign = design('仓库与门店商品运营人员',
-  '仓库每天重复录入和核对，用接近纸白的底色、深墨文字和细分隔，主操作用墨绿，红色专用于库存告警和删除。',
-  palette('#F3F6F5','#FFFFFF','#172433','#51676A','#183E3A'), {
-  inventory: selection('desktop','products','interface','定位商品并确认库存与可执行操作。','简短上下文 → 查询和新建 → 五列数据 → 结果和选中计数。',
-    '新建在表顶右侧，编辑与删除在对应行，批删紧邻新建并依赖勾选。','表格本身是主角，图片会占用库存数据位置。',
-    option('一屏优先展示可交互商品表','在表上方放查询和写操作，底部反馈','在表顶新建，行内编辑'),
-    option('左列表右详情','先查找名称，再显示单件库存和历史','操作置于详情面板底部'),
-    '运营人员需要跨行勾选和批量处理，表格让当前筛选结果和操作范围同时可见。'),
-});
+export const inventoryDesign={
+  version:2,audience:'在仓库核对实货、调整库存并批量维护目录的运营人员',
+  direction:dir('冷白工作面、细中性线和克制的海军蓝。以扫描速度、库存语义和操作可回退性优先。',
+    {background:'#F6F8FC',surface:'#FFFFFF',subtle:'#F6F8FB',ink:'#17253A',muted:'#526278',faint:'#778599',
+      line:'#E1E6EF',accent:'#174D86',onAccent:'#FFFFFF',tint:'#EAF2FD',danger:'#B5313B',dangerTint:'#FDE9EB',shade:'#182235'},
+    {control:8,card:12,dialog:16},{control:38,row:70,gap:12},{body:14,caption:11,title:32}),
+  pages:{
+    inventory:intent('desktop','products','interface','定位商品与当前库存。','白色表面优先呈现可扫读的五列清单。','表头新建与批删，行内轻操作。','表格和库存状态承担首屏重点。',[
+      alt('report','目录上下文在上，工作表为首屏主区','顶栏、目录、查询和表体、反馈','操作在列表顶部和对应行',[
+        region('masthead',0,0,1168,64),region('overview',40,83,1088,81),region('catalog',40,178,1088,523),
+        region('footer',40,714,1088,36),region('dialogs',0,0,1168,800),
+      ]),
+      alt('tableFirst','打开后紧接顶栏进入工作表','顶栏、工作表、目录上下文、反馈','批量操作提前到首区',[
+        region('masthead',0,0,1168,64),region('catalog',40,82,1088,523),region('overview',40,625,1088,81),
+        region('footer',40,720,1088,36),region('dialogs',0,0,1168,800),
+      ]),
+    ],'日常维护需要先知道工作范围，保留简洁页名，再把工作面积交给表格。'),
+  },
+};
 
-export const campusDesign = design('高校学生、活动组织者及运营管理员',
-  '学生侧用校园实景和墨绿色组织发现、报名前后的状态；后台使用同一品牌色点亮关键控件，白面和中性色保留较高信息密度。',
-  palette('#F6F7F1','#FFFFFF','#19252A','#526469','#214942'), {
-  home: selection('mobile','featurePhoto','image','让学生知道本周最值得看的活动，并可直接搜索。','搜索和分类在上，精选活动封面、列表和主导航在下。',
-    '精选活动直接进入详情，发现、票券、消息、我的保留在底栏。','现场照片预告活动气氛并形成首屏主区。',
-    option('以校园演出封面为重心','搜索 → 分类 → 本周活动 → 其他推荐','演出详情就近，票券走底栏'),
-    option('以垂直筛选结果为重心','兴趣问卷 → 时间地点筛选 → 列表','在顶部统一打开筛选页'),
-    '学生在忙碌间隙能直接看活动，也保留有目标用户的搜索入口。',
-    [photo('featurePhoto','concert.jpg','校园现场演出氛围参考',.53,.53)]),
-  detail: selection('mobile','eventPhoto','image','让学生核对活动、场地和票种入口。','封面后紧跟主标题、时间、地点和主办方，下方说明及报名进度。',
-    '底部进入票种，收藏分享为次级操作。','实景照片为预览提供形象，活动说明保留可选文本。',
-    option('活动封面后跟清晰摘要','活动身份 → 场地 → 详情 → 购票','在页面底部锚定购票'),
-    option('票价和日期先占首屏','票种 → 规则 → 主办方 → 图册','在顶部浮动区直接付款'),
-    '活动类页面先辨认场景和主办方，再决定买票，可减少误选。',
-    [photo('eventPhoto','concert.jpg','同一歌手大赛的详细头图',.52,.47)]),
-  photo: selection('mobile','photographyPhoto','image','明确活动满员和可候补。','封面、时间场地、容量及候补解释依次出现。',
-    '候补为底部主操作。','持相机的秋日场景说明活动类型。',
-    option('摄影现场主图','活动特征 → 容量 → 候补','底部点击候补'),
-    option('候补进度和规则卡片','容量 → 候补 → 活动内容','候补就在状态卡中'),
-    '报名者需要先判定拍摄主题和集合点，容量提醒紧跟任务。',
-    [photo('photographyPhoto','photography.jpg','秋日外拍示意',.55,.56)]),
-  album: selection('mobile','memoriesPhoto','image','浏览两类活动的往届回顾。','演出回顾为首图，外拍回顾随后，分享沿用现有活动入口。',
-    '回到活动或分享照片。','两张实景图提示活动类型并形成上下阅读节奏。',
-    option('两组纵向摄影故事','演出图 → 秋日外拍图 → 可评价与分享','在内容下方分享'),
-    option('按活动选项切换一张图','活动标签 → 单图 → 办理','顶部标签先切换体验'),
-    '浏览者可以滑过两次活动的现场，不用先选择一个集合。',
-    [photo('memoriesPhoto','concert.jpg','演出回顾',.60,.58), photo('photoMemoriesPhoto','photography.jpg','外拍回顾',.58,.48)]),
-  adminData: selection('desktop','chart','chart','比较每类活动在不同周期的供给规模。','顶部指标提供总量、转化和活跃度，随后按相同单位比较分类场次。',
-    '周月分段切换整张图，其余后台功能保留侧栏。','以零为基线统一显示场次，标注和柱形从同一组数值生成。',
-    option('共享尺度的横向分类图','指标 → 分类比较 → 观察总结','图右上角切近 7 天或近 30 天'),
-    option('每个分类使用独立统计卡','先按分类逐张读，再打开时段比较','每张卡单独切时间'),
-    '统一尺度让 38 场与 109 场的差距直接可见，避免混淆单位。'),
-});
+const campusColors={background:'#FCF9F6',surface:'#FFFFFF',subtle:'#F6F1EC',ink:'#241E29',muted:'#665D6D',faint:'#776D7E',
+  line:'#EDE5E1',accent:'#B83C33',onAccent:'#FFFFFF',tint:'#FCEDE7',danger:'#AC3737',dangerTint:'#FBE8EA',
+  shade:'#201825',success:'#167354',successTint:'#E5F5EE',coral:'#DE6756',graph:'#DE6756',graphGrid:'#EBE0DF',
+  photoText:'#FFFFFF',photoShade:'#1E1522'};
+const appFooter=region('dock',0,778,393,74);
+const appHeader=region('masthead',0,0,393,96);
+const discoverAssets=[
+  asset('featurePhoto','concert.jpg','舞台现场轮廓',.53,.55),
+  asset('photoThumb','photography.jpg','外拍相机和手部',.55,.56),
+  asset('repairThumb','repair.jpg','公益自行车修理工位',.50,.54),
+];
+const detailAssets=[
+  asset('eventPhoto','concert.jpg','演出舞台',.46,.55),
+  asset('fieldPhoto','photography.jpg','相机和秋景',.55,.56),
+  asset('workshopPhoto','repair.jpg','修车工作台',.47,.55),
+];
 
-export const showcaseDesign = design('关注建筑、展览与城市观察的参观者',
-  '借用建筑刊物的黑白层级，正文用暖纸白和大留白，低饱和红只用于细节和信息指引。以摄影说明光线与空间关系。',
-  palette('#F6F3ED','#FFFCF5','#24211E','#625D56','#8D4B42'), {
-  launch: selection('showcase','entry','image','理解展览主题，并决定看展线索或查询参观方式。',
-    '全幅透视摄影 → 一段展览主张 → 两个空间观察章节 → 参观信息。',
-    '首屏进入展览介绍，顶栏设观察章节和参观信息锚点。','第一张照片建立空间纵深，后续用不同角度说明光与尺度。',
-    option('全幅建筑照片与中央标题','先呈现场景，随后用文字和两张图拆解','首屏进入展览，顶栏跳转参观信息'),
-    option('时刻表和地址的双栏介绍','先读地点和开放安排，再看作品缩略图','置顶地址与交通行动'),
-    '展览以感知引起兴趣，信息优先的排版会提前消耗首屏注意力。',
-    [chapter('entry','courtyard','建筑光影走廊'), chapter('threshold','stairs','台阶和竖直阴影'),
-      chapter('depth','hall','静谧的混凝土内廊')]),
-});
+export const campusDesign={
+  version:2,audience:'校内学生、活动组织者和需要比较活动周期的运营人员',
+  direction:dir('年轻的校园活动品牌，以珊瑚红和暖白建立识别。发现端让真实活动影像主导，运营端收敛色块并突出数据。',
+    campusColors,{control:11,card:18,dialog:20},{control:44,row:104,gap:12},
+    {body:14,caption:11,title:30,display:33,metric:35}),
+  pages:{
+    home:intent('mobile','featurePhoto','image','看看这周校园里有什么。','搜索与筛选之后先一场精选，再列可浏览的活动。','整张精选卡打开详情，底栏分发到其余入口。','活动实景照片和活动名共同构成识别入口。',[
+      alt('featureFirst','照片优先','页眉、搜索、精选、活动清单、底栏','点击大图或缩略活动卡',[
+        appHeader,region('filter',20,98,353,96),region('feature',20,203,353,215),
+        region('feed',20,432,353,321),appFooter,region('overlay',0,0,393,852),
+      ]),
+      alt('allFirst','两条活动先出现','页眉、搜索、活动清单、精选、底栏','从常规列表选择，精选其次',[
+        appHeader,region('filter',20,98,353,96),region('feed',20,197,353,321),
+        region('feature',20,525,353,215),appFooter,region('overlay',0,0,393,852),
+      ]),
+    ],'发现页的首屏让用户先认出值得点开的内容，列表继续展示不同类别。',discoverAssets),
+    detail:intent('mobile','eventPhoto','image','判断是否去活动、如何到场与报名。','活动身份、场次地址和主办方紧邻。','吸底栏提供收藏、分享和报名。','各活动照片各自展示内容与场景。',[
+      alt('photoFirst','首屏先辨认活动场景','页眉、实景、标题及信息、底栏','购票在底栏',[
+        appHeader,region('hero',20,96,353,182),region('body',20,292,353,468),appFooter,region('overlay',0,0,393,852),
+      ]),
+      alt('factsFirst','先读明确信息','页眉、标题与信息、实景、底栏','底栏保留报名',[
+        appHeader,region('body',20,101,353,468),region('hero',20,570,353,182),
+        appFooter,region('overlay',0,0,393,852),
+      ]),
+    ],'精准说明场地和时间，仍给用户检查实景、分享和收藏的空间。',detailAssets),
+    adminData:intent('desktop','chart','chart','查看发布、转化和活跃的周期表现。','关键数值与基准之后是可比较的场次图。','周月分段切换，侧栏导航保留。','同一零基线和场次刻度，读标签也能看比例。',[
+      alt('kpiFirst','先读运营摘要','顶栏、数据摘要、分类图与运维导航','从图表右上切周期',[
+        region('sidebar',0,0,220,820),region('masthead',220,0,1020,64),region('intro',252,89,950,86),
+        region('metrics',252,199,950,146),region('chartArea',252,370,950,403),
+      ]),
+      alt('chartFirst','先按类目找同比变化','顶栏、主图、数据摘要与运维导航','分类图前置，读图后对照总指标',[
+        region('sidebar',0,0,220,820),region('masthead',220,0,1020,64),region('intro',252,89,950,86),
+        region('chartArea',252,190,950,403),region('metrics',252,613,950,146),
+      ]),
+    ],'指标摘要建立周期语境，分类图随后支撑可比较的判断。'),
+  },
+};
+
+const shot=(node,directorShot,subject)=>({node,directorShot,subject});
+export const showcaseDesign={
+  version:1,audience:'关注建筑影像和城市空间的展览访问者',
+  direction:{font:'PingFang SC',rationale:'以暖纸白、砖红和全幅建筑照片形成展览节奏。',
+    palette:{background:'#F6F3ED',surface:'#FFFCF5',ink:'#24211E',muted:'#625D56',accent:'#8D4B42',onAccent:'#FFFFFF'}},
+  pages:{launch:intent('showcase','entry','image','知道展览主题并选择章节或参观信息。','光影摄影、展览主张、实拍章节与参观说明。',
+    '完整图片后给出展览入口与锚点。','回廊照片引入光与尺度。',[
+      alt('hero','全幅建筑实景','照片、展览说明、章节、参观信息','从首图打开介绍'),
+      alt('schedule','先看时刻和地点','时刻表、地址、作品缩略图','置顶参观信息'),
+    ],'摄影可以先建立对展览的直观理解。',[
+      shot('entry','courtyard','建筑光影走廊'),shot('threshold','stairs','塔林台阶'),shot('depth','hall','混凝土内廊'),
+    ])},
+};
+
+inventoryDesign.pages.inventory.actionWeights = {create:'primary',query:'secondary',save:'primary',cancel:'secondary'};
+campusDesign.pages.detail.actionWeights = {reserve:'primary'};

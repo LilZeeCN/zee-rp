@@ -380,7 +380,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 }
                 const image = el.matches('img') ? el : (el.querySelector('img[id$="_img"]') ?? probe.loadedBackdrops.get(backgroundUrl));
                 const textBox = el.querySelector('.text');
-                let textFits = null;
+                let textFits = null, textInk = null;
                 if (textBox && visible && textVal) {
                   const range = d.createRange();
                   const walker = d.createTreeWalker(textBox, w.NodeFilter.SHOW_TEXT);
@@ -398,9 +398,26 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                         bottom:baseline + metrics.actualBoundingBoxDescent });
                     }
                   }
+                  if (lines.length) textInk = {
+                    y1: offY + Math.min(...lines.map(line => line.top)),
+                    y2: offY + Math.max(...lines.map(line => line.bottom)),
+                  };
                   textFits = lines.length > 0 && lines.every(rect => rect.left >= r.left - 1.5 && rect.right <= r.right + 1.5
                     && rect.top >= r.top - 1.5 && rect.bottom <= r.bottom + 1.5);
                 }
+                const vectorParts = [...el.querySelectorAll('[data-label*="--vector-"]')];
+                const vectorRendered = visible && vectorParts.length > 0 && vectorParts.every(part => {
+                  const bounds = part.getBoundingClientRect();
+                  const surface = part.querySelector(':scope > div[id$="_div"]');
+                  const style = surface && w.getComputedStyle(surface);
+                  const svg = part.querySelector('img[id$="_img"]');
+                  const exportedShape = svg && /\.svg(?:[?#]|$)/i.test(svg.currentSrc) && svg.complete && svg.naturalWidth > 0;
+                  const styledShape = style && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'
+                    && (style.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+                      ['Top','Right','Bottom','Left'].some(side => parseFloat(style['border' + side + 'Width']) > 0));
+                  return bounds.width > 0 && bounds.height > 0 && w.getComputedStyle(part).visibility !== 'hidden'
+                    && (exportedShape || styledShape);
+                });
                 return [{
                   id: el.id, officialId: officialId ?? null,
                   ...(clone ? { domRowSuffix: Number(clone[2]), rowKey: clone[2],
@@ -414,7 +431,8 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   checked: Boolean(input?.checked),
                   hitTarget: Boolean(visible && receiver && el.contains(receiver)),
                   assetLoaded: Boolean(visible && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0),
-                  textFits,
+                  textFits, textInk, domTop: offY + r.top, domBottom: offY + r.bottom, domHeight:r.height,
+                  vectorRendered: Boolean(vectorRendered),
                   inViewport: Boolean(visible && r.left + offX >= -1 && r.right + offX <= window.innerWidth + 1
                     && r.top + offY >= -1 && r.bottom + offY <= window.innerHeight + 1),
                   focused: Boolean(input && d.activeElement === input),
@@ -787,7 +805,7 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
       : (actualText.trim() === String(expText).trim() || normVerifyWs(actualText) === normVerifyWs(expText));
     if (!widget || !textMatched) failures.push({ field: 'text', expected: expText, actual: widget?.text ?? null });
   }
-  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState', 'hitTarget', 'assetLoaded', 'textFits', 'inViewport', 'focused']) {
+  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState', 'hitTarget', 'assetLoaded', 'textFits', 'inViewport', 'focused', 'vectorRendered']) {
     const value = field === 'visible' && (widget || knownTarget) ? Boolean(widget?.visible) : widget?.[field];
     if (field in expected && value !== expected[field]) {
       failures.push({ field, expected: expected[field], actual: value ?? null });
@@ -796,6 +814,35 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
   for (const field of ['domWidth', 'width', 'height', 'x', 'y', 'left', 'right', 'top', 'bottom']) {
     if (field in expected && (typeof widget?.[field] !== 'number' || Math.abs(widget[field] - expected[field]) > (['width', 'height'].includes(field) ? 0.5 : tol))) {
       failures.push({ field, expected: expected[field], actual: widget?.[field] ?? null });
+    }
+  }
+  for (const [field, measured] of [['minWidth','domWidth'],['minHeight','domHeight']]) {
+    if (field in expected && (!widget || !(widget[measured] >= expected[field]))) {
+      failures.push({ field, expected: expected[field], actual: widget?.[measured] ?? null });
+    }
+  }
+  const referenceWidget = target => {
+    let symbol;
+    try { symbol = map?.symbols?.length ? resolvePreviewSymbol(map,target,{activePageName:observation.page}) : null; }
+    catch { /* External preview IDs may be addressed directly. */ }
+    return findWidgetMatch(observation,symbol,target,{rowIndex:step.rowIndex}).widget;
+  };
+  if (expected.verticalCenter) {
+    const {relative,tolerance = 3} = expected.verticalCenter;
+    const container = referenceWidget(relative);
+    const ink = widget?.textInk;
+    const insets = ink && container ? [ink.y1 - container.domTop, container.domBottom - ink.y2] : null;
+    const delta = insets ? Math.abs(insets[0] - insets[1]) / 2 : null;
+    if (delta === null || !insets.every(Number.isFinite) || delta > tolerance || Math.min(...insets) < 3) {
+      failures.push({field:'verticalCenter',expected:{relative,tolerance},actual:{delta,insets}});
+    }
+  }
+  if (expected.inkGap) {
+    const {after,minimum} = expected.inkGap;
+    const previous = referenceWidget(after)?.textInk;
+    const actual = previous && widget?.textInk ? widget.textInk.y1 - previous.y2 : null;
+    if (!Number.isFinite(actual) || actual < minimum) {
+      failures.push({field:'inkGap',expected:{after,minimum},actual});
     }
   }
   if ('dx' in expected) {
@@ -1326,7 +1373,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
     }
   }
   timings.prepareHtmlMs = Math.round(performance.now() - htmlStarted);
-  const extraNames = steps.flatMap(s => typeof s.target === 'string' ? [s.target] : []);
+  const extraNames = steps.flatMap(s => [s.target,s.expect?.verticalCenter?.relative,s.expect?.inkGap?.after]
+    .filter(target => typeof target === 'string'));
   const mapNames = map ? map.symbols.flatMap(s => [s.name, s.display, s.label]).filter(Boolean) : [];
   const officialIds = (map?.symbols ?? []).map(s => s.officialId).filter(Boolean);
   for (const step of steps) {
@@ -1826,6 +1874,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
             y: finalMatch.widget.y,
             width: finalMatch.widget.width,
             height: finalMatch.widget.height,
+            ...Object.fromEntries(['domWidth','domHeight','textInk','domTop','domBottom','vectorRendered','assetLoaded']
+              .filter(key => key in finalMatch.widget).map(key => [key, finalMatch.widget[key]])),
             ...Object.fromEntries(STYLE_EXPECT_FIELDS.filter(key => key in (step.expect || {})).map(key => [key, finalMatch.widget[key]])),
           };
         }

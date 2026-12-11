@@ -637,6 +637,7 @@
     "scripts/proto_engine/expander.py",
     "scripts/proto_engine/fonts.py",
     "scripts/proto_engine/layout.py",
+    "scripts/proto_engine/vector_icons.py",
     "scripts/proto_engine/page_cache.py",
     "scripts/proto_engine/tokens.py",
     "scripts/rp-expression-check.py",

@@ -277,7 +277,7 @@ def attach_visual_relation(root, source_id, cases, path):
 def compile_bar_chart(node, path):
     """Represent same-unit snapshots in one native panel with a shared zero origin."""
     fields(node, {"type", "id", "name", "x", "y", "w", "h", "categories", "series",
-                  "maximum", "unit", "accent", "track", "ink"}, path)
+                  "maximum", "unit", "accent", "track", "ink", "axisColor", "ticks"}, path)
     wid = ident(node.get("id"), ptr(path, "id"))
     w = _integer(node.get("w"), 360, 2048, ptr(path, "w"))
     h = _integer(node.get("h"), 100, 1200, ptr(path, "h"))
@@ -289,7 +289,9 @@ def compile_bar_chart(node, path):
         fail("E_VISUAL_RELATION", ptr(path, "unit"), "Declare the shared unit of every series")
     if not isinstance(series, dict) or not 2 <= len(series) <= 12:
         fail("E_VISUAL_RELATION", ptr(path, "series"), "Use 2–12 named chart states")
-    pitch = h // len(labels)
+    divisions = _integer(node.get("ticks", 0), 0, 10, ptr(path, "ticks"))
+    graph_height = h - (31 if divisions else 0)
+    pitch = graph_height // len(labels)
     if pitch < 30:
         fail("E_VISUAL_RELATION", ptr(path, "h"), "Give each bar at least 30 px")
     origin, value_room = 148, 104
@@ -301,15 +303,29 @@ def compile_bar_chart(node, path):
         if not isinstance(values, list) or len(values) != len(labels):
             fail("E_VISUAL_RELATION", sp, "Each categories entry requires one numeric value")
         children = []
+        if divisions:
+            line_color = node.get("axisColor", "#E6E9EF")
+            for i in range(divisions + 1):
+                tick_x = origin + round(plot * i / divisions)
+                tick_value = round(ceiling * i / divisions)
+                children.extend([
+                    {"type":"box", "id":f"{state}Grid{i}", "fill":line_color,
+                     "x":tick_x, "y":0, "w":1, "h":graph_height},
+                    {"type":"label", "id":f"{state}Tick{i}", "text":str(tick_value),
+                     "x":tick_x - 18, "y":graph_height + 3, "w":36, "h":22,
+                     "fontSize":11, "align":"center", "verticalAlignment":"middle",
+                     "color":node.get("ink", "#43525A")},
+                ])
         for i, (category, value) in enumerate(zip(labels, values)):
             value = _integer(value, 0, ceiling, ptr(sp, i))
             y = pitch * i
-            label_style = {"fontSize": 14, "color": node.get("ink", "#43525A")}
+            label_style = {"fontSize": 14, "color": node.get("ink", "#43525A"),
+                           **({"verticalAlignment": "middle"} if divisions else {})}
             children.extend([
                 {"type": "label", "id": f"{state}Category{i}", "text": category,
                  "x": 0, "y": y, "w": origin - 12, "h": 28, **label_style},
-                {"type": "box", "id": f"{state}Track{i}", "fill": node.get("track", "#E7ECEA"),
-                 "x": origin, "y": y + 7, "w": plot, "h": 14, "radius": 6},
+                *([] if divisions else [{"type":"box", "id":f"{state}Track{i}", "fill":node.get("track", "#E7ECEA"),
+                                         "x":origin, "y":y + 7, "w":plot, "h":14, "radius":6}]),
                 {"type": "label", "id": f"{state}Value{i}", "text": f"{value} {unit}",
                  "x": origin + plot + 14, "y": y, "w": value_room - 14, "h": 28, "align": "right", **label_style},
             ])

@@ -9,6 +9,8 @@
 3. 用 `generate_prototype({design, director, output, cwd})` 生成展示页。业务与移动端用 `{design, spec, output, cwd}`。展示剧本按任务选择 3–8 个章节。耗时素材处理可以用 `async:true` 后查询 `jobs`。对 RP/1 原生图片，素材槽提供元件 ID、照片路径和焦点。对展示剧本，素材槽通过 `directorShot` 指向章节镜头。
 4. 用 `gui_roundtrip` 在 RP9 保存并重开，取 `outputSha256`。用相同 `expectedRpSha256` 导出这一份 .rp，然后在 `verify_prototype` 中一并传入 `rp`、`html`、`engine:"official"` 和 `expectedRpSha256`。回放前后都核对原生文件与官方 HTML 的哈希。新图表可在 RP/1 JSON 中使用 `bar-chart`，通过 `categories`、`series`、`unit` 和 `maximum` 生成共享尺度的原生动态面板。
 
+新版实用页使用 `design.version: 2`。在 `spec.pages[].designRegions` 声明区域内容，在每套决策方案的 `regions` 提供区域顺序和矩形。编译器按选中的方案生成原生区域布局，再把元件上的 `$ui.palette.*`、`$ui.surface.*`、`$ui.density.*` 与 `$ui.typography.*` 解析为实际属性。页面决策可用 `actionWeights` 按按钮 ID 指定 `primary`、`secondary`、`plain` 等操作权重。可以用 `button.icon` 或 `{type:"icon", vector:true, icon:"search"}` 输出可编辑的原生矢量形状。官方预览支持用 `verticalCenter`、`inkGap`、`vectorRendered` 和 `assetLoaded` 检查实际渲染。
+
 ## 视觉基因
 
 `theme` 可以是预设名：`cold-white`（冷白软件）、`deep-space`（深空科技）、`editorial`（高对比编辑）或 `warm-hardware`（旧剧本默认）。也可以用 `{preset, ...tokens}` 覆盖任意已声明的 token。`artDirection` 是 `theme` 的同义写法，两者只能选一个。

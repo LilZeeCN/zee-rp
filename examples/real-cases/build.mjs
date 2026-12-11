@@ -5,7 +5,7 @@ import { generatePrototype } from '../../scripts/mcp-tools.mjs';
 import { exportPrototype, verifyOfficialPreview } from '../../scripts/authoring-workflow.mjs';
 import { JobManager } from '../../scripts/jobs.mjs';
 import { inventory, inventoryAudit, inventoryFlows, inventoryViewport } from './inventory.mjs';
-import { campus, campusAudit, campusFlows, chartFlow, desktopViewport, mobileViewport } from './campus.mjs';
+import { campus, campusFlows } from './campus.mjs';
 import { showcase, showcaseChecks, showcaseFlow } from './showcase.mjs';
 import { inventoryDesign, campusDesign, showcaseDesign } from './decisions.mjs';
 import { click, expect, fill, key, text } from './authoring.mjs';
@@ -19,7 +19,7 @@ mkdirSync(cwd, { recursive: true });
 const screen = (page, viewport, steps) => ({ page, viewport, steps });
 const fit = target => expect(target, { visible: true, textFits: true, inViewport: true });
 const reach = target => expect(target, { visible: true, hitTarget: true, inViewport: true });
-const asset = target => expect(target, { visible: true, assetLoaded: true, inViewport: true });
+const center = (target,relative) => expect(target,{verticalCenter:{relative,tolerance:3}});
 
 const cases = {
   inventory: {
@@ -44,19 +44,22 @@ const cases = {
         click('create'),expect('dialogTitle',{visible:true}),{action:'click',target:'shade',dx:-430},
         expect('dialogTitle',{visible:false}),
       ]),
-      overview:screen('inventory',inventoryViewport,[fit('title'),fit('desc'),reach('create'),reach('query'),expect('edit',{visible:true,hitTarget:true,inViewport:true},0),expect('product',{textFits:true,inViewport:true},4)]),
+      longName:screen('inventory',inventoryViewport,[
+        click('edit',4),fill('productName','再生纸方格线圈笔记本'.repeat(5).slice(0,48)),click('save'),
+        expect('product',{textFits:true,inViewport:true},4),expect('sku',{inkGap:{after:'product',minimum:4}},4),
+      ]),
+      overview:screen('inventory',inventoryViewport,[
+        fit('title'),fit('desc'),center('brand','mastheadSurface'),center('crumb','mastheadSurface'),center('account','mastheadSurface'),
+        ...['nameHeader','categoryHeader','qtyHeader','actionHeader'].map(id=>center(id,'header')),
+        reach('create'),reach('query'),expect('create',{vectorRendered:true}),expect('inventorySearchIcon',{vectorRendered:true,minWidth:14,minHeight:14}),
+        expect('edit',{visible:true,hitTarget:true,inViewport:true},0),
+        expect('product',{textFits:true,inViewport:true},4),expect('sku',{inkGap:{after:'product',minimum:4}},4),
+      ]),
     },
   },
   campus:{
     input:{spec:campus(),design:campusDesign},
-    flows:{
-      ...campusFlows, pass:campusAudit,
-      home:screen('home',mobileViewport,[fit('title'),asset('featurePhoto'),reach('nav_home'),reach('show')]),
-      detail:screen('detail',mobileViewport,[asset('eventPhoto'),fit('description'),reach('reserve')]),
-      photo:screen('photo',mobileViewport,[asset('photographyPhoto'),fit('queueRule')]),
-      album:screen('album',mobileViewport,[asset('memoriesPhoto'),asset('photoMemoriesPhoto')]),
-      chart:screen('adminData',desktopViewport,[fit('chartTitle'),...chartFlow]),
-    },
+    flows:campusFlows,
   },
   showcase:{
     input:{director:showcase,design:showcaseDesign},

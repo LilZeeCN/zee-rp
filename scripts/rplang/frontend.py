@@ -1981,9 +1981,18 @@ class Frontend:
                                   if k not in skip_expr_keys}, env, path)
         if text_prop in source:
             values[text_prop] = "" if runtime_text is not None else eval_text
-        if kind == "icon" and isinstance(values.get("icon"), str) and values["icon"].strip().lower() not in ICON_NAMES:
+        glyph = values.get("icon")
+        builtin_icon = isinstance(glyph, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]*", glyph.strip())
+        if "icon" in values and (kind == "icon" or (kind in {"button", "badge"} and builtin_icon)) and (
+                not isinstance(glyph, str) or glyph.strip().lower() not in ICON_NAMES):
             fail("E_ICON_NAME", ptr(path, "icon"), f"Unknown built-in icon '{values['icon']}'",
                  suggestions=sorted(ICON_NAMES))
+        if kind in {"button", "badge"} and not builtin_icon:
+            values.pop("icon", None)
+        if "verticalAlignment" in values and values["verticalAlignment"] not in ("top", "middle", "bottom"):
+            fail("E_PROPERTY", ptr(path, "verticalAlignment"), "Choose top, middle or bottom text alignment")
+        if "iconSize" in values and (type(values["iconSize"]) is not int or not 8 <= values["iconSize"] <= 48):
+            fail("E_PROPERTY", ptr(path, "iconSize"), "Expected iconSize between 8 and 48")
         if "fontWeight" in values:
             values["fontWeight"] = normalize_font_weight(values["fontWeight"])
         if "fontFamily" in values and (not isinstance(values["fontFamily"], str) or not values["fontFamily"].strip()):

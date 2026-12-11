@@ -10,3 +10,5 @@
 - `demo-pass.png` 来自校聚三期原型，用于演示票券和模拟核销。
 
 照片遵循 [Unsplash License](https://unsplash.com/license)。
+
+- `repair.jpg` 是 pony 拍摄的自行车修理工作坊，校聚公益活动的演示照片。[Unsplash 原始照片](https://unsplash.com/photos/person-repairing-bicycle-frame-in-workshop-yymfmaDXm3I)

@@ -11,7 +11,7 @@ import { spawnPythonSync } from '../scripts/python.mjs';
 const inventoryDesign = {
   version:1, audience:'仓库运营人员',
   direction:{ rationale:'快速扫读库存。', font:'Arial',
-    palette:{ background:'#F3F6F5',surface:'#FFFFFF',ink:'#172433',muted:'#51676A',accent:'#183E3A',onAccent:'#FFFFFF' } },
+    palette:{ background:'#F3F6F5',surface:'#FFFFFF',ink:'#172433',muted:'#51676A',accent:'#174D86',onAccent:'#FFFFFF' } },
   pages:{ inventory:{ surface:'desktop', firstScreen:'看清库存', informationOrder:'先筛选，再看数据',
     primaryAction:'表头新建，行内编辑', visualPurpose:'对齐字段便于逐行核对', focal:'products', medium:'interface',
     choice:'table', rationale:'可批量选择',
@@ -98,5 +98,58 @@ test('final verification rejects a candidate RP, changed artifacts and unbound H
     writeFileSync(rp,source);
     writeFileSync(start,'different HTML');
     assert.equal((await verifyOfficialPreview(request)).code,'E_HTML_FINAL_MISMATCH');
+  } finally { rmSync(cwd,{recursive:true,force:true}); }
+});
+
+test('v2 decision changes emitted native geometry, typography, surface and density', () => {
+  const cwd = mkdtempSync(join(tmpdir(),'zee-regions-'));
+  const previous = structuredClone(inventoryDesign);
+  previous.version = 2;
+  previous.direction.surface = {card:5};
+  previous.direction.density = {row:32};
+  previous.direction.typography = {headline:20};
+  const {inventory:decision}=previous.pages;
+  decision.actionWeights={action:'primary'};
+  const place = (id,y) => ({id,x:24,y,w:350,h:100});
+  decision.alternatives[0].regions = [place('table',40),place('details',165)];
+  decision.alternatives[1].regions = [place('details',40),place('table',165)];
+  const spec={language:'rp/1',pages:[{id:'inventory',name:'证据页',canvas:{w:450,h:450},designRegions:{
+    table:[
+      {id:'products',type:'box',x:0,y:0,w:350,h:96,layout:'stack',fill:'$ui.palette.accent',radius:'$ui.surface.card',
+        children:[{id:'heading',type:'label',text:'库存核对',x:16,y:6,w:250,h:'$ui.density.row',
+          color:'$ui.palette.onAccent',fontSize:'$ui.typography.headline'}]},
+    ],
+    details:[{id:'action',type:'button',text:'查询',icon:'search',x:0,y:0,w:118,h:42,fill:'$ui.palette.accent',color:'$ui.palette.onAccent'}],
+  }}]};
+  try {
+    const render=(design,file)=>{
+      const result=generatePrototype({cwd,output:file+'.rp',spec,design,verifyMode:'fast'});
+      assert.equal(result.status,'completed',JSON.stringify(result.diagnostics));
+      const scene=JSON.parse(readFileSync(join(cwd,file+'.assets','inventory.axvg.json'),'utf8'));
+      const flatten=items=>items.flatMap(item=>[item,...flatten(item.scene?.items??[]),...(item.backgroundShape?[item.backgroundShape]:[])]);
+      return flatten(scene.scene.items);
+    };
+    const initial=render(previous,'table');
+    const changed=structuredClone(previous);
+    changed.pages.inventory.choice='detail';
+    Object.assign(changed.direction,{surface:{card:15},density:{row:46},typography:{headline:26}});
+    changed.direction.palette.accent='#BB483A';
+    changed.pages.inventory.actionWeights.action='plain';
+    const after=render(changed,'details');
+    const named=(nodes, suffix)=>nodes.find(node=>node.name?.endsWith(suffix));
+    const plate=nodes=>nodes.find(node=>node.backgroundFills?.length&&node.name?.endsWith('products'));
+    const sourcePlate=plate(initial), alternatePlate=plate(after);
+    assert.equal(alternatePlate.rect.location.y-sourcePlate.rect.location.y,125);
+    assert.notDeepEqual(alternatePlate.backgroundFills,sourcePlate.backgroundFills);
+    assert.notDeepEqual(alternatePlate.corners,sourcePlate.corners);
+    const label=named(initial,'heading'), afterLabel=named(after,'heading');
+    assert.notEqual(afterLabel.rect.size.height,label.rect.size.height);
+    assert.notEqual(afterLabel.text.paragraphs[0].inlines[0].size,label.text.paragraphs[0].inlines[0].size);
+    assert(named(initial,'action--face').backgroundFills.length > 0);
+    assert.equal(named(after,'action--face').backgroundFills.length,0);
+    assert(initial.some(node=>node.name?.includes('--vector-')&&node.itemType===1&&node.backgroundFills?.[0]?.type!==3));
+    const painted=structuredClone(previous);
+    painted.pages.inventory.alternatives[1].regions=painted.pages.inventory.alternatives[0].regions;
+    assert(designDiagnostics(painted).some(item=>item.message.includes('实际变化')));
   } finally { rmSync(cwd,{recursive:true,force:true}); }
 });

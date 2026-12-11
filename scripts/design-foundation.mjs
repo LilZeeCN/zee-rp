@@ -6,6 +6,15 @@ const taskFields = ['firstScreen', 'informationOrder', 'primaryAction', 'visualP
 const surfaces = ['showcase', 'desktop', 'mobile'];
 const colors = ['background', 'surface', 'ink', 'muted', 'accent', 'onAccent'];
 const assetSides = ['left', 'right', 'top', 'bottom', 'center', 'none'];
+const actionStyles = {
+  primary: {fill:'$ui.palette.accent',color:'$ui.palette.onAccent'},
+  secondary: {fill:'$ui.palette.surface',stroke:'$ui.palette.line',color:'$ui.palette.ink'},
+  subtle: {fill:'$ui.palette.tint',color:'$ui.palette.accent'},
+  plain: {fill:'transparent',color:'$ui.palette.accent'},
+  muted: {fill:'transparent',color:'$ui.palette.muted'},
+  danger: {fill:'transparent',color:'$ui.palette.danger'},
+  destructive: {fill:'$ui.palette.danger',color:'$ui.palette.onAccent'},
+};
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' && Boolean(value.trim()) && !/^<.*>$/.test(value.trim());
 const id = value => text(value) && /^[a-z][a-z0-9_-]{0,47}$/i.test(value);
@@ -19,26 +28,34 @@ export function planDesignBrief(brief) {
     { code: 'E_DESIGN_DECISION', pointer: '/brief', message: '请描述产品、受众和要完成的任务。' },
   ] };
   return {
-    status: 'needs-design-decisions', brief, schemaVersion: 1,
+    status: 'needs-design-decisions', brief, schemaVersion: 2,
     requiredPerKeyPage: taskFields,
     endStates: surfaces,
     workflow: [
       '给每个关键页面写两种结构，分别列出首屏主区、信息顺序、操作和导航落点。选择一套并说明取舍。',
+      '在实用页的 spec.pages[].designRegions 定义内容区域，在每个方案用 regions 声明实际顺序与位置。元件视觉属性使用 $ui.palette、$ui.surface、$ui.density、$ui.typography 命名令牌。',
       '指定唯一的首屏主角，明确配图或图表的职能，然后按真实受众确定字阶、中性背景与单一强调色。',
       '活动封面、轮播和详情头图需要可读取的本地素材。短枚举筛选优先使用分段控件，长列表用原生选择框。',
     ],
     template: {
-      version: 1,
+      version: 2,
       audience: '<audience>',
-      direction: { rationale: '<reasoning>', font: '<font>', palette: Object.fromEntries(colors.map(key => [key, '<#RRGGBB>'])) },
+      direction: {
+        rationale: '<reasoning>', font: '<font>',
+        palette: Object.fromEntries(colors.map(key => [key, '<#RRGGBB>'])),
+        surface: { control: 8, card: 12 },
+        density: { control: 40, row: 60, gap: 12 },
+        typography: { body: 14, caption: 11, title: 28 },
+      },
       pages: {
         '<page id>': {
           surface: '<showcase | desktop | mobile>',
           firstScreen: '<task>', informationOrder: '<density and order>', primaryAction: '<action and navigation>',
           visualPurpose: '<job for imagery/chart or reason for neither>', medium: '<image | chart | interface>',
-          alternatives: [{ id: 'a', lead: '<first region>', order: '<region order>', action: '<action placement>' },
-            { id: 'b', lead: '<different first region>', order: '<different order>', action: '<action placement>' }],
+          alternatives: [{ id: 'a', lead: '<first region>', order: '<region order>', action: '<action placement>', regions: [] },
+            { id: 'b', lead: '<different first region>', order: '<different order>', action: '<action placement>', regions: [] }],
           choice: 'a', rationale: '<tradeoff>', focal: '<native node or composition block id>',
+          actionWeights: {},
           assets: [],
         },
       },
@@ -55,7 +72,15 @@ export function designDiagnostics(design) {
     return valid;
   };
   if (!require(object(design), '/design', '提交页面任务决策。')) return issues;
-  require(design.version === 1, '/design/version', '使用 version: 1。');
+  require(design.version === 1 || design.version === 2, '/design/version', '使用 version: 2。');
+  if (design.version === 2) {
+    for (const key of ['surface', 'density', 'typography']) {
+      const values = design.direction?.[key];
+      require(object(values) && Object.keys(values).length && Object.values(values).every(value =>
+        typeof value === 'number' && Number.isFinite(value) && value >= 0), '/design/direction/' + key,
+      '填写供原生组件消费的数值令牌。');
+    }
+  }
   require(text(design.audience), '/design/audience', '填写产品受众。');
   require(text(design.direction?.rationale), '/design/direction/rationale', '说明视觉气质如何服务受众。');
   require(text(design.direction?.font), '/design/direction/font', '指定原生可用字体。');
@@ -69,6 +94,10 @@ export function designDiagnostics(design) {
     require(id(page.focal), at + '/focal', '指定一个原生元件或构图块作为首屏主角。');
     require(text(page.rationale), at + '/rationale', '说明为何选择该结构。');
     require(['image', 'chart', 'interface'].includes(page.medium), at + '/medium', '明确首屏由图片、图表或原生界面承担。');
+    if (design.version === 2 && page.actionWeights !== undefined) {
+      require(object(page.actionWeights) && Object.entries(page.actionWeights).every(([key, value]) =>
+        id(key) && Object.hasOwn(actionStyles, value)), at + '/actionWeights', '用按钮 ID 指定原生操作权重。');
+    }
     const alternativeFields = ['lead', 'order', 'action'];
     const options = page.alternatives;
     if (require(Array.isArray(options) && options.length === 2 && options.every(option =>
@@ -76,6 +105,17 @@ export function designDiagnostics(design) {
       const differs = alternativeFields.filter(field => options[0][field].trim().toLowerCase() !== options[1][field].trim().toLowerCase());
       require(differs.length >= 2 && options[0].id !== options[1].id, at + '/alternatives', '主区、信息顺序和操作位置至少有两项不同。');
       require(options.some(option => option.id === page.choice), at + '/choice', '选定上述一种结构。');
+      if (design.version === 2 && page.surface !== 'showcase') {
+        const valid = options.every(option => Array.isArray(option.regions) && option.regions.length > 0
+          && new Set(option.regions.map(region => region?.id)).size === option.regions.length
+          && option.regions.every(region => id(region?.id) && ['x','y','w','h'].every(k =>
+            Number.isInteger(region[k]) && region[k] >= (k === 'w' || k === 'h' ? 1 : 0))));
+        if (require(valid, at + '/alternatives', '每套方案必须声明实际区域 ID 与矩形。')) {
+          const geometry = o => o.regions.map(({id,x,y,w,h}) => [id,x,y,w,h]);
+          require(JSON.stringify(geometry(options[0])) !== JSON.stringify(geometry(options[1])),
+            at + '/alternatives', '两套方案的区域顺序或位置必须实际变化。');
+        }
+      }
     }
     const assets = page.assets ?? [];
     if (!require(Array.isArray(assets), at + '/assets', '用数组声明必需素材槽。', 'E_DESIGN_ASSET')) continue;
@@ -137,6 +177,65 @@ function designDefaults(nodes, theme, surface) {
   }
 }
 
+const visualFields = new Set([
+  'fill', 'color', 'stroke', 'radius', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'strokeWidth',
+  'padding', 'gap', 'h', 'w', 'x', 'y', 'rowHeight', 'rowGap', 'afterGap', 'textPaddingX',
+  'accent', 'track', 'ink', 'axisColor', 'shadow', 'opacity', 'borderTop', 'borderBottom', 'borderLeft', 'borderRight',
+]);
+
+function applyVisualTokens(value, direction, path, field = '') {
+  if (typeof value === 'string' && visualFields.has(field) && value.startsWith('$ui.')) {
+    const token = value.slice(4).split('.').reduce((scope, key) =>
+      object(scope) && Object.hasOwn(scope, key) ? scope[key] : undefined, direction);
+    if (!['string', 'number'].includes(typeof token)) fail(path, '缺少实际视觉令牌 ' + value);
+    return token;
+  }
+  if (Array.isArray(value)) return value.map((entry, i) => applyVisualTokens(entry, direction, path + '/' + i, field));
+  if (!object(value)) return value;
+  if (['label', 'badge', 'button'].includes(value.type) && !value.wrap) {
+    value = { verticalAlignment: 'middle', ...value };
+  }
+  if (['badge', 'button'].includes(value.type) && Object.hasOwn(value, 'icon')) {
+    if (typeof value.icon !== 'string' || !/^[a-z][a-z0-9-]*$/i.test(value.icon.trim())) {
+      fail(path + '/icon', '新版实用页图标必须使用内置矢量图标名。');
+    }
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) =>
+    [key, applyVisualTokens(entry, direction, path + '/' + key, key)]));
+}
+
+function compileRegions(page, intent, direction, at) {
+  if (!object(page.designRegions) || page.root || page.children || page.composition) {
+    fail(at, '新版实用页须用 designRegions 声明模块内容，由选中的 regions 生成原生根布局。');
+  }
+  const definitions = Object.keys(page.designRegions);
+  const selected = intent.alternatives.find(option => option.id === intent.choice);
+  for (const alternative of intent.alternatives) {
+    if (alternative.regions.length !== definitions.length ||
+      alternative.regions.some(region => !Object.hasOwn(page.designRegions, region.id))) {
+      fail(at + '/alternatives/' + alternative.id, '布局方案必须且仅能放置已声明的全部内容区域。');
+    }
+  }
+  const canvas = page.canvas;
+  if (!Number.isInteger(canvas?.w) || !Number.isInteger(canvas?.h)) fail(at, '明确 RP/1 页面画板宽高。');
+  const regions = selected.regions.map(({id,x,y,w,h}) => {
+    if (x + w > canvas.w || y + h > canvas.h) fail(at + '/alternatives/' + selected.id, '区域超出画板：' + id);
+    const content = page.designRegions[id];
+    if (!Array.isArray(content)) fail(at + '/regions/' + id, '内容区域必须是原生元件数组。');
+    return {id:'region-' + id,type:'box',layout:'stack',x,y,w,h,
+      children:applyVisualTokens(content, direction, at + '/regions/' + id)};
+  });
+  page.root = {id:'root',type:'box',layout:'stack',...canvas,fill:direction.palette.background,children:regions};
+  delete page.designRegions;
+  const nodes = nodesIn(page);
+  for (const [id, weight] of Object.entries(intent.actionWeights ?? {})) {
+    const buttons = nodes.filter(node => node.type === 'button' && node.id === id);
+    if (buttons.length !== 1) fail(at + '/actionWeights/' + id, '操作权重需要引用唯一原生按钮。');
+    Object.assign(buttons[0], applyVisualTokens({stroke:'transparent',...actionStyles[weight]}, direction,
+      at + '/actionWeights/' + id));
+  }
+}
+
 export function prepareDesignedSource(spec, design, options) {
   const authored = structuredClone(spec);
   const slots = [];
@@ -148,6 +247,7 @@ export function prepareDesignedSource(spec, design, options) {
     const at = '/design/pages/' + key;
     const page = authored.pages.find(candidate => candidate.id === key);
     if (!page) fail(at, '决策页没有对应的 RP/1 页面。');
+    if (design.version === 2 && intent.surface !== 'showcase') compileRegions(page, intent, design.direction, at);
     const nodes = nodesIn(page);
     const blocks = page.composition?.blocks ?? [];
     const matches = identity => [...nodes, ...blocks].filter(node => node.id === identity);
@@ -205,6 +305,10 @@ export function prepareDesignedSource(spec, design, options) {
       slots.push({ ...asset, at: path, shot, frame, ratio: frame, safeSide: asset.safeSide ?? 'none', contain: false });
       images.push(node);
     }
+  }
+  if (design.version === 2) {
+    const unplanned = authored.pages.find(page => page.designRegions || !Object.hasOwn(design.pages, page.id));
+    if (unplanned) fail('/design/pages/' + unplanned.id, '新版页面缺少可执行布局决策。');
   }
   const missingSlot = authored.pages.flatMap(nodesIn).find(node => node.type === 'image' && node.src === 'asset-slot' && !images.includes(node));
   if (missingSlot) fail('/design/pages', '缺少图片元件 ' + missingSlot.id + ' 的素材槽。', 'E_DESIGN_ASSET');

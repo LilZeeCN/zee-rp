@@ -10,6 +10,7 @@ import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, RADIUS_TOKENS, SPACING_TOKENS
 from design_craft import CRAFT
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
+from .vector_icons import editable_icon
 from .fonts import ASSETS_SPEC_DIR, image_asset_bytes, load_font, load_image_asset, measure_text, wrap_text
 from .tokens import blend_hex_over_rgb, contrast_ratio_hex, hex_to_rgb_float, hex_to_rgba_tuple, parse_padding, resolve_color, snap_token
 
@@ -724,7 +725,7 @@ def make_axvg_vector_shape(item_id, name, x, y, w, h, fill_hex=None, stroke_hex=
     if not has_visible_fill and not has_visible_stroke:
         r = 0
     has_box = bool(bg_fills or strokes)
-    text_align_code = 1 if (has_box or v_align == "middle") else 0
+    text_align_code = {"top": 0, "middle": 1, "bottom": 2}.get(v_align, int(has_box))
     item = {
         "itemType": 1,
         "id": str(item_id),
@@ -1326,6 +1327,8 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             col_h = resolve_color(node.get("color", "$brand" if ntype == "sparkline" else "$ink"), theme_dict)
             if ntype == "icon":
                 ic_nm = node.get("icon") or node.get("text") or "sparkles"
+                if node.get("vector"):
+                    return editable_icon(ic_nm.strip().lower(), name, nx, ny, nw, nh, col_h, next_id, make_axvg_vector_shape)
                 img_key, img_b64 = _render_vector_icon(ic_nm, nw, nh, col_h, node.get("strokeWidth", 1.8))
             else:
                 fill_c = resolve_color(node.get("fill"), theme_dict) if node.get("fill") else col_h
@@ -1530,8 +1533,9 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             sw_v = float(node.get("strokeWidth", 1))
             bs_v = _node_border_sides(node)
             has_opt = _has_optical_fx(node)
+            v_align = node.get("verticalAlignment", node.get("_text_v_align"))
             material = _native_material(node, theme_dict)
-            if not has_native_style and not material and (has_opt or ((fill_h or stroke_h) and aln in ("left", "right") and nw >= 36)) and txt is not None and str(txt) != "":
+            if not node.get("icon") and not has_native_style and not material and (has_opt or ((fill_h or stroke_h) and aln in ("left", "right") and nw >= 36)) and txt is not None and str(txt) != "":
                 tw, _ = measure_text(txt, fsz, fwt)
                 pad_x = 0 if aln == "center" else min(int(node.get("textPaddingX", 10)), max(0, (nw - max(1, tw - 8)) // 2))
                 if has_opt or pad_x >= 4:
@@ -1571,7 +1575,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                     txt_shape = make_axvg_vector_shape(
                         next_id(), name, tx, ny, tw_box, nh,
                         fill_hex=None, stroke_hex=None, radius=0,
-                        text=txt, font_size=fsz, font_weight=fwt, text_color_hex=txt_h, align=aln, alpha=alpha_v, v_align="middle", font_family=node.get("fontFamily", "Inter"),
+                        text=txt, font_size=fsz, font_weight=fwt, text_color_hex=txt_h, align=aln, alpha=alpha_v, v_align=v_align or "middle", font_family=node.get("fontFamily", "Inter"),
                         spans=resolved_spans, italic=node.get("italic", False), underline=node.get("underline", False),
                         strikethrough=node.get("strikethrough", False), letter_spacing=node.get("letterSpacing", 0),
                     )
@@ -1651,7 +1655,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 **({"wrap": True} if node.get("wrap") else {}),
                 **({"spans": resolved_spans} if resolved_spans else {}),
                 **({"worstCase": node["_worst_case"]} if "_worst_case" in node else {}),
-                **({"textAlignment": 1, "_expectedTextAlignment": 1} if node.get("_text_v_align") == "middle" else {}),
+                **({"textAlignment": 1, "_expectedTextAlignment": 1} if v_align == "middle" else {}),
             })
             shape = make_axvg_vector_shape(
                 next_id(), name, nx, ny, nw, nh,
@@ -1661,10 +1665,23 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 italic=node.get("italic", False), underline=node.get("underline", False),
                 strikethrough=node.get("strikethrough", False), letter_spacing=node.get("letterSpacing", 0),
                 rotation=node.get("rotation"),
-                v_align=node.get("_text_v_align"), line_height=node.get("lineHeight"),
+                v_align=v_align, line_height=node.get("lineHeight"),
             )
             if material:
                 shape["nativeMaterial"] = material
+            if node.get("icon"):
+                size = node.get("iconSize", min(16, nh - 4))
+                inline_width = measure_text(txt, fsz, fwt)[0] if txt else 0
+                icon_x = nx + (nw - size) / 2 if not txt else max(nx + 3, nx + (nw - inline_width) / 2 - size - 7)
+                icon_y = ny + (nh - size) / 2
+                if size < 8 or nw < size + 4 or (txt and size + inline_width + 10 > nw):
+                    raise ValueError(f"Native button {name}: declared icon and label do not fit")
+                glyph = editable_icon(node["icon"].strip().lower(), name + "--icon", icon_x, icon_y, size, size,
+                                      txt_h, next_id, make_axvg_vector_shape)
+                shape["name"] = name + "--face"
+                flat_spec_children[-1]["name"] = shape["name"]
+                return {"itemType": 0, "id": next_id(), "name": name, "visible": True,
+                        "rect": shape["rect"], "scene": {"items": [shape, glyph]}}
             return shape
         # Box / Container
         fill_h = resolve_color(node.get("fill"), theme_dict)
