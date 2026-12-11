@@ -1,40 +1,61 @@
 # 旗舰发布页
 
-品牌官网、产品发布和偏展示的产品页先写导演剧本。数据录入、业务列表和后台继续使用业务 `composition`。已有 RP/1 或明确选择低层构图时，可直接传 `spec` 或 `source`。
+品牌官网、产品发布和偏展示的产品页先写导演剧本。数据录入、业务列表和后台继续使用业务 `composition`。既有 RP/1 或明确选择低层构图时，可直接传 `spec` 或 `source`。
 
 ## 两拍创作
 
-1. 调用 `generate_prototype({brief: "想给新做的硬件做个产品页"})`。发布页返回 `needs-storyboard`、四章起步结构和各槽位的比例。业务需求返回 `needs-business-source`。创作 Agent 根据原话写产品文案、画面和节点，替换剧本里的示意内容。用 `generate_prototype({director: "storyboard.json", cwd})` 单独校验剧本。
-2. 调用 `generate_prototype({director: "storyboard.json", output: "launch.rp", cwd})`。工具备齐素材，编译为可编辑 RP9，再返回素材账本和完整 RP/1 源码。长渲染可用 `async:true` 后查询 `jobs`。用 `export_prototype` 生成 Axure 官方 HTML，再用 `verify_prototype` 和 `gui_roundtrip` 分别检查交互和编辑器往返。
+1. 调用 `generate_prototype({brief})`。发布页返回 `needs-storyboard`，并先给出视觉基因和可替换的章节起点；业务需求返回 `needs-business-source`。创作 Agent 应先定 `theme`/`artDirection`，再按品牌和内容挑选 3–8 个章节，不要照抄起点。
+2. 调用 `generate_prototype({director: "storyboard.json", output: "launch.rp", cwd})`。工具准备本地素材，编译可编辑 RP9，再返回素材账本和完整 RP/1 源码。长渲染可用 `async:true` 后查询 `jobs`。不带 `output` 时只校验剧本并返回每个镜头的帧尺寸和安全侧。用 `export_prototype` 生成 Axure 官方 HTML，再用 `verify_prototype` 和 `gui_roundtrip` 分别检查交互和编辑器往返。
 
-剧本要求 4–6 章、唯一首屏、至少两次明暗切换，含首屏、Bento、材质细节与配色。每章写 `visualIntent`；至少一章有 `reveal`（`fade` 或 `rise`）。导航和首屏按钮必须指向实际章节，配色提供 2–4 个不同的产品图，`titleLines` 控制标题与说明的间距。三个 Bento 槽位可选用原生几何形状组成的 `icon: "wave"`，也可使用已有的 RP/1 图标。可从 [FIELD/01 剧本](../examples/flagship-director/storyboard.json) 开始。用 [Blender 场景脚本](../examples/flagship-director/model.py) 本地构建同款硬件的七个视角：
+## 视觉基因
 
-```shell
-blender -b --python-exit-code 1 --python examples/flagship-director/model.py -- /path/to/project/field01.blend
+`theme` 可以是预设名：`cold-white`（冷白软件）、`deep-space`（深空科技）、`editorial`（高对比编辑）或 `warm-hardware`（旧剧本默认）。也可以用 `{preset, ...tokens}` 覆盖任意已声明的 token。`artDirection` 是 `theme` 的同义写法，两者只能选一个。
+
+```json
+{"preset":"cold-white","lightBackground":"#FFFFFF","lightText":"#17233B","accent":"#214DE8","navStyle":"text","buttonRadius":8,"heroSize":76,"heroTracking":-3.2}
 ```
 
-剧本和 `field01.blend` 放在同一目录。剧本用路径传入时，素材路径以剧本目录为准；内联剧本以 `cwd` 为准。
+| 用途 | 可覆盖 token |
+| --- | --- |
+| 浅色面 | `lightBackground`、`lightText`、`lightMuted`、`lightSurface`、`lightBorder` |
+| 深色面 | `darkBackground`、`darkText`、`darkMuted`、`darkSurface`、`darkBorder` |
+| 强调与按钮 | `accent`、`accentText`、`lightButton`、`buttonStyle: solid/outline/surface`、`buttonRadius` |
+| 固定顶栏 | `navBackground`、`navText`、`navButton`、`navBorder`、`navStyle: text/outline/pill` |
+| 尺度与排印 | `cardRadius`、`imageRadius`、`heroSize`、`headingSize`、`bodySize`、`tracking`、`heroTracking`；字体用剧本的 `displayFont` |
+| 叠图标题 | `overlayStart`、`overlayEnd`、`overlayText`、`overlayMuted` |
 
-| 槽位 | `ratio` 推荐值 | `safeSide` | 入位 |
-| --- | --- | --- | --- |
-| Hero | `[560,520]` | `left` | 全图等比进入右侧原生 ImageBox，背景独立全宽 |
-| Bento 大图 | `[576,484]` | `bottom` | 焦点引导填充裁切，底部为独立标题与说明 |
-| Bento 上、下图 | `[352,234]` | `bottom` | 同上，各用独立镜头 |
-| 材质 | `[472,502]` | `left` | 焦点引导填充裁切，文字在图外 |
-| 每个配色 | `[642,428]` | `left` | 焦点引导填充裁切，每张图进入独立原生面板状态 |
+常规颜色使用不透明 `#RRGGBB`；只有蒙版两端可以使用 `#RRGGBBAA`。完整默认值和数值范围见[视觉与槽位契约](../scripts/flagship-design.json)。
 
-每个影像槽位填写唯一 `shot`、构图 `subject`、归一化像素焦点 `focus:{x,y}` 和 `source`。`bounds:[left,top,right,bottom]` 可声明必须保留的主体边界；首屏透明图可直接测出边界，非透明图需要显式提供。声明不可达的边界会返回错误。重复镜头 ID、重复来源、改名或转码后的近同画面、空白与近纯色素材都会被拦截。
+## 章节与构图
 
-- `source:{kind:"blender",path:"field01.blend",scene:"Hero"}` 按槽位比例渲染指定场景。Blender 不需要网络或 Key，`ZEE_BLENDER` 可指定本机程序。缓存按场景文件内容和目标尺寸匹配，`noCache:true` 可进行冷生成。
-- `source:{kind:"image",path:"my-shot.webp"}` 直接取用本地 PNG/JPEG/WebP，可接已经生成或拍摄的资产。Blender 槽位可声明 `fallback:"my-shot.webp"`，无缓存且渲染无法执行时使用；缺图会给出具体槽位错误。
-- 图像提供者目前都在本机工作。新产品可以先准备 3D 场景或本地影像，再由剧本驱动供给与编译。MCP 不会擅自请求外部生图服务。
+每个剧本可写 3–8 章；首章可以是 `hero`，也可以直接从 `statement`、`metrics` 或其他角色开始。每章写 `visualIntent`，滚动章节可选 `reveal: fade/rise`。内置角色与变体如下：
 
-## 原生构图与导出
+- `hero`：`split-left`、`split-right`、`centered`、`editorial`；支持浅色或深色首屏。
+- `bento`：`left-large`、`right-large`、`two-wide`、`three-across`、`asymmetric`；`treatment: surface` 使用浅色排版卡片，`overlay` 才使用图片蒙版。
+- `detail`：`imageSide: left/right`，`spacing: compact|standard|airy`。
+- `statement` / `metrics`：排印宣言和指标墙，不要求图片。
+- `showcase` / `tabs`：多工作流或多场景动态面板，使用 `options`，不绑定硬件配色器。
+- `comparison` / `tiers`：方案对比卡，使用 `tiers`、`items`、`featured`。
+- `configurator`：保留给确实需要产品视图切换的旧硬件故事。
 
-低层 RP/1 继续支持 `composition.layout: "flagship"`。既有 Hero 的 `image` 仍可作全宽背景；图像已按安全比例准备时，`imagePlacement: "product"` 用独立 ImageBox 保留主体。章节背景全宽，内容在 1000 px 居中栏内。固定导航由原生动态面板生成，使用不透明背景遮挡正文。
+每个素材填写唯一 `shot`、构图 `subject`、`ratio: [w,h]`、`safeSide`、归一化的 `focus: {x,y}` 和 `source`。以下是导演页 1000px 栏的默认槽位；也可从 `{brief}` 返回的 `choices` 读取各变体的数据。
 
-独立 RP/1 动态面板可声明 `fullWidth: true` 与 `fixed: {horizontal: "center", vertical: "top"}`，状态 `backdrop` 可包含 `fill` 和 `src`。全宽影响背景，子元件依然保留源稿尺寸。形状支持线性/径向渐变、多色停靠点、共享半径的逐角圆角，以及叠加外阴影和内阴影。滚动入场由原生页面事件触发，视口判断保留为 Axure 表达式。
+| 槽位 | 比例和文字安全侧 |
+| --- | --- |
+| Hero 两种分栏 | `560:520`；左文 `left`、右文 `right`。完整主体等比进入独立原生 ImageBox。 |
+| Hero 居中 | `944:416`，`none`；文字在舞台外。 |
+| Hero 编辑风 | `1920:820`；默认 `center`，也可指定 `left/right/top/bottom/none`。全宽背景由 Axure 居中铺满，需检查 1024px 的取景。 |
+| Bento | 比例随网格；`overlay` 留底部 `bottom`，`surface` 留图外标题区，影像用 `none`（也可不用影像）。 |
+| Detail | 宽 472，高 402 / 502 / 558；留白宽度决定取景高度；安全侧在图的对边。 |
+| Showcase / Tabs | `944:416`，`none`；按钮和说明均为原生元件。 |
+| Configurator | `642:428`，`left`；视图仍在独立面板状态中。 |
 
-`export_prototype` 的 `webFonts` 接收形如 `{family:"Inter",src:"InterVariable.woff2",weight:[100,900]}` 的条目，本地字体随官方 HTML 输出携带。正文可通过 `fontSize`、`fontWeight`、`letterSpacing` 和 `lineHeight` 调整。
+`bounds: [left,top,right,bottom]` 可声明必须保留的主体边界；导演分栏 Hero 要用透明轮廓或显式边界。覆盖裁切使用安全侧和焦点计算取景，并拒绝无法容纳的边界。去重同时检查镜头 ID、来源和归一化图像，改名或转码的近同镜头也会被拦截。安全侧是构图指示，文字对比度还需看导出截图。
+
+`source:{kind:"image",path:"shot.webp"}` 读取本地 PNG/JPEG/WebP。`source:{kind:"blender",path:"model.blend",scene:"Hero",fallback:"shot.webp"}` 按帧比例本地渲染，并可使用本地图备用。路径相对于剧本文件（内联时相对于 `cwd`）；`ZEE_BLENDER` 可指定 Blender 程序，`noCache:true` 跑冷生成。旧硬件流程仍可从 [FIELD/01 剧本](../examples/flagship-director/storyboard.json) 和 [场景脚本](../examples/flagship-director/model.py) 开始。
+
+## 原生构图与验收
+
+低层 RP/1 继续支持 `composition.layout: "flagship"`。章节背景全宽，内容在 1000px 居中栏内；固定导航始终使用不透明背景遮挡正文。动态面板、滚动入场、舞台切换和按钮路由均落成可编辑原生元件。也可直接在任意 RP/1 页面组合 `fullWidth`、`fixed`、状态 `backdrop`、`scroll-to`、`set-panel-state` 和页面 `reveal`；不需要套用旗舰构图。官方导出支持 `webFonts` 携带授权的本地字体。验收时必须把结构、浏览器加载、交互回放和 RP9 编辑器保存/重开分开记录；三档视口使用 1024、1440、1920px，并检查无横向裁切和固定顶栏防透字。
 
 [RP/1 JSON Schema](../references/rp-language.schema.json)

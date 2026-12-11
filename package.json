@@ -640,6 +640,7 @@
     "scripts/rplang/composition.py",
     "scripts/rplang/flagship.py",
     "scripts/flagship-director.mjs",
+    "scripts/flagship-design.json",
     "scripts/flagship-render.py",
     "scripts/flagship-crop.py",
     "examples/flagship-director/brief.txt",

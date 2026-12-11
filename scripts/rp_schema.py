@@ -572,22 +572,59 @@ def language_schema():
         "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])
     reveal_effect = {"enum": ["fade", "rise"]}
     route = obj({"label": nonempty, "target": ident}, ["label", "target"])
+    design = json.loads(Path(__file__).with_name("flagship-design.json").read_text(encoding="utf-8"))
+    names = {"enum": list(design["themes"])}
+    tokens = {"preset": names}
+    for token in design["themes"]["warm-hardware"]:
+        if token in design["themeRanges"]:
+            low, high = design["themeRanges"][token]
+            tokens[token] = {"type": "number", "minimum": low, "maximum": high}
+        elif token in design["themeChoices"]:
+            tokens[token] = {"enum": design["themeChoices"][token]}
+        else:
+            suffix = "([0-9a-fA-F]{2})?" if token in {"overlayStart", "overlayEnd"} else ""
+            tokens[token] = {"type": "string", "pattern": "^#[0-9a-fA-F]{6}" + suffix + "$"}
+    theme = either(names, obj(tokens))
     tile = obj({"id": ident, "title": nonempty, "body": text, "image": ref("src"),
-                "focus": ref("imageFocus"), "icon": text}, ["id", "title", "image"])
+                "focus": ref("imageFocus"), "icon": text}, ["id", "title"])
     finish = obj({"id": ident, "label": nonempty, "image": ref("src")}, ["id", "label", "image"])
+    stage = obj({"id": ident, "label": nonempty, "body": text, "image": ref("src")}, ["id", "label", "image"])
+    metric = obj({"value": nonempty, "label": nonempty}, ["value", "label"])
+    tier = obj({"id": ident, "title": nonempty, "body": text, "price": text,
+                "items": {**array(nonempty, 1), "maxItems": 5}, "featured": {"type": "boolean"}},
+               ["id", "title", "items"])
+    align = {"enum": ["left", "center", "right"]}
     chapter_types = {
-        "hero": ({"image": ref("src"), "imagePlacement": {"const": "product"}, "cta": route}, ["image"]),
-        "bento": ({"tiles": {**array(tile, 3), "maxItems": 3}}, ["tiles"]),
-        "detail": ({"image": ref("src")}, ["image"]),
-        "configurator": ({"titleLines": {"type": "integer", "minimum": 1, "maximum": 3}, "options": {**array(finish, 2), "maxItems": 4}}, ["options"]),
+        "hero": ({"image": ref("src"), "imagePlacement": {"const": "product"}, "cta": route,
+                  "variant": {"enum": list(design["hero"])},
+                  "textSide": {"enum": ["left", "right", "top", "bottom", "center", "none"]}}, ["image"]),
+        "bento": ({"tiles": {**array(tile, 2), "maxItems": 4}, "variant": {"enum": list(design["bento"])},
+                   "treatment": {"enum": ["overlay", "surface"]}}, ["tiles"]),
+        "detail": ({"image": ref("src"), "imageSide": {"enum": ["left", "right"]},
+                    "spacing": {"enum": list(design["detail"])}}, ["image"]),
+        "configurator": ({"titleLines": {"type": "integer", "minimum": 1, "maximum": 3},
+                          "options": {**array(finish, 2), "maxItems": 4}}, ["options"]),
+        "statement": ({"align": align}, []),
+        "metrics": ({"align": align, "metrics": {**array(metric, 2), "maxItems": 4}}, ["metrics"]),
+        **{role: ({"options": {**array(stage, 2), "maxItems": 6}}, ["options"]) for role in ("showcase", "tabs")},
+        **{role: ({"tiers": {**array(tier, 2), "maxItems": 4}}, ["tiers"]) for role in ("comparison", "tiers")},
     }
     chapters = [obj({"id": ident, "role": {"const": role}, "title": nonempty, "eyebrow": text, "body": text,
                      "tone": {"enum": ["light", "dark"]}, "reveal": reveal_effect, **props}, ["id", "role", *required])
                 for role, (props, required) in chapter_types.items()]
+    bento = chapters[list(chapter_types).index("bento")]
+    bento["allOf"] = [
+        {"if": {"properties": {"variant": {"const": variant}},
+                **({"required": ["variant"]} if variant != "left-large" else {})},
+         "then": {"properties": {"tiles": {"minItems": len(rects), "maxItems": len(rects)}}}}
+        for variant, rects in design["bento"].items()
+    ] + [{"if": {"not": {"properties": {"treatment": {"const": "surface"}}, "required": ["treatment"]}},
+          "then": {"properties": {"tiles": {"items": {"required": ["image"]}}}}}]
     flagship = obj({"layout": {"const": "flagship"}, "brand": nonempty, "title": nonempty, "displayFont": nonempty,
-                    "navigation": {**array(route), "maxItems": 4},
+                    "theme": theme, "artDirection": theme, "navigation": {**array(route), "maxItems": 4},
                     "blocks": {**array({"oneOf": chapters}, 1), "maxItems": 12}},
                    ["layout", "brand", "title", "blocks"])
+    flagship["not"] = {"required": ["theme", "artDirection"]}
     defs["composition"] = either(ordinary_composition, flagship)
     reveal = obj({"target": ref("reference"), "effect": reveal_effect,
                   "duration": nonnegative_int, "offset": nonnegative_int}, ["target"])

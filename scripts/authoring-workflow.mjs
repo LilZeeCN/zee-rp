@@ -106,7 +106,7 @@ export const verifyStepItemsSchema = {
 
 export const mcpInstructions = [
   'Create an editable Axure .rp from RP/1 with generate_prototype. Use prototype_recipe for runnable examples, includeImage:true for direct visual review, and diagnose_prototype to repair source errors. For a free canvas project use studio_describe(topic="workflow") before writing.',
-  'For a new brief, call generate_prototype({brief}) first. Brand, launch and ambiguous product pages default to flagship: author the returned 4–6 chapter storyboard before building; call {director} for validation and {director,output} for assets plus native .rp. For actual operations, use business composition and bind changing visuals to real inputs with composition.visual. See docs/flagship.md.',
+  'For a new brief, call generate_prototype({brief}) first. Brand, launch and ambiguous product pages default to flagship: choose a visual theme first, then author the returned 3–8 chapter storyboard with varied roles and composition variants; call {director} for validation and {director,output} for assets plus native .rp. Avoid repeating the warm hardware template. For actual operations, use business composition and bind changing visuals to real inputs with composition.visual. See docs/flagship.md.',
   'Use revise_prototype to edit an existing RP/1 project with its .rp; preserve the shared baseline for native edits.',
   'Use export_prototype for official Axure HTML from an existing .rp, and verify_prototype to run real clicks, drags, swipes, fills, waits and geometry/state assertions in headless Chrome. Use gui_roundtrip when evidence must include editor open/save/reopen. Report structure, HTML export and browser behavior as separate results.',
 ].join(' ');
@@ -118,7 +118,7 @@ function implementation() {
   const sourceDirs = ['scripts', 'bin', 'studio', 'examples/authoring'];
   const files = ['package.json', 'references/rp-language.schema.json', ...sourceDirs.flatMap(listImplementationFiles),
     ...nativeAuthoringProfiles.filter(item => item.state === 'official-reference-passed').map(item => item.file),
-    ...['scripts/surface-capabilities.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
+    ...['scripts/surface-capabilities.json', 'scripts/flagship-design.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
       'examples/rp-language/native-gestures.rp1', 'examples/rp-language/carousel-slider-captcha.rp1'].filter(path => existsSync(join(ROOT, path)))];
   const packsRoot = join(ROOT, 'examples/studio/reference-packs');
   if (existsSync(packsRoot)) for (const name of readdirSync(packsRoot)) {

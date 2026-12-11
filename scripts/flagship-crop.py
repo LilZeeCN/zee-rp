@@ -11,6 +11,14 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def text_zone(side):
+    return {
+        "left": [0, .18, .34, .82], "right": [.66, .18, 1, .82],
+        "top": [.24, 0, .76, .28], "bottom": [.24, .72, .76, 1],
+        "center": [.29, .24, .71, .76],
+    }.get(side)
+
+
 def crop(image, slot):
     target = tuple(edge * 2 for edge in slot["frame"])
     width, height = image.size
@@ -36,6 +44,11 @@ def crop(image, slot):
         return frame, [0, 0, width, height], placed
     scale = max(target[0] / width, target[1] / height)
     window = [t / scale for t in target]
+    side = slot["safeSide"]
+    # Keep the quiet side in view while still honoring the declared focal point
+    # and protected bounds. Center and none do not shift the focal crop.
+    anchor = {"left": (.62, .5), "right": (.38, .5),
+              "top": (.5, .60), "bottom": (.5, .40)}.get(side, (.5, .5))
     start = []
     for i, (edge, center, span) in enumerate(zip(image.size, focus, window)):
         lower, upper = 0, max(0, edge - span)
@@ -44,7 +57,7 @@ def crop(image, slot):
             upper = min(upper, bounds[i])
             if lower > upper + 1e-6:
                 raise ValueError("此比例无法保留声明的主体边界，请更换镜头或缩小主体。")
-        start.append(max(lower, min(upper, center - span / 2)))
+        start.append(max(lower, min(upper, center - span * anchor[i])))
     box = [*start, *(x + span for x, span in zip(start, window))]
     placed = [round((value - start[i % 2]) * scale, 2) for i, value in enumerate(bounds)] if bounds else None
     return image.resize(target, Image.Resampling.LANCZOS, box=box), box, placed
@@ -88,7 +101,8 @@ def main(slots):
             with open(slot["output"], "rb") as output:
                 assets.append({"shot": slot["shot"], "size": list(frame.size), "sha256": digest(output.read()),
                                "mode": "contain" if slot["contain"] else "cover",
-                               "focus": slot["focus"], "sourceSize": list(image.size),
+                               "focus": slot["focus"], "textSafeZone": text_zone(slot["safeSide"]),
+                               "sourceSize": list(image.size),
                                "crop": [round(n, 2) for n in box], "subjectInFrame": bounds})
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             return {"error": str(error), "code": "E_DIRECTOR_ASSET", "pointer": slot["at"]}

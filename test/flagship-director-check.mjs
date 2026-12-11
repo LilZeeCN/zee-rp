@@ -12,7 +12,7 @@ import { spawnPythonSync } from '../scripts/python.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sample = () => JSON.parse(readFileSync(new URL('../examples/flagship-director/storyboard.json', import.meta.url)));
 const assets = plan => plan.chapters.flatMap(chapter => chapter.asset ? [chapter.asset] :
-  (chapter.tiles ?? chapter.options).map(row => row.asset));
+  (chapter.tiles ?? chapter.options ?? []).flatMap(row => row.asset ? [row.asset] : []));
 
 test('fresh MCP advertises the two beats and routes vague product pages and operational forms separately', async () => {
   const client = new Client({ name: 'director-check', version: '1.0.0' });
@@ -26,6 +26,15 @@ test('fresh MCP advertises the two beats and routes vague product pages and oper
       assert.deepEqual(result.storyboard.chapters.map(ch => ch.role), ['hero', 'bento', 'detail', 'configurator']);
       assert.equal(result.storyboard.chapters[0].asset.safeSide, 'left');
     }
+    const software = (await call({ brief: '给我们的 SaaS 协作工具做产品官网' })).storyboard;
+    assert.equal(software.theme, 'cold-white');
+    assert.equal(software.chapters[0].variant, 'centered');
+    assert.equal(software.chapters[0].tone, 'light');
+    assert.ok(software.chapters.some(section => section.role === 'showcase'));
+    assert.ok(software.chapters.every(section => section.role !== 'configurator'));
+    const editorial = (await call({ brief: '为建筑与声音艺术空间做品牌官网' })).storyboard;
+    assert.equal(editorial.theme, 'editorial');
+    assert.deepEqual(editorial.chapters.map(section => section.role), ['hero', 'statement', 'detail', 'detail']);
     for (const brief of ['做一个产品库存后台，能筛选库存列表', '给订单审批做表单', 'Build a dashboard for approvals']) {
       assert.equal((await call({ brief })).status, 'needs-business-source');
     }
@@ -33,14 +42,14 @@ test('fresh MCP advertises the two beats and routes vague product pages and oper
   } finally { await client.close(); }
 });
 
-test('storyboard gate rejects weak narrative, captions on the wrong side, duplicate shots and invalid navigation', () => {
+test('storyboard gate validates chapter count, theme tokens, asset geometry, duplication and navigation', () => {
   const check = edit => {
     const plan = sample();
     edit(plan);
     return generatePrototype({ director: plan }).diagnostics[0];
   };
-  assert.match(check(plan => plan.chapters.pop()).pointer, /chapters$/);
-  assert.equal(check(plan => { plan.chapters[1].tone = plan.chapters[2].tone = 'dark'; }).code, 'E_DIRECTOR_STORYBOARD');
+  assert.match(check(plan => { plan.chapters.splice(2); }).pointer, /chapters$/);
+  assert.match(check(plan => { plan.theme = { preset: 'deep-space', navBackground: '#00000088' }; }).pointer, /navBackground$/);
   assert.match(check(plan => { plan.chapters[0].asset.safeSide = 'right'; }).pointer, /safeSide$/);
   assert.match(check(plan => { plan.chapters[0].asset.ratio = [16, 9]; }).pointer, /ratio$/);
   assert.equal(check(plan => { assets(plan)[2].shot = assets(plan)[1].shot; }).code, 'E_DIRECTOR_ASSET_DUPLICATE');
@@ -82,4 +91,97 @@ test('offline asset fallback builds native editable RP9, while renamed duplicate
     assert.equal(failed.diagnostics[0].code, 'E_DIRECTOR_ASSET');
     assert.match(failed.diagnostics[0].message, /纯色/);
   } finally { rmSync(cwd, { force: true, recursive: true }); }
+});
+
+test('free chapter sequences compile to native light surfaces, links and tabs with shared crop geometry', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'zee-director-variants-'));
+  try {
+    const fixture = spawnPythonSync(['-c', [
+      'from PIL import Image, ImageDraw',
+      'for i in range(5):',
+      ' img=Image.new("RGB",(565,250),(20+i*35,40+i*20,151-i*21))',
+      ' d=ImageDraw.Draw(img); d.rectangle((27+i*51,81,194+i*38,174),fill=(216,200-i*22,115+i*19))',
+      ' img.save(f"frame-{i}.png")',
+    ].join('\n')], { cwd, encoding: 'utf8' });
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const blurb = (id, role, values) => ({ id, role, title: id, tone: 'light', visualIntent: 'Test the RP9 composition.', ...values });
+    const shot = (index, ratio, safeSide) => ({
+      shot: 'shot' + index, subject: 'Scene ' + index, ratio, safeSide,
+      focus: { x: .5, y: .5 }, source: { kind: 'image', path: 'frame-' + index + '.png' },
+    });
+    const plan = {
+      version: 1, brand: 'Studio', title: 'New suite', displayFont: 'Arial',
+      theme: { preset: 'cold-white', accent: '#1839BA', lightBackground: '#FDFEFF', heroTracking: -2.6 },
+      navigation: [{ label: 'Stages', target: 'work' }],
+      chapters: [
+        blurb('intro', 'hero', { variant: 'centered', asset: shot(0, [944, 416], 'none') }),
+        blurb('work', 'tabs', { options: [
+          { id: 'first', label: 'First', asset: shot(1, [944, 416], 'none') },
+          { id: 'second', label: 'Second', asset: shot(2, [944, 416], 'none') },
+        ] }),
+        blurb('features', 'bento', { variant: 'two-wide', treatment: 'surface', tiles: [
+          { id: 'interface', title: 'Interface', asset: shot(3, [464, 248], 'none') },
+          { id: 'copy', title: 'Pure type', body: 'No image is required.' },
+        ] }),
+        blurb('story', 'detail', { imageSide: 'left', spacing: 'airy', asset: shot(4, [472, 558], 'right') }),
+        blurb('signal', 'metrics', { metrics: [{ value: '01', label: 'Workspace' }, { value: '03', label: 'Views' }] }),
+        blurb('plans', 'tiers', { tiers: [
+          { id: 'basic', title: 'Basic', items: ['Shared view'] },
+          { id: 'team', title: 'Team', items: ['Multiple views'], featured: true },
+        ] }),
+      ],
+    };
+    const validate = generatePrototype({ director: plan, cwd });
+    assert.equal(validate.status, 'storyboard-valid', JSON.stringify(validate.diagnostics));
+    assert.deepEqual(validate.slots.map(row => row.frame), [[944, 416], [944, 416], [944, 416], [464, 248], [472, 558]]);
+    const result = generatePrototype({ director: plan, cwd, output: 'suite.rp', verifyMode: 'fast' });
+    assert.equal(result.status, 'completed', JSON.stringify(result.diagnostics));
+    assert.equal(result.counts.problems, 0);
+    const report = JSON.parse(readFileSync(result.director.manifest));
+    assert.equal(report.length, 5);
+    assert.deepEqual(report[3].size, [928, 496]);
+    const native = JSON.parse(readFileSync(join(cwd, 'suite.assets', 'language-ir.json')));
+    const ir = JSON.stringify(native);
+    assert.match(ir, /#FDFEFF/);
+    assert.match(ir, /#1839BA/);
+    assert.match(ir, /work_views/);
+    assert.doesNotMatch(ir, /configurator|interface_shade/);
+    const three = structuredClone(plan);
+    three.chapters = three.chapters.slice(0, 3);
+    assert.equal(generatePrototype({ director: three, cwd }).status, 'storyboard-valid');
+    three.chapters[0] = blurb('intro', 'statement', { align: 'left' });
+    assert.equal(generatePrototype({ director: three, cwd }).status, 'storyboard-valid');
+  } finally { rmSync(cwd, { force: true, recursive: true }); }
+});
+
+test('every composition variant resolves its own frame and text-safe placement', () => {
+  const plan = sample();
+  const hero = plan.chapters[0];
+  for (const [variant, ratio, safeSide] of [
+    ['split-right', [560, 520], 'right'], ['centered', [944, 416], 'none'],
+    ...['left', 'right', 'top', 'bottom', 'center', 'none'].map(side => ['editorial', [1920, 820], side]),
+  ]) {
+    hero.variant = variant;
+    Object.assign(hero.asset, { ratio, safeSide });
+    const result = generatePrototype({ director: plan });
+    assert.equal(result.status, 'storyboard-valid', JSON.stringify(result.diagnostics));
+    assert.deepEqual(result.slots[0].frame, ratio);
+  }
+  const values = {
+    'right-large': [[576, 484], [352, 234], [352, 234]],
+    'two-wide': [[464, 360], [464, 360]],
+    'three-across': [[304, 334], [304, 334], [304, 334]],
+    asymmetric: [[544, 318], [384, 318], [384, 292], [544, 292]],
+  };
+  const bento = plan.chapters[1];
+  const seed = bento.tiles[0];
+  for (const [variant, frames] of Object.entries(values)) {
+    bento.variant = variant;
+    bento.tiles = frames.map((ratio, i) => ({...seed, id:'feature' + i, asset: {
+      ...seed.asset, ratio, shot:'feature' + i, source:{kind:'image',path:'feature' + i + '.png'},
+    }}));
+    const result = generatePrototype({ director: plan });
+    assert.equal(result.status, 'storyboard-valid', JSON.stringify(result.diagnostics));
+    assert.deepEqual(result.slots.slice(1, 1 + frames.length).map(slot => slot.frame), frames);
+  }
 });
