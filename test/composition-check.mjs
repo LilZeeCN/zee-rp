@@ -165,6 +165,7 @@ test('flagship assembles fixed/full-width dynamic panels, native chapter reveals
   const bytes = readFileSync(output);
   const model = readRp(bytes);
   assert.equal(model.counts.problems,0);
+  assert.ok(model.containedWidgets.some(widget => widget.name.endsWith('Outer shadow 2')));
   const scroll = model.pages[0].interactions.find(event => event.event === 'OnScroll');
   assert.ok(scroll.cases[0].actions.some(action => action.className.includes('FadeWidgetAction')));
   assert.ok(scroll.cases[0].actions.some(action => action.className.includes('MoveWidgetAction')));

@@ -166,6 +166,7 @@ def compile_flagship(page, plan, path):
                                    x=inset + 294, y=91, radius=35,
                                    gradient={"type": "radial", "stops": ["#FFFBF3", "#E8DBCF"]},
                                    shadow=[{"x": 1, "y": 12, "blur": 32, "color": "#46302433"},
+                                           {"x": -2, "y": 4, "blur": 17, "color": "#7F552520"},
                                            {"inset": True, "x": 0, "y": 1, "blur": 4, "color": "#FFFFFFB0"}]))
             children.insert(1, {"id": f"{key}_views", "name": f"{headline} · Product views", "type": "dynamic-panel",
                                 "x": inset + 302, "y": 99, "w": panel_width, "h": panel_height, "states": states})

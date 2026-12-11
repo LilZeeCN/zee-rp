@@ -13,7 +13,7 @@
 
 在独立 RP/1 结构中，动态面板可声明 `fullWidth: true` 与 `fixed: {horizontal: "center", vertical: "top"}`。面板状态的 `backdrop` 可包含 `fill` 和 `src`。全宽影响面板背景，子元件的尺寸按源稿保留。导航的半透明覆盖由原生面板填色实现。
 
-形状的 `gradient` 可声明线性或径向、多色停靠点与偏移。逐角圆角用 `radius` 加 `corners` 指定，Axure RP9 在启用的角上使用同一个半径。形状可以同时使用内阴影和外阴影。叠加的外阴影在 Axure 内以独立形状保留。进入视口动效用章节的 `reveal: "fade"` 或 `"rise"`，也可以用页面级 `reveal: [{target, effect, offset, duration}]`。滚动触发由原生页面事件执行，视口判断以 Axure 表达式保存。
+形状的 `gradient` 可声明线性或径向、多色停靠点与偏移。逐角圆角用 `radius` 加 `corners` 指定，Axure RP9 在启用的角上使用同一个半径。形状可以同时使用内阴影和外阴影。不透明表面可以叠加外阴影，Axure 以独立形状保留这些阴影。进入视口动效用章节的 `reveal: "fade"` 或 `"rise"`，也可以用页面级 `reveal: [{target, effect, offset, duration}]`。滚动触发由原生页面事件执行，视口判断以 Axure 表达式保存。
 
 `export_prototype` 接收 `webFonts` 数组。把 Axure 文本使用的字体族填入 `family`，把本地字体文件或 HTTPS 字体地址填入 `src`。可变字体可写 `weight: [100, 900]`。本地字体随官方 HTML 输出目录一起携带。排印可通过 RP/1 文本的 `fontSize`、`fontWeight`、`letterSpacing`、`lineHeight` 指定。
 

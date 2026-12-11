@@ -225,15 +225,25 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
       if ((item.strokes ?? []).some(s => s.fill?.type !== 1) || item.textPadding?.length) fail('unsupported stroke or padding');
     }
     const kind = group ? 'Layer' : item.backgroundFills?.[0]?.type === 3 ? 'ImageBox' : 'VectorShape';
-    // RP9 owns a single outer-shadow slot per widget. Extra outer layers are
-    // native transparent shapes placed behind the author's surface.
+    // Each companion needs a real silhouette for the native SVG shadow filter.
+    // The opaque top surface covers that silhouette and leaves its shadow visible.
     const outerLayers = item.nativeMaterial?.shadows?.filter(shadow => !shadow.inset) ?? [];
     const shadowWidgets = [];
-    for (let i = outerLayers.length - 1; i > 0; i--) {
-      shadowWidgets.push(...emit({
-        ...item, name: `${item.name} · Outer shadow ${i + 1}`, backgroundFills: [], strokes: [],
-        text: undefined, nativeMaterial: { corners: item.nativeMaterial.corners, shadows: [outerLayers[i]] },
-      }));
+    if (outerLayers.length > 1) {
+      const colors = item.nativeMaterial.gradient?.colors ?? [item.backgroundFills?.[0]?.color];
+      if ((item.opacity ?? 1) !== 1 || !colors.every(fill => fill && (fill.a ?? 1) === 1)) {
+        fail('multiple outer shadows require an opaque fill');
+      }
+      for (let i = outerLayers.length - 1; i > 0; i--) {
+        shadowWidgets.push(...emit({
+          ...item,
+          name: `${item.name} · Outer shadow ${i + 1}`,
+          backgroundFills: [{ type: 1, enabled: true, color: colors[0] }],
+          strokes: [],
+          text: undefined,
+          nativeMaterial: { corners: item.nativeMaterial.corners, shadows: [outerLayers[i]] },
+        }));
+      }
     }
     const id = newId(), styleId = newId();
     emittedWidgets++;
