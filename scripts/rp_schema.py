@@ -119,11 +119,14 @@ def language_schema():
               "size": ref("sizePair"),
               **{k: event_value for k, event in EVENT_SHORTHANDS.items() if event not in PANEL_GESTURES and event != "itemload"},
               **{k: ref("size") if k in {"w", "h"} else string_expr if k == "anchor" else ref("coordExpr") if k in {"x", "y", "right", "bottom"} else numeric for k in GEOMETRY}}
+    position_ratio = {"type": "number", "minimum": 0, "maximum": 1}
+    defs["imageFocus"] = obj({"x": position_ratio, "y": position_ratio})
+    defs["panelBackdrop"] = obj({"fill": string_expr, "src": ref("src")})
     defs["panelState"] = {
         "type": "object",
         "properties": {
             "id": ident, "state": ident, "name": text, "title": text, "label": text,
-            "root": ref("node"), "children": ref("children"),
+            "root": ref("node"), "children": ref("children"), "backdrop": ref("panelBackdrop"),
             "layout": ref("layout"),
             "w": ref("size"), "h": ref("size"), "gap": numeric, "padding": padding,
             "align": ref("alignBox"),
@@ -160,6 +163,14 @@ def language_schema():
         "spans": array({"type": "object"}), "points": array(number),
         "borderSides": ref("borderSides"), "shadow": ref("dataValue"),
         "direction": ref("direction"), "src": ref("src"),
+        "fullWidth": boolean_t, "fit": {"enum": ["stretch", "cover"]}, "focus": ref("imageFocus"),
+        "fixed": obj({"horizontal": {"enum": ["left", "center", "right"]},
+                      "vertical": {"enum": ["top", "center", "bottom"]}, "keepInFront": boolean_t,
+                      "marginX": numeric, "marginY": numeric}),
+        "corners": {**array({"enum": ["topLeft", "topRight", "bottomRight", "bottomLeft"]}), "uniqueItems": True},
+        "gradient": either(string_expr, obj({"type": {"enum": ["linear", "radial"]}, "angle": numeric,
+                           "center": ref("imageFocus"), "from": string_expr, "to": string_expr,
+                           "stops": array(either(string_expr, obj({"color": string_expr, "offset": position_ratio}, ["color"])), 2)})),
     }
     numeric_fields = {"x", "y", "flex", "gap", "columnGap", "fontSize", "fontWeight", "lineGap", "lineHeight", "radius", "headerHeight", "headerRadius", "rowRadius", "tableGap", "inputHeight", "inputRadius", "titleFontSize", "submitHeight", "labelWidth", "headerFontSize", "headerFontWeight", "width", "listWidth", "masterWidth", "bodyHeight"}
 
@@ -554,15 +565,37 @@ def language_schema():
         for role, props in COMPOSITION_CONTRACT["roles"].items()
     ]
     defs["compositionVisual"] = json.loads(Path(__file__).with_name("rplang").joinpath("visual-relations-contract.json").read_text(encoding="utf-8"))
-    defs["composition"] = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
+    ordinary_composition = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
         "visual": ref("compositionVisual"),
         "title": nonempty, "layout": {"enum": COMPOSITION_CONTRACT["layouts"]},
         "navigation": obj({"id": ident, "label": nonempty, "goto": ident}, ["id", "label", "goto"]),
         "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])
+    reveal_effect = {"enum": ["fade", "rise"]}
+    route = obj({"label": nonempty, "target": ident}, ["label", "target"])
+    tile = obj({"id": ident, "title": nonempty, "body": text, "image": ref("src"),
+                "focus": ref("imageFocus"), "icon": text}, ["id", "title", "image"])
+    finish = obj({"id": ident, "label": nonempty, "image": ref("src")}, ["id", "label", "image"])
+    chapter_types = {
+        "hero": ({"image": ref("src"), "cta": route}, ["image"]),
+        "bento": ({"tiles": {**array(tile, 3), "maxItems": 3}}, ["tiles"]),
+        "detail": ({"image": ref("src")}, ["image"]),
+        "configurator": ({"options": {**array(finish, 2), "maxItems": 4}}, ["options"]),
+    }
+    chapters = [obj({"id": ident, "role": {"const": role}, "title": nonempty, "eyebrow": text, "body": text,
+                     "tone": {"enum": ["light", "dark"]}, "reveal": reveal_effect, **props}, ["id", "role", *required])
+                for role, (props, required) in chapter_types.items()]
+    flagship = obj({"layout": {"const": "flagship"}, "brand": nonempty, "title": nonempty, "displayFont": nonempty,
+                    "navigation": {**array(route), "maxItems": 4},
+                    "blocks": {**array({"oneOf": chapters}, 1), "maxItems": 12}},
+                   ["layout", "brand", "title", "blocks"])
+    defs["composition"] = either(ordinary_composition, flagship)
+    reveal = obj({"target": ref("reference"), "effect": reveal_effect,
+                  "duration": nonnegative_int, "offset": nonnegative_int}, ["target"])
     page = obj({"id": ident, "name": text, "device": {"enum": sorted(DEVICE_CANVAS_PRESETS)}, "shell": {"enum": sorted(DEVICE_CANVAS_PRESETS)},
                 "domain": {"enum": ["web", "mobile", "doc", "test"]},
                 "canvas": either(obj({"w": {"type": "number", "exclusiveMinimum": 0}, "h": {"type": "number", "exclusiveMinimum": 0}}, ["w", "h"]), {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2}),
                 "root": ref("node"), "composition": ref("composition"), "on": ref("events"), "onLoad": event_value,
+                "alignment": {"enum": ["left", "center"]}, "reveal": array(reveal),
                 "reflow": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"enum": ["row", "column"]}}},
                 "layout": either(ref("node"), array(ref("node"))), "slot": special["slots"], "views": selection_views,
                 "master": master_ref, "masters": either(ident, array(master_ref)),

@@ -470,7 +470,7 @@ export function buildInteractiveRp(
     stageReport.push({ page:label, role:'scene', ...stageInfo(start) });
     let buffer = backend === 'native' ? stageBuffer(start) : dedupStagePageNames(stageBuffer(start),prefix);
     for (const dp of stage.dynamicPanels ?? []) {
-      buffer = createPanel(buffer, {pageName:'Page 1',name:dp.name,states:dp.states.map(s=>s.name),x:dp.x,y:dp.y,width:dp.w,height:dp.h}).file;
+      buffer = createPanel(buffer, {pageName:'Page 1',name:dp.name,states:dp.states.map(s=>s.name),x:dp.x,y:dp.y,width:dp.w,height:dp.h,fullWidth:dp.fullWidth,fixed:dp.fixed,backdrops:dp.states.map(s=>s.backdrop)}).file;
       for (const state of dp.states) {
         const source = assemble(state,`${label}/${dp.name}/${state.name}`,state.prefix ?? state.name);
         const filled = fillPanelState(source,buffer,{sourcePage:'Page 1',targetPage:'Page 1',panel:dp.name,state:state.name,version:9});

@@ -106,7 +106,7 @@ export const verifyStepItemsSchema = {
 
 export const mcpInstructions = [
   'Create an editable Axure .rp from RP/1 with generate_prototype. Use prototype_recipe for runnable examples, includeImage:true for direct visual review, and diagnose_prototype to repair source errors. For a free canvas project use studio_describe(topic="workflow") before writing.',
-  'For a new design, decide what the reader needs to understand before choosing a layout or theme. Where a real state should change the visual expression, use pages[].composition.visual in the normal generate_prototype spec and keep the original facts, controls and events editable; do not turn them into a screenshot. Use ordinary composition when it is clearer.',
+  'For a new design, decide what the reader needs to understand before choosing a layout or theme. Where a real state should change the visual expression, use pages[].composition.visual in the normal generate_prototype spec and keep the original facts, controls and events editable; do not turn them into a screenshot. Use composition.layout="flagship" with hero, bento, detail and configurator blocks for a product launch. See the RP/1 schema for chapter inputs.',
   'Use revise_prototype to edit an existing RP/1 project with its .rp; preserve the shared baseline for native edits.',
   'Use export_prototype for official Axure HTML from an existing .rp, and verify_prototype to run real clicks, drags, swipes, fills, waits and geometry/state assertions in headless Chrome. Use gui_roundtrip when evidence must include editor open/save/reopen. Report structure, HTML export and browser behavior as separate results.',
 ].join(' ');
@@ -522,7 +522,46 @@ export function revisePrototype(input, { generate, sync }) {
   }
 }
 
-export async function exportPrototype({ rp, output, cwd, projectDir, baseline, includeWidgetMap = true }) {
+function prepareWebFonts(webFonts, workDir) {
+  if (!Array.isArray(webFonts) || webFonts.length > 24) {
+    throw Object.assign(new Error('webFonts 需要至多 24 个字体映射。'), { code: 'E_WEB_FONT' });
+  }
+  const invalid = (index, message) => {
+    throw Object.assign(new Error(`webFonts[${index}] ${message}`), { code: 'E_WEB_FONT' });
+  };
+  return webFonts.map((face, index) => {
+    const { family, src, weight = 400, style = 'normal' } = face ?? {};
+    if (typeof family !== 'string' || !/^[\p{L}\p{N} _.-]{1,100}$/u.test(family) || !family.trim()) {
+      invalid(index, 'family 需要与 Axure 文本的字体族同名。');
+    }
+    const weights = Array.isArray(weight) ? weight : [weight];
+    if ((Array.isArray(weight) && weights.length !== 2) || weights.some(w => !Number.isInteger(w) || w < 1 || w > 1000)
+        || weights[0] > weights.at(-1) || !['normal', 'italic', 'oblique'].includes(style)) {
+      invalid(index, 'weight 需要是 1–1000 的整数或范围，style 需要是 normal、italic 或 oblique。');
+    }
+    if (typeof src !== 'string' || !src.trim()) invalid(index, 'src 需要是本地字体文件或 HTTPS URL。');
+    let relative, file, url;
+    const formats = { '.woff2': 'woff2', '.woff': 'woff', '.ttf': 'truetype', '.otf': 'opentype' };
+    if (/^https:\/\//i.test(src)) {
+      let remote;
+      try { remote = new URL(src); }
+      catch { invalid(index, 'HTTPS URL 无效。'); }
+      if (remote.username || remote.password || /[<>'"\\]/.test(remote.href)) invalid(index, 'HTTPS URL 含不支持的字符。');
+      url = remote.href;
+    } else {
+      const path = resolve(workDir, src);
+      assertNotProtected(path);
+      const ext = extname(path).toLowerCase();
+      if (!formats[ext] || !existsSync(path) || !lstatSync(path).isFile()) invalid(index, '字体文件需要是 WOFF2、WOFF、TTF 或 OTF。');
+      file = readFileSync(path);
+      relative = `resources/fonts/rp1/${digest(file).slice(0, 24)}${ext}`;
+      url = relative;
+    }
+    return { relative, file, css: `font-family:'${family}';src:url('${url}');font-style:${style};font-weight:${weights.join(' ')};font-display:swap;` };
+  });
+}
+
+export async function exportPrototype({ rp, output, cwd, projectDir, baseline, includeWidgetMap = true, webFonts = [] }) {
   const workDir = resolveWorkDir(cwd ?? projectDir);
   const source = resolve(workDir, rp);
   let rpVersion;
@@ -553,12 +592,15 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
     if (lstatSync(target, { throwIfNoEntry: false })) {
       throw Object.assign(new Error('输出路径已存在。'), { code: 'E_HTML_OUTPUT_EXISTS' });
     }
+    stage = 'web-fonts';
+    const fonts = prepareWebFonts(webFonts, workDir);
     stage = 'assembly';
     const { runAssemblyBridgeAsync } = await import('../tools/native-assembly/bridge.mjs');
     const { output: htmlDir, entry, identity, generatorSettings } = await runAssemblyBridgeAsync({
       command: 'export',
       version: Number(rpVersion),
       args: [source, target],
+      webFonts: fonts,
     });
     let widgetMap = null, mappingDiagnostic;
     try {
@@ -597,8 +639,8 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
     if (error.stderr) {
       try { nativeError = JSON.parse(error.stderr.trim()); } catch { /* Keep the original error. */ }
     }
-    const code = nativeError?.code ?? (typeof error.code === 'string' && (error.code.startsWith('E_HTML_') || error.code.startsWith('E_ASSEMBLY_'))
-      ? error.code : { input: 'E_HTML_RP', output: 'E_HTML_OUTPUT', assembly: 'E_HTML_EXPORT' }[stage]);
+    const code = nativeError?.code ?? (typeof error.code === 'string' && (error.code.startsWith('E_HTML_') || error.code.startsWith('E_ASSEMBLY_') || error.code === 'E_WEB_FONT')
+      ? error.code : { input: 'E_HTML_RP', output: 'E_HTML_OUTPUT', 'web-fonts': 'E_WEB_FONT', assembly: 'E_HTML_EXPORT' }[stage]);
     const nextAction = stage === 'input' ? '使用 generate_prototype 返回的 output，或指定一份可读取的 RP9/RP11 .rp。'
       : stage === 'output' || code === 'E_ASSEMBLY_OUTPUT' ? '为 output 指定一个父目录已存在、尚未创建的输出目录。'
       : '用 runtime_info 查看宿主，检查对应 Axure 安装、已验证构建和本机 .NET。';
@@ -640,6 +682,13 @@ export function authoringTools({ generate, sync, listTools }) {
         output: { type: 'string', minLength: 1 },
         baseline: { type: 'string', minLength: 1 },
         includeWidgetMap: { type: 'boolean' },
+        webFonts: { type: 'array', maxItems: 24, items: {
+          type: 'object', required: ['family', 'src'], additionalProperties: false, properties: {
+            family: { type: 'string' }, src: { type: 'string' },
+            weight: { anyOf: [{ type: 'integer' }, { type: 'array', minItems: 2, maxItems: 2, items: { type: 'integer' } }] },
+            style: { enum: ['normal', 'italic', 'oblique'] },
+          },
+        } },
         cwd: { type: 'string', minLength: 1 },
         projectDir: { type: 'string', minLength: 1 },
       }, required: ['rp'], additionalProperties: false },

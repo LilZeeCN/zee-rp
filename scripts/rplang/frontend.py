@@ -2031,7 +2031,7 @@ class Frontend:
                         fail("E_SIZE", pp, "Size must be nonnegative")
             elif key in {"x", "y", "right", "bottom", "rotation", "flex", "gap", "columnGap", "rowGap", "radius", "fontSize", "fontWeight", "textPaddingX", "lineGap", "lineHeight", "letterSpacing", "opacity", "strokeWidth", "backdropBlur", "maxLines"}:
                 self.typecheck(value, "number", pp)
-                if key not in {"x", "y", "right", "bottom", "rotation"} and value < 0:
+                if key not in {"x", "y", "right", "bottom", "rotation", "letterSpacing"} and value < 0:
                     fail("E_SIZE", pp, "Value must be nonnegative")
                 if key == "fontSize":
                     validate_font_size(value, pp)
@@ -2049,7 +2049,7 @@ class Frontend:
                     valid_rgba = bool(re.fullmatch(r"rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)", value))
                     if not (valid_token or valid_hex or valid_rgba or value == "transparent"):
                         fail("E_COLOR", pp, "Expected a known $color-token, #RGB, #RRGGBB, #RRGGBBAA, or rgba(...)")
-            elif key in {"native", "multiline", "readOnly", "equalHeight", "wrap", "italic", "underline", "strikethrough", "smooth", "borderTop", "borderBottom", "borderLeft", "borderRight", "visible", "hidden", "checked", "selected", "disabled", "multiple"}:
+            elif key in {"native", "multiline", "readOnly", "equalHeight", "wrap", "italic", "underline", "strikethrough", "smooth", "fullWidth", "borderTop", "borderBottom", "borderLeft", "borderRight", "visible", "hidden", "checked", "selected", "disabled", "multiple"}:
                 self.typecheck(value, "boolean", pp)
             elif key == "maxLength":
                 if type(value) is not int or not 0 <= value <= 2147483647:
@@ -2148,8 +2148,87 @@ class Frontend:
                         validate_font_size(value, ptr(sp, key))
                     elif key not in {"fill", "stroke", "color", "fontFamily"} and value < 0:
                         fail("E_SIZE", ptr(sp, key), "Style value must be nonnegative")
-        if kind == "image" and not values.get("src"):
-            fail("E_PROPERTY_REQUIRED", ptr(path, "src"), "Image requires src")
+        if "corners" in values:
+            corners = values["corners"]
+            allowed = ("topLeft", "topRight", "bottomRight", "bottomLeft")
+            if not isinstance(corners, list) or any(corner not in allowed for corner in corners) or len(set(corners)) != len(corners):
+                fail("E_CORNER", ptr(path, "corners"), "Choose unique corner names")
+        if isinstance(values.get("gradient"), dict):
+            gradient = values["gradient"]
+            gp = ptr(path, "gradient")
+            fields(gradient, {"type", "angle", "center", "stops", "from", "to"}, gp)
+            if gradient.get("type", "linear") not in ("linear", "radial"):
+                fail("E_GRADIENT", ptr(gp, "type"), "Choose linear or radial")
+            if "angle" in gradient:
+                self.typecheck(gradient["angle"], "number", ptr(gp, "angle"))
+            if "center" in gradient:
+                cp = ptr(gp, "center")
+                fields(gradient["center"], {"x", "y"}, cp)
+                for axis in ("x", "y"):
+                    value = gradient["center"].get(axis, 0.5)
+                    if type(value) not in (int, float) or not 0 <= value <= 1:
+                        fail("E_GRADIENT", ptr(cp, axis), "Center coordinates must be between 0 and 1")
+            stops = gradient.get("stops", [gradient.get("from"), gradient.get("to")])
+            if not isinstance(stops, list) or len(stops) < 2:
+                fail("E_GRADIENT", ptr(gp, "stops"), "Provide at least two stops")
+            previous = 0
+            for index, stop in enumerate(stops):
+                sp = ptr(ptr(gp, "stops"), index)
+                fraction = index / (len(stops) - 1)
+                if isinstance(stop, dict):
+                    fields(stop, {"color", "offset"}, sp)
+                    offset, color = stop.get("offset", fraction), stop.get("color")
+                else:
+                    offset, color = fraction, stop
+                if not isinstance(color, str) or not color or type(offset) not in (int, float) or not previous <= offset <= 1:
+                    fail("E_GRADIENT", sp, "Provide a color and a nondecreasing offset between 0 and 1")
+                self._check_color_tokens({"color": color}, sp)
+                previous = offset
+        if isinstance(values.get("shadow"), (dict, list)):
+            layers = values["shadow"] if isinstance(values["shadow"], list) else [values["shadow"]]
+            inner_shadows = 0
+            for index, layer in enumerate(layers):
+                sp = ptr(ptr(path, "shadow"), index)
+                fields(layer, {"x", "y", "blur", "spread", "color", "inset"}, sp)
+                for key in ("x", "y", "blur", "spread"):
+                    if key in layer:
+                        self.typecheck(layer[key], "number", ptr(sp, key))
+                    if key == "blur" and layer.get(key, 0) < 0:
+                        fail("E_SHADOW", ptr(sp, key), "Blur must be nonnegative")
+                if "inset" in layer:
+                    self.typecheck(layer["inset"], "boolean", ptr(sp, "inset"))
+                if "color" in layer:
+                    self.typecheck(layer["color"], "text", ptr(sp, "color"))
+                    self._check_color_tokens(layer, sp)
+                inner_shadows += bool(layer.get("inset"))
+                if inner_shadows > 1:
+                    fail("E_SHADOW", sp, "A native shape accepts one inner shadow")
+        if kind == "image":
+            if not values.get("src"):
+                fail("E_PROPERTY_REQUIRED", ptr(path, "src"), "Image requires src")
+            if values.get("fit", "stretch") not in ("stretch", "cover"):
+                fail("E_IMAGE_FIT", ptr(path, "fit"), "Choose stretch or cover")
+            if "focus" in values:
+                fp = ptr(path, "focus")
+                if values.get("fit") != "cover":
+                    fail("E_IMAGE_FIT", fp, "focus requires fit=cover")
+                fields(values["focus"], {"x", "y"}, fp)
+                for axis in ("x", "y"):
+                    value = values["focus"].get(axis, 0.5)
+                    if type(value) not in (int, float) or not 0 <= value <= 1:
+                        fail("E_IMAGE_FIT", ptr(fp, axis), "Focus coordinates must be between 0 and 1")
+        if kind == "dynamic-panel" and "fixed" in values:
+            fixed = values["fixed"]
+            fp = ptr(path, "fixed")
+            fields(fixed, {"horizontal", "vertical", "marginX", "marginY", "keepInFront"}, fp)
+            for axis, choices in (("horizontal", ("left", "center", "right")), ("vertical", ("top", "center", "bottom"))):
+                if axis in fixed and fixed[axis] not in choices:
+                    fail("E_PANEL_PIN", ptr(fp, axis), f"Choose {', '.join(choices)}")
+            for key in ("marginX", "marginY"):
+                if key in fixed:
+                    self.typecheck(fixed[key], "number", ptr(fp, key))
+            if "keepInFront" in fixed:
+                self.typecheck(fixed["keepInFront"], "boolean", ptr(fp, "keepInFront"))
         if "name" in source:
             eval_name = self.expression(source["name"], env, ptr(path, "name")) if isinstance(source["name"], str) and source["name"].startswith("$") and env else source["name"]
             self.typecheck(eval_name, "text", ptr(path, "name"))
@@ -2195,7 +2274,7 @@ class Frontend:
                 sp = ptr(ptr(path, "states"), i)
                 if not isinstance(state, dict):
                     fail("E_STATE", sp, "Panel state must be an object with 'id' and 'root' (or 'children')")
-                fields(state, {"id", "name", "root"}, sp)
+                fields(state, {"id", "name", "root", "backdrop"}, sp)
                 if "name" in state:
                     self.typecheck(state["name"], "text", ptr(sp, "name"))
                 sid = ident(state.get("id"), ptr(sp, "id"))
@@ -2203,8 +2282,16 @@ class Frontend:
                     fail("E_STATE", sp, f"Duplicate state '{sid}'")
                 if not isinstance(state.get("root"), dict):
                     fail("E_STATE", ptr(sp, "root"), f"Panel state '{sid}' requires a 'root' node object or 'children' array")
+                backdrop = state.get("backdrop")
+                if "backdrop" in state:
+                    bp = ptr(sp, "backdrop")
+                    fields(backdrop, {"fill", "src"}, bp)
+                    if not backdrop or any(not isinstance(v, str) or not v.strip() for v in backdrop.values()):
+                        fail("E_PANEL_BACKDROP", bp, "Use a fill token/color or a nonempty image src")
+                    self._check_color_tokens(backdrop, bp)
                 names.add(sid)
                 values["states"].append({"name": sid, "prefix": values["name"] + "-" + sid,
+                    **({"backdrop": backdrop} if backdrop else {}),
                     "root": self.node(state.get("root"), logical + "/" + sid, env,
                                       ptr(sp, "root"), stack, panel_depth + 1)})
             self.symbols[logical]["states"] = sorted(names)
@@ -3893,6 +3980,12 @@ class Frontend:
             value = self.runtime(action.get("value"), scope, ptr(path, "value"), expected=self.variables[variable]["type"])
             if value["kind"] != "literal": out["runtime"] = value
             else: out["value"] = value["value"]
+        if kind in ("show", "hide") and ("animation" in action or "duration" in action):
+            if action.get("animation", "fade") not in PANEL_ANIMATIONS:
+                fail("E_ENUM", ptr(path, "animation"), "Choose a native fade or slide animation")
+            duration = action.get("duration", 250)
+            if type(duration) is not int or duration < 0:
+                fail("E_SIZE", ptr(path, "duration"), "Animation duration must be a nonnegative integer")
         if kind == "rotate":
             rot_type = action.get("rotateType", "delta")
             if rot_type not in ("delta", "location"):
@@ -4799,6 +4892,54 @@ class Frontend:
                 out.extend(self._lower_cases_stmt(payload, scope, path, title, native, guard_ast=guard_ast))
         return out
 
+    def compile_scroll_reveals(self, declarations, scope, path, page_events):
+        if not isinstance(declarations, list):
+            fail("E_SCROLL_REVEAL", path, "Expected a list of viewport reveals")
+        seen = set()
+        for i, reveal in enumerate(declarations):
+            rp = ptr(path, i)
+            fields(reveal, {"target", "effect", "offset", "duration"}, rp)
+            ref = reveal.get("target")
+            target = self.resolve(ref, scope, ptr(rp, "target"))
+            if target["id"] in seen or target["id"].count("/") != 1:
+                fail("E_SCROLL_REVEAL", rp, "Reveal requires a unique top-level widget")
+            seen.add(target["id"])
+            effect = reveal.get("effect", "fade")
+            offset, duration = reveal.get("offset", 40), reveal.get("duration", 440)
+            if effect not in ("fade", "rise") or any(type(n) is not int or n < 0 for n in (offset, duration)):
+                fail("E_SCROLL_REVEAL", rp, "Choose fade or rise and nonnegative integer offset/duration")
+            variable = "rp1_reveal_" + hashlib.sha256(target["id"].encode()).hexdigest()[:12]
+            self.variables[variable] = {"type": "number", "value": 0}
+            actions = [{"type": "show", "target": ref, "animation": "fade", "duration": duration}]
+            initialize = [{"type": "hide", "target": ref, "animation": "none", "duration": 0}]
+            if effect == "rise":
+                actions.append({"type": "move", "target": ref, "mode": "delta", "y": -24, "duration": duration, "easing": "easeOutCubic"})
+                initialize.insert(0, {"type": "move", "target": ref, "mode": "delta", "y": 24, "duration": 0})
+            local_ref = target["id"].rsplit("/", 1)[-1]
+            events = self.events({"scroll": {"cases": [{
+                "label": f"Reveal {local_ref} on entry",
+                "when": f"=({variable} == 0) && (Window.scrollY + Window.height >= @{local_ref}.top + {offset})",
+                "actions": [*actions, {"type": "set-variable", "variable": variable, "value": 1}],
+            }]}}, scope, rp, page=True)
+            scroll = next((e for e in page_events if e["event"] == "OnScroll"), None)
+            if scroll is None:
+                scroll = {"event": "OnScroll", "cases": []}
+                page_events.append(scroll)
+            scroll["cases"].extend(events[0]["cases"])
+            load = next((e for e in page_events if e["event"] == "OnLoad"), None)
+            if load is None:
+                load = {"event": "OnLoad", "cases": []}
+                page_events.append(load)
+            load["cases"].insert(0, {"description": f"Initialize {local_ref} reveal", "isNewIfGroup": True,
+                                  "actions": [*(self.action(item, scope, rp) for item in initialize),
+                                              {"type": "set-variable", "variable": variable, "value": 0}]})
+            initial_case = copy.deepcopy(events[0]["cases"][0])
+            initial_case["description"] = f"Reveal {local_ref} if initially in view"
+            for item in initial_case["actions"]:
+                if "duration" in item:
+                    item["duration"] = 0
+            load["cases"].append(initial_case)
+
     def events(self, declarations, scope, path, page=False):
         if not isinstance(declarations, dict):
             fail("E_EVENT", path, "on must map event names to action arrays")
@@ -5058,7 +5199,7 @@ class Frontend:
         lowered["pages"] = []
         for i, page in enumerate(pages):
             pp = ptr("/pages", i)
-            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow"}, pp)
+            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal"}, pp)
             if "slug" in page:
                 if "id" in page and page["id"] != page["slug"]:
                     fail("E_PAGE", ptr(pp, "slug"), "slug 与 id 冲突；只保留一个")
@@ -5082,6 +5223,12 @@ class Frontend:
                       **({"domain": page["domain"]} if "domain" in page else ({"domain": self.spec["domain"]} if "domain" in self.spec else {})),
                       **({"device": page["device"]} if "device" in page else {}),
                       "root": self.node(page["root"], pid, {}, ptr(pp, "root")), "interactions": []}
+            if page.get("reveal"):
+                result["scrollReveal"] = True
+            if "alignment" in page:
+                if page["alignment"] not in ("left", "center"):
+                    fail("E_PAGE", ptr(pp, "alignment"), "Choose left or center")
+                result["alignment"] = page["alignment"]
             if "reflow" in page:
                 spec_reflow = page["reflow"]
                 reflow_path = ptr(pp, "reflow")
@@ -5145,6 +5292,8 @@ class Frontend:
             self.current_trigger_id = None
             page_events = self.events(page.get("on", {}), pid, ptr(pp, "on"), page=True)
             load_cases = []
+            if "reveal" in page:
+                self.compile_scroll_reveals(page["reveal"], pid, ptr(pp, "reveal"), page_events)
             bindings = page.get("bindings", [])
             if not isinstance(bindings, list):
                 fail("E_BINDING", ptr(pp, "bindings"), "Expected a binding array")

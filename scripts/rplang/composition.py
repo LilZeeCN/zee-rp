@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .core import _estimate_visual_px, fail, fields, ident, ptr
+from .flagship import compile_flagship
 from .visual_relations import attach_visual_relation, compile_visual_relation
 
 PALETTES = {
@@ -666,6 +667,9 @@ def expand_composition_pages(spec):
         if any(k in page for k in ("root", "layout", "children", "master", "masters", "slot", "device", "shell")) or "device" in spec:
             fail("E_COMPOSITION", p, "Composition owns the visible page. Use an explicit canvas, not a second root, master or device frame.")
         plan = page.pop("composition")
+        if isinstance(plan, dict) and plan.get("layout") == "flagship":
+            compile_flagship(page, plan, p)
+            continue
         fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation", "visual"}, p)
         layout = plan.get("layout", "default")
         if layout not in COMPOSITION_CONTRACT["layouts"]:

@@ -46,7 +46,7 @@ const visualRelationsSchema = JSON.parse(readFileSync(new URL('./rplang/visual-r
 // full RP/1 source contract and compiler, where scene bounds and IDs are known.
 const visualRelationsToolSchema = { type: visualRelationsSchema.type, required: visualRelationsSchema.required };
 const semanticCompositionSchema = { type: 'object', required: ['title', 'blocks'],
-  properties: { visual: visualRelationsToolSchema },
+  properties: { visual: visualRelationsToolSchema, layout: { type: "string" }, displayFont: { type: "string" } },
   description: 'Native layout. visual optionally binds an editable scene to a real input. Full shape: RP/1 source schema.' };
 const resolveInWork = (p, explicitDir) => {
   if (typeof p !== 'string' || !p) return p;
@@ -1824,7 +1824,10 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     }
     stage = 'native';
     const staged = join(artifactDir, 'prototype.rp');
-    const handoffMode = nativeHandoff ?? (spec.pages?.some?.(p => p.composition) ? 'strict' : 'off');
+    const usesViewportReveal = spec.pages?.some?.(page => page.reveal?.length
+      || (page.composition?.layout === 'flagship' && page.composition.blocks?.some(block => block.reveal)));
+    const handoffMode = nativeHandoff ?? (usesViewportReveal ? 'report'
+      : spec.pages?.some?.(p => p.composition) ? 'strict' : 'off');
     if (!['off', 'report', 'strict'].includes(handoffMode))
       throw new Error('nativeHandoff 仅接受 off / report / strict');
     const inspectHandoff = handoffMode !== 'off';
@@ -3863,7 +3866,7 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '生成可接手的 RP9 .rp；简单页面用 composition 写内容和规则，复杂画布用 root。',
+    description: '生成可接手的 RP9 .rp；业务页面用 composition 写内容和规则，产品发布页用 composition.layout=flagship，复杂自由画布用 root。',
     inputSchema: { type: 'object', properties: {
       recipe: { type: 'string', enum: recipes.map(recipe => recipe.id) },
       rp1: { type: 'string' },

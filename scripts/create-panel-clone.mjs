@@ -20,7 +20,7 @@
 //       可用环境变量 AXURE_PANEL_TEMPLATE 指定别的 .rp。
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readRecords, readManifest, encodeManifest, encodeRecord, replaceRecord, insertRecord }
   from './rp-records.mjs';
 import { parsePayload, encodePayload, field }
@@ -49,7 +49,7 @@ function panelTemplateName(file) {
 }
 // TEMPLATE_PANEL_NAME 现在按目标文件版本解析，见 panelTemplateName()。
 
-export function createPanel(file, { pageName, pageIndex, name, states = ['State 1'], x = 100, y = 100, width = 300, height = 200, copyTemplateStates = false }) {
+export function createPanel(file, { pageName, pageIndex, name, states = ['State 1'], x = 100, y = 100, width = 300, height = 200, fullWidth, fixed, backdrops = [], copyTemplateStates = false }) {
   const records = readRecords(file);
   const pageRec = pageIndex === undefined ? resolvePageRecord(file, pageName)
     : records.find(r => r.index === Number(pageIndex) && r.className === 'Axure:Page');
@@ -154,6 +154,15 @@ export function createPanel(file, { pageName, pageIndex, name, states = ['State 
   setProp(3221225573, { X: x, Y: y });
   setProp(3221225577, { Width: width, Height: height });
   field(widget.body, 'fit-to-content').value = false;
+  if (fullWidth !== undefined) field(widget.body, 'is-percent-width').value = fullWidth;
+  if (fixed) {
+    field(widget.body, 'is-fixed').value = true;
+    field(widget.body, 'horizontal-pin-alignment').value = ['left', 'center', 'right'].indexOf(fixed.horizontal ?? 'left');
+    field(widget.body, 'vertical-pin-alignment').value = ['top', 'center', 'bottom'].indexOf(fixed.vertical ?? 'top');
+    field(widget.body, 'horizontal-pin-margin').value = fixed.marginX ?? (fixed.horizontal == null || fixed.horizontal === 'left' ? x : 0);
+    field(widget.body, 'vertical-pin-margin').value = fixed.marginY ?? (fixed.vertical == null || fixed.vertical === 'top' ? y : 0);
+    field(widget.body, 'keep-pinned-in-front').value = fixed.keepInFront ?? true;
+  }
   // A real PanelState record is required for every requested state. An empty GUID is not a state.
   const stateTemplate = synthesizedStateRecord ?? source.find(r => r.className === 'Axure:PanelState');
   const packages = [], pairs = [];
@@ -203,6 +212,37 @@ export function createPanel(file, { pageName, pageIndex, name, states = ['State 
     }
     let nameIndex = ss.indexOf(stateName); if (nameIndex < 0) { nameIndex = ss.length; ss.push(stateName); }
     Object.assign(field(sd.body, 'Name'), { tag: 8, value: nameIndex + 1, text: stateName });
+    const backdrop = backdrops[stateIndex];
+    if (backdrop) {
+      const string = text => {
+        let i = ss.indexOf(text);
+        if (i < 0) { i = ss.length; ss.push(text); }
+        return { tag: 8, value: i + 1, text };
+      };
+      const int = value => ({ tag: 5, value });
+      const map = values => ({ tag: 1, entries: Object.entries(values).map(([k, v]) => [string(k), v]) });
+      const style = sg.objects.get(field(sd.body, 'PanelDiagramStyle').value);
+      const props = field(style.body, 'PropList').items;
+      const put = (key, value) => {
+        const index = props.findIndex(p => (field(p, 'DOAName').value & 0x3fffffff) === key);
+        const prop = map({ DOAName: int(0xc0000000 + key), Value: value });
+        if (index < 0) props.push(prop);
+        else props[index] = prop;
+      };
+      if (backdrop.color) {
+        const { r, g, b, a = 1 } = backdrop.color;
+        const argb = [a, r, g, b].reduce((acc, channel) => (acc << 8) | Math.round(channel * 255), 0) >>> 0;
+        put(7, map({ 'fill-type': string('solid'), 'fill-color': int(argb) }));
+      }
+      if (backdrop.image) {
+        const bytes = Buffer.from(backdrop.image, 'base64');
+        const ext = bytes[0] === 0x89 ? '.png' : '.jpg';
+        put(27, map({ Stream: { tag: 4, value: backdrop.image }, Extension: string(ext),
+          Hash: string(createHash('md5').update(bytes).digest('base64')) }));
+        put(30, int(4));  // Axure ImageRepeat.StretchCover
+        put(34, map({ HorizontalAlignment: int(1), VerticalAlignment: int(1) }));
+      }
+    }
     const stateGuid = gl[sd.id - 1];
     guids.push(stateGuid);
     pairs.push({ tag: 0x13, values: [intern('Axure:PanelState').value, guids.length] });

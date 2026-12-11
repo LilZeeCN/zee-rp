@@ -7,10 +7,10 @@ import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, LanguageError, RADIUS_TOKENS, SPACING_TOKENS, compile_language
 from rplang.core import NODE_PROPS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
-from .fonts import find_unrenderable_glyphs, image_asset_session, load_font, measure_text, wrap_text
-from .tokens import THEMES, resolve_color, snap_token
+from .fonts import find_unrenderable_glyphs, image_asset_session, load_image_asset, load_font, measure_text, wrap_text
+from .tokens import THEMES, hex_to_rgb_float, resolve_color, snap_token
 from .expander import expand_chart_state, expand_kpi_card, expand_modal_new_dish, expand_notice_card, expand_sidebar, expand_table_four_states, expand_topbar, make_box, make_button, make_label
-from .layout import compose_device_shell, emit_tree_to_axvg, is_fill, is_hug, layout_node, measure_node, resolve_size
+from .layout import compose_device_shell, emit_tree_to_axvg, make_axvg_vector_shape, is_fill, is_hug, layout_node, measure_node, resolve_size
 from .audit import audit_prototype, ensure_unique_names, render_flat_children_png, render_structure_overlay_png, summarize_scene_audits, text_ink_geometry
 from .builder import compile_prototype_bundle
 from . import page_cache
@@ -808,10 +808,10 @@ KNOWN_NODE_TYPES = {
 KNOWN_NODE_PROPS = {
     "type", "name", "prefix", "x", "y", "w", "h", "flex", "layout", "padding", "gap", "rotation",
     "columnGap", "rowGap", "align", "justify", "equalHeight", "fill", "stroke", "color",
-    "radius", "isGroup", "bgName", "isModal", "children", "text", "content", "fontSize", "fontFamily",
+    "radius", "corners", "isGroup", "bgName", "isModal", "children", "text", "content", "fontSize", "fontFamily",
     "size", "fontWeight", "weight", "lineHeight", "lineGap", "maxLines", "variant",
     "placeholder", "value", "native", "maxLength", "readOnly", "textPaddingX", "caption", "src", "image", "file",
-    "states", "root", "tree", "title", "titleAlign", "subtitle", "leftIcon", "leftText",
+    "states", "fullWidth", "fixed", "fit", "focus", "root", "tree", "title", "titleAlign", "subtitle", "leftIcon", "leftText",
     "backName", "rightText", "rightName", "buttonText", "headerTitle", "headerRight",
     "emptyHint", "shareText", "claimText", "items", "activeIndex", "cards", "cardHeight",
     "bindDetail", "tabs", "data", "typeLabel", "typeOptions", "fields", "uploadH",
@@ -2290,6 +2290,15 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                 pieces = adaptive_overrides.setdefault(shape["name"], {})
                 for view_id, geometry in owner_views.items():
                     pieces.setdefault(view_id, geometry.copy())
+        if p_spec.get("scrollReveal"):
+            # Absolute-positioned native widgets vanish from the browser scroll height
+            # when hidden. Reserve the page's far edge independently of reveal state.
+            trailing = max((n["_y"] + n["_h"] for n in root_main.get("children", [])), default=ch)
+            rail_marker = make_axvg_vector_shape("scroll-extent", "Scroll extent", 0,
+                                                 max(ch, trailing) - 1, 1, 1, fill_hex="#00000000")
+            em_main["axvg"]["scene"]["items"][0]["scene"]["items"].insert(0, rail_marker)
+        if p_spec.get("alignment") == "center":
+            em_main["axvg"]["pageAlignment"] = "center"
         p_axvg_path = os.path.join(out_dir, f"{p_slug}.axvg.json")
         p_spec_path = os.path.join(out_dir, f"{p_slug}.spec.json")
         with open(p_axvg_path, "w", encoding="utf-8") as f:
@@ -2309,9 +2318,16 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                     canvas = state.get("canvas") or ({"w": 375, "h": 812} if state.get("device") else {"w": dp["w"], "h": dp["h"]})
                     entry = compile_stage(state["tree"], state_tag, canvas, device=state.get("device"), prefix=state_prefix,
                                           kind="panel-state", parent_scene=tag, panel=dp["name"], state=state["name"],
-                                          host_background=dp.get("hostBackground"))
-                    states.append({**entry, "name": state["name"], "prefix": state.get("prefix", state_tag)})
-                panels.append({k: dp[k] for k in ("name", "x", "y", "w", "h")} | {"states": states})
+                                          host_background=resolve_color(state.get("backdrop", {}).get("fill"), theme_dict) or dp.get("hostBackground"))
+                    backdrop_source = state.get("backdrop", {})
+                    backdrop = {}
+                    if "fill" in backdrop_source:
+                        backdrop["color"] = hex_to_rgb_float(resolve_color(backdrop_source["fill"], theme_dict))
+                    if "src" in backdrop_source:
+                        backdrop["image"] = load_image_asset(backdrop_source["src"], base_dir=base_dir)["b64"]
+                    states.append({**entry, "name": state["name"], "prefix": state.get("prefix", state_tag),
+                                   **({"backdrop": backdrop} if backdrop else {})})
+                panels.append({k: dp[k] for k in ("name", "x", "y", "w", "h", "fullWidth", "fixed") if k in dp} | {"states": states})
             for rep in emitted.get("repeaters", []):
                 row = compile_stage(rep["template"], f"{tag}__{rep['name']}__item", {"w": rep["w"], "h": rep["rowHeight"]},
                                     kind="repeater-template", parent_scene=tag, repeater=rep["name"],

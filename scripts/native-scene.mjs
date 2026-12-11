@@ -34,6 +34,10 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
   const list = items => ({ tag: 2, items });
   const map = obj => ({ tag: 1, entries: Object.entries(obj).map(([k, v]) => [str(k), v]) });
   const xy = (x, y) => map({ X: f64(x), Y: f64(y) });
+  if (scene.pageAlignment === 'center') {
+    const pageStyle = graph.objects.get(field(page.body, 'page-style').value);
+    field(pageStyle.body, 'PropList').items.push(map({ DOAName: int(0xc000001a), Value: int(1) }));
+  }
   const newId = () => { guids.push(randomBytes(16).toString('hex')); return guids.length; };
   const created = [];
   const obj = (id, className, body) => {
@@ -68,18 +72,29 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     return ((channel(c.a ?? 1) << 24) | (channel(c.r) << 16) | (channel(c.g) << 8) | channel(c.b)) >>> 0;
   };
   const paint = c => map({ 'fill-type': str('solid'), 'fill-color': int(c ? color(c) : 0) });
-  // 渐变填充：候选编码由 GRADIENT_ENCODING 选择，用于实测 RP9 真实接受的形状
-  const paintGradient = g => {
-    const enc = process.env.GRADIENT_ENCODING || 'A';
-    const cols = (g.colors || []).map(hex => int(color(typeof hex === 'string' ? { r: parseInt(hex.slice(1,3),16)/255, g: parseInt(hex.slice(3,5),16)/255, b: parseInt(hex.slice(5,7),16)/255, a: 1 } : hex)));
-    const offs = (g.offsets || []).map(v => f64(v));
-    const angle = f64(g.angle ?? 180);
-    if (enc === 'A') return map({ 'fill-type': str('linearGradient'), 'fill-colors': list(cols), 'fill-offsets': list(offs), 'fill-angle': angle });
-    if (enc === 'B') return map({ 'fill-type': str('linearGradient'), stops: list(cols.map((c, i) => map({ color: c, offset: offs[i] || f64(0) }))), angle });
-    if (enc === 'C') return map({ 'fill-type': str('gradient'), 'fill-colors': list(cols), 'fill-offsets': list(offs), 'fill-angle': angle });
-    if (enc === 'D') return map({ 'fill-type': str('linearGradient'), 'fill-colors': list(cols), 'fill-offsets': list(offs) });
-    return map({ 'fill-type': str('linearGradient'), 'fill-colors': list(cols), 'fill-offsets': list(offs), 'fill-angle': angle });
+  // Match the RP9 serializer's normalized center, axis endpoints, and ARGB stop values.
+  const paintGradient = gradient => {
+    const { x, y } = gradient.center;
+    const radians = (gradient.angle - 90) * Math.PI / 180;
+    const radial = gradient.type === 'radial';
+    const dx = Math.cos(radians);
+    const dy = Math.sin(radians);
+    const extent = 0.5 / Math.max(Math.abs(dx), Math.abs(dy));
+    const center = radial ? xy(x, y) : xy(x - dx * extent, y - dy * extent);
+    const axis1 = radial ? xy(x - 0.5, y) : xy(x + dx * extent, y + dy * extent);
+    return map({
+      'fill-type': str(radial ? 'radial-gradient' : 'linear-gradient'),
+      'fill-center-point': center,
+      'fill-axis1': axis1,
+      ...(radial ? { 'fill-axis2': xy(x, y - 0.5) } : { 'fill-angle': f64(gradient.angle) }),
+      'fill-offsets': list(gradient.offsets.map(f64)),
+      'fill-colors': list(gradient.colors.map(entry => int(color(entry)))),
+    });
   };
+  const shadowValue = shadow => map({
+    On: bool(true), OffsetX: f64(shadow.x), OffsetY: f64(shadow.y), BlurRadius: f64(shadow.blur),
+    Color: int(color(shadow.color)), Spread: f64(shadow.spread),
+  });
   function style(id, item, kind) {
     const hasDefaults = kind !== 'Layer';
     const props = hasDefaults ? { ...defaultProps, items: defaultProps.items.slice() } : list([]);
@@ -102,9 +117,20 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
       const hasVisibleStroke = Boolean(item.strokes?.length && (item.strokeThickness ?? 0) > 0 && strokeColor && (strokeColor.a ?? 1) > 0);
       put(105, map({ Width: f64(r.size.width), Height: f64(r.size.height) }));
       put(70, f64(item.opacity ?? 1));
-      put(71, f64((hasVisibleFill || hasVisibleStroke) ? (item.corners?.[0] ?? 0) : 0));
+      const material = item.nativeMaterial;
+      const gradient = material?.gradient;
+      put(71, f64((hasVisibleFill || hasVisibleStroke || gradient || material?.shadows?.length) ? (item.corners?.[0] ?? 0) : 0));
+      if (material?.corners) {
+        const mask = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft']
+          .reduce((value, name, index) => value | (material.corners.includes(name) ? 1 << index : 0), 0);
+        put(81, int(mask));
+      }
+      const outer = material?.shadows?.find(shadow => !shadow.inset);
+      const inner = material?.shadows?.find(shadow => shadow.inset);
+      if (outer) put(72, shadowValue(outer));
+      if (inner) put(73, shadowValue(inner));
       put(80, int(0)); // no phantom border sides
-      put(7, item.gradient ? paintGradient(item.gradient) : paint(fillColor));
+      put(7, gradient ? paintGradient(gradient) : paint(fillColor));
       put(8, paint(strokeColor));
       put(15, f64(item.strokes?.length ? item.strokeThickness : 0));
       put(10, int(item.textAlignment ?? 0));
@@ -121,6 +147,8 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
         put(95, bool(run.strikethrough ?? false), same(rn => Boolean(rn.strikethrough)));
         put(6, paint(run.textColor), same(rn => color(rn.textColor)));
         put(9, int(p.horizontalAlignment), paras.every(pr => pr.horizontalAlignment === p.horizontalAlignment));
+        if (p.lineSpacing) put(20, f64(p.lineSpacing * 0.75));
+        if (run.characterSpacing) put(91, f64(run.characterSpacing * 0.75), same(rn => rn.characterSpacing));
       }
       if (kind === 'ImageBox') {
         const image = item.backgroundFills[0];
@@ -157,13 +185,13 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
         if (runs.at(-1)?.key === key) runs.at(-1).text += text;
         else runs.push({ key, text, attrs });
       }
-      return map({ HorizontalAlignment: int(p.horizontalAlignment), LineSpacing: f64(p.lineSpacing ?? 0),
+      return map({ HorizontalAlignment: int(p.horizontalAlignment), LineSpacing: f64((p.lineSpacing ?? 0) * 0.75),
         ListInfo: map({ IndentLevel: int(0), ListType: int(0) }),
         Inlines: list(runs.map(({ text, attrs: r }) => map({
           Type: str('Axure:AttributedString:AxRun'), Text: str(text), Family: str(r.family), Size: f64(r.size * 0.75),
           Weight: int(r.weight), Style: int(r.style ?? 0), Stretch: int(r.stretch ?? 5),
           Underline: bool(r.underline ?? false), Color: int(color(r.textColor)), Baseline: int(0),
-          CharacterSpacing: f64(r.characterSpacing ?? 0), Strikethrough: bool(r.strikethrough ?? false),
+          CharacterSpacing: f64((r.characterSpacing ?? 0) * 0.75), Strikethrough: bool(r.strikethrough ?? false),
         }))),
       });
     });
@@ -193,11 +221,20 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     const children = group ? [...(item.itemType === 2 && item.backgroundShape ? [item.backgroundShape] : []), ...(item.scene?.items ?? [])] : [];
     if (!group) {
       if (item.type !== 0 || (item.corners ?? []).some(n => n !== item.corners[0])) fail('only rectangular shapes with uniform radius are supported');
-      const allowGradient = Boolean(item.gradient);
-      if (item.backgroundFills?.length > 1 || item.strokes?.length > 1 || (item.backgroundFills ?? []).some(p => (!allowGradient && ![1, 3].includes(p.type)) || p.enabled === false)) fail('unsupported fill');
+      if (item.backgroundFills?.length > 1 || item.strokes?.length > 1 || (item.backgroundFills ?? []).some(p => (![1, 3].includes(p.type)) || p.enabled === false)) fail('unsupported fill');
       if ((item.strokes ?? []).some(s => s.fill?.type !== 1) || item.textPadding?.length) fail('unsupported stroke or padding');
     }
     const kind = group ? 'Layer' : item.backgroundFills?.[0]?.type === 3 ? 'ImageBox' : 'VectorShape';
+    // RP9 owns a single outer-shadow slot per widget. Extra outer layers are
+    // native transparent shapes placed behind the author's surface.
+    const outerLayers = item.nativeMaterial?.shadows?.filter(shadow => !shadow.inset) ?? [];
+    const shadowWidgets = [];
+    for (let i = outerLayers.length - 1; i > 0; i--) {
+      shadowWidgets.push(...emit({
+        ...item, name: `${item.name} · Outer shadow ${i + 1}`, backgroundFills: [], strokes: [],
+        text: undefined, nativeMaterial: { corners: item.nativeMaterial.corners, shadows: [outerLayers[i]] },
+      }));
+    }
     const id = newId(), styleId = newId();
     emittedWidgets++;
     const body = {
@@ -211,13 +248,13 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     const widget = obj(id, `Axure:DiagramObject:${kind}`, body);
     style(styleId, item, kind);
     field(diagram.body, 'diagram-objects').items.push(ref(id));
-    if (group) widget.body.entries.push([str('DiagramObjects'), list(children.map(child => ref(emit(child))))], [str('Propagate'), bool(false)]);
+    if (group) widget.body.entries.push([str('DiagramObjects'), list(children.flatMap(emit).map(ref))], [str('Propagate'), bool(false)]);
     else {
       if (item.text) widget.body.entries.push([str('RichTextBlock'), richText(item, id)]);
       widget.body.entries.push([str('AutoFitHeight'), bool(false)], [str('AutoFitWidth'), bool(false)]);
       if (kind === 'ImageBox') widget.body.entries.push([str('PreserveCornersRectangle'), map({ X: f64(0), Y: f64(0), Width: f64(0), Height: f64(0) })], [str('fit-to-image'), bool(false)]);
     }
-    return id;
+    return [...shadowWidgets, id];
   }
   if (Object.keys(scene.masters ?? {}).length) throw new Error('Native scene does not support masters');
   for (const item of scene.scene?.items ?? []) emit(item);

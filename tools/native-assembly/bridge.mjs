@@ -433,9 +433,9 @@ async function getDaemon(installation, profile) {
   }
 }
 
-export async function runAssemblyBridgeAsync({ version, app, command, args = [] }) {
+export async function runAssemblyBridgeAsync({ version, app, command, args = [], webFonts = [] }) {
   if (!['export', 'inspect', 'create'].includes(command)) {
-    return runAssemblyBridge({ version, app, command, args });
+    return runAssemblyBridge({ version, app, command, args, webFonts });
   }
   const arity = operations[command];
   if (!Object.hasOwn(operations, command) || ![arity].flat().includes(args.length)) {
@@ -480,14 +480,15 @@ export async function runAssemblyBridgeAsync({ version, app, command, args = [] 
     }
     const target = targetPath(args[1], installation);
     const staged = join(temp, 'html');
-    const result = await runOp('export', [input, staged]);
+    const result = await runOp('export', [input, staged, ...webFonts.map(font => font.css)]);
+    copyWebFonts(staged, webFonts);
     for (const file of ['start.html', 'data/document.js']) {
       if (!lstatSync(join(staged, file)).isFile()) {
         throw code('E_ASSEMBLY_EXPORT', `Missing Axure HTML output: ${file}`);
       }
     }
     publishDirectory(staged, target);
-    return { ...result, output: target, entry: join(target, 'start.html'), generatorSettings: 'fresh-defaults' };
+    return { ...result, output: target, entry: join(target, 'start.html'), generatorSettings: webFonts.length ? 'web-fonts' : 'fresh-defaults' };
   } finally {
     rmSync(temp, { force: true, recursive: true });
   }
@@ -590,7 +591,7 @@ const maxLength = value => {
   return value;
 };
 
-export function runAssemblyBridge({ version, app, command, args = [] }) {
+export function runAssemblyBridge({ version, app, command, args = [], webFonts = [] }) {
   const arity = operations[command];
   if (!Object.hasOwn(operations, command) || ![arity].flat().includes(args.length)) {
     throw code('E_ASSEMBLY_ARGUMENT', `Unsupported operation or arguments: ${command}`);
@@ -638,18 +639,28 @@ export function runAssemblyBridge({ version, app, command, args = [] }) {
       }
       const target = targetPath(args[1], installation);
       const staged = join(temp, 'html');
-      const result = worker(installation, profile, temp, command, [input, staged]);
+      const result = worker(installation, profile, temp, command, [input, staged, ...webFonts.map(font => font.css)]);
+      copyWebFonts(staged, webFonts);
       for (const file of ['start.html', 'data/document.js']) {
         if (!lstatSync(join(staged, file)).isFile()) {
           throw code('E_ASSEMBLY_EXPORT', `Missing Axure HTML output: ${file}`);
         }
       }
       publishDirectory(staged, target);
-      return { ...result, output: target, entry: join(target, 'start.html'), generatorSettings: 'fresh-defaults' };
+      return { ...result, output: target, entry: join(target, 'start.html'), generatorSettings: webFonts.length ? 'web-fonts' : 'fresh-defaults' };
     }
     return worker(installation, profile, temp, command, args);
   } finally {
     rmSync(temp, { force: true, recursive: true });
+  }
+}
+
+function copyWebFonts(directory, webFonts) {
+  for (const font of webFonts) {
+    if (!font.file) continue;
+    const output = join(directory, font.relative);
+    mkdirSync(dirname(output), { recursive: true });
+    writeFileSync(output, font.file);
   }
 }
 

@@ -637,6 +637,8 @@
     "scripts/rplang/frontend.py",
     "scripts/rplang/bound_flows.py",
     "scripts/rplang/composition.py",
+    "scripts/rplang/flagship.py",
+    "docs/flagship.md",
     "scripts/rplang/composition-contract.json",
     "scripts/rplang/visual-relations-contract.json",
     "scripts/rplang/visual_relations.py",

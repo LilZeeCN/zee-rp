@@ -8,7 +8,7 @@ import math
 import os
 import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, RADIUS_TOKENS, SPACING_TOKENS
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from .fonts import ASSETS_SPEC_DIR, image_asset_bytes, load_font, load_image_asset, measure_text, wrap_text
 from .tokens import blend_hex_over_rgb, contrast_ratio_hex, hex_to_rgb_float, hex_to_rgba_tuple, parse_padding, resolve_color, snap_token
 
@@ -697,7 +697,7 @@ def _node_border_sides(node):
     return int(node.get("borderSides", 15))
 
 
-def make_axvg_vector_shape(item_id, name, x, y, w, h, fill_hex=None, stroke_hex=None, radius=0, text=None, font_size=14, font_weight=400, text_color_hex="#1E293B", align="left", alpha=1.0, v_align=None, stroke_width=1, border_sides=15, spans=None, italic=False, underline=False, strikethrough=False, letter_spacing=0, gradient=None, font_family="Inter", rotation=0):
+def make_axvg_vector_shape(item_id, name, x, y, w, h, fill_hex=None, stroke_hex=None, radius=0, text=None, font_size=14, font_weight=400, text_color_hex="#1E293B", align="left", alpha=1.0, v_align=None, stroke_width=1, border_sides=15, spans=None, italic=False, underline=False, strikethrough=False, letter_spacing=0, font_family="Inter", rotation=0, line_height=None):
     w = max(1, int(round(w)))
     h = max(1, int(round(h)))
     x = int(round(x))
@@ -746,10 +746,7 @@ def make_axvg_vector_shape(item_id, name, x, y, w, h, fill_hex=None, stroke_hex=
         "strokeThickness": stroke_thick,
         "borderSides": bs_mask if strokes else 0,
         "strokePattern": [],
-        **({"gradient": gradient} if gradient else {}),
-        "backgroundFills": ([{"type": 2, "gradientType": 0, "from": {"x": 0, "y": 0}, "to": {"x": 1, "y": 1},
-                              "stops": [{"color": c, "offset": o} for c, o in zip(gradient["colors"], gradient["offsets"])]}]
-                             if gradient else bg_fills),
+        "backgroundFills": bg_fills,
         "effects": [],
         "textAlignment": text_align_code,
         "textPadding": [],
@@ -802,11 +799,11 @@ def make_axvg_vector_shape(item_id, name, x, y, w, h, fill_hex=None, stroke_hex=
             for sp in spans if str(sp.get("text", "")) != ""
         ]
         if inlines:
-            item["text"] = {"paragraphs": [{"horizontalAlignment": align_code, "lineSpacing": 0, "inlines": inlines}]}
+            item["text"] = {"paragraphs": [{"horizontalAlignment": align_code, "lineSpacing": line_height or 0, "inlines": inlines}]}
     elif eff_text is not None and str(eff_text) != "":
         align_code = {"left": 0, "center": 1, "right": 2}.get(align, 0)
         inlines = [_make_run(str(eff_text), font_size, font_weight, text_color_hex, italic, underline, strikethrough, letter_spacing)]
-        item["text"] = {"paragraphs": [{"horizontalAlignment": align_code, "lineSpacing": 0, "inlines": inlines}]}
+        item["text"] = {"paragraphs": [{"horizontalAlignment": align_code, "lineSpacing": line_height or 0, "inlines": inlines}]}
     return item
 
 
@@ -859,37 +856,55 @@ def make_axvg_image_shape(item_id, name, x, y, w, h, image_key, rotation=0):
 
 
 
-def _parse_gradient_spec(node, theme_dict):
-    """把 `gradient:"135deg,#A,#B"` 解析成结构化渐变；返回 None 表示不适用。"""
+def _native_material(node, theme_dict):
+    material = {}
     raw = node.get("gradient")
-    if not raw:
-        return None
-    angle, parts = 180.0, []
     if isinstance(raw, str):
         text = raw.strip()
         if "(" in text and text.endswith(")"):
-            text = text[text.index("(") + 1:-1]
-        tokens = [t.strip() for t in text.split(",") if t.strip()]
-        if tokens and tokens[0].lower().endswith("deg"):
-            try:
-                angle = float(tokens[0][:-3])
-            except ValueError:
-                angle = 180.0
-            tokens = tokens[1:]
-        parts = tokens
-    elif isinstance(raw, dict):
-        angle = float(raw.get("angle", 180))
-        parts = [p.get("color") if isinstance(p, dict) else p for p in (raw.get("stops") or [])]
-    colors = [resolve_color(p, theme_dict) for p in parts if isinstance(p, str)]
-    colors = [c for c in colors if c]
-    if len(colors) < 2:
-        return None
-    n = len(colors)
-    offsets = [round(i / (n - 1), 4) for i in range(n)]
-    return {"type": "linear", "angle": angle, "colors": colors, "offsets": offsets}
+            name, text = text.split("(", 1)
+            text = text[:-1]
+        else:
+            name = ""
+        parts = [p.strip() for p in text.split(",")]
+        angle = float(parts.pop(0)[:-3]) if parts[0].endswith("deg") else 180
+        raw = {"type": "radial" if name == "radial-gradient" else "linear", "angle": angle, "stops": parts}
+    if isinstance(raw, dict):
+        stops = raw.get("stops") or [raw.get("from"), raw.get("to")]
+        colors, offsets = [], []
+        for i, stop in enumerate(stops):
+            color = resolve_color(stop.get("color") if isinstance(stop, dict) else stop, theme_dict)
+            if color is None:
+                raise ValueError("Gradient stops require a color")
+            colors.append(hex_to_rgb_float(color))
+            offsets.append(float(stop.get("offset", i / (len(stops) - 1))) if isinstance(stop, dict) else i / (len(stops) - 1))
+        material["gradient"] = {"fallback": color, "type": raw.get("type", "linear"), "angle": raw.get("angle", 180),
+                                "center": {"x": .5, "y": .5, **raw.get("center", {})}, "colors": colors, "offsets": offsets}
+    shadow = node.get("shadow")
+    if shadow is True:
+        shadow = {"x": 0, "y": 6, "blur": 20, "color": "#00000035"}
+    if isinstance(shadow, (dict, list, str)):
+        shadows = shadow if isinstance(shadow, list) else [shadow]
+        if isinstance(shadow, str):
+            shadows = []
+            for layer in re.split(r",\s*(?![^()]*\))", shadow):
+                match = re.fullmatch(r"\s*(inset\s+)?(-?[\d.]+)(?:px)?\s+(-?[\d.]+)(?:px)?\s+([\d.]+)(?:px)?(?:\s+(-?[\d.]+)(?:px)?)?\s+(.+?)\s*", layer)
+                if match:
+                    inset, x, y, blur, spread, color = match.groups()
+                    shadows.append({"inset": bool(inset), "x": float(x), "y": float(y), "blur": float(blur),
+                                    "spread": float(spread or 0), "color": color})
+        if shadows:
+            material["shadows"] = [{"inset": bool(layer.get("inset")), "x": layer.get("x", 0),
+                                    "y": layer.get("y", 0), "blur": layer.get("blur", 0),
+                                    "spread": layer.get("spread", 0),
+                                    "color": hex_to_rgb_float(resolve_color(layer.get("color", "#00000040"), theme_dict))}
+                                   for layer in shadows]
+    if "corners" in node:
+        material["corners"] = node["corners"]
+    return material
 
 def _has_optical_fx(node):
-    return any(node.get(k) for k in ("backdropBlur", "aurora", "gradient", "shadow", "innerGlow", "noise"))
+    return any(node.get(k) for k in ("backdropBlur", "aurora", "innerGlow", "noise"))
 
 
 def _encode_pil_png(img):
@@ -1273,15 +1288,35 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 "h": nh,
                 "states": node.get("states", []),
                 "hostBackground": active_bg[0],
+                **{key: node[key] for key in ("fullWidth", "fixed") if key in node},
             })
             if not include_dynamic_panel_placeholders:
                 return None
             states = node.get("states", [])
             if states:
                 first_tree = states[0]["tree"]
+                backdrop = states[0].get("backdrop", {})
+                layers = []
+                fill = resolve_color(backdrop.get("fill"), theme_dict)
+                if fill:
+                    flat_spec_children.append({"kind": "rect", "name": f"bg-{name}", "x": nx, "y": ny,
+                                               "w": nw, "h": nh, "fill": fill, "radius": 0, "inModal": cur_modal})
+                    layers.append(make_axvg_vector_shape(next_id(), f"bg-{name}", nx, ny, nw, nh, fill_hex=fill))
+                    active_bg[0] = fill
+                if backdrop.get("src"):
+                    asset = load_image_asset(backdrop["src"], base_dir=base_dir)
+                    layers.append(walk({"type": "image", "name": f"img-bg-{name}", "src": asset["path"], "fit": "cover",
+                                        "_x": nx, "_y": ny, "_w": nw, "_h": nh}, cur_modal))
                 measure_node(first_tree, base_dir=base_dir, available_w=nw)
                 layout_node(first_tree, nx, ny, nw, nh)
-                return walk(first_tree, cur_modal)
+                contents = walk(first_tree, cur_modal)
+                if not layers:
+                    return contents
+                if isinstance(contents, list):
+                    layers.extend(contents)
+                elif contents:
+                    layers.append(contents)
+                return layers
             return None
         if ntype in ("icon", "sparkline"):
             col_h = resolve_color(node.get("color", "$brand" if ntype == "sparkline" else "$ink"), theme_dict)
@@ -1305,10 +1340,23 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             image_key, image_data = img_info["key"], img_info["b64"]
             radius = max(0, min(float(node.get("radius") or 0), nw / 2, nh / 2))
             opacity = max(0, min(1, float(node.get("opacity", 1))))
-            if radius or opacity != 1:
+            cover = node.get("fit") == "cover"
+            transformed = cover or radius or opacity != 1
+            if transformed:
                 # Bake the alpha mask once so native ImageBox and offline preview agree.
-                pic = Image.open(io.BytesIO(image_asset_bytes(img_info["path"]))).convert("RGBA").resize(
-                    (max(1, int(nw * 2)), max(1, int(nh * 2))), Image.Resampling.LANCZOS)
+                pic = Image.open(io.BytesIO(image_asset_bytes(img_info["path"]))).convert("RGBA")
+                target = (max(1, int(nw * 2)), max(1, int(nh * 2)))
+                if cover:
+                    focus = node.get("focus", {})
+                    # Keep the normalized focal point nearest the center of the crop.
+                    scale = max(target[0] / pic.width, target[1] / pic.height)
+                    start = []
+                    for axis, original, edge in zip(("x", "y"), pic.size, target):
+                        excess = original - edge / scale
+                        start.append(max(0.0, min(1.0, (focus.get(axis, 0.5) * original - edge / (2 * scale)) / excess)) if excess > 0 else 0.5)
+                    pic = ImageOps.fit(pic, target, Image.Resampling.LANCZOS, centering=tuple(start))
+                else:
+                    pic = pic.resize(target, Image.Resampling.LANCZOS)
                 alpha = pic.getchannel("A")
                 if radius:
                     mask = Image.new("L", pic.size, 0)
@@ -1330,7 +1378,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 "w": nw,
                 "h": nh,
                 "imageKey": image_key,
-                **({"b64": image_data} if radius or opacity != 1 else {"pngPath": img_info["path"]}),
+                **({"b64": image_data} if transformed else {"pngPath": img_info["path"]}),
                 "inModal": cur_modal,
             })
             return make_axvg_image_shape(next_id(), name, nx, ny, nw, nh, image_key, rotation=node.get("rotation"))
@@ -1478,7 +1526,8 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             sw_v = float(node.get("strokeWidth", 1))
             bs_v = _node_border_sides(node)
             has_opt = _has_optical_fx(node)
-            if not has_native_style and (has_opt or ((fill_h or stroke_h) and aln in ("left", "right") and nw >= 36)) and txt is not None and str(txt) != "":
+            material = _native_material(node, theme_dict)
+            if not has_native_style and not material and (has_opt or ((fill_h or stroke_h) and aln in ("left", "right") and nw >= 36)) and txt is not None and str(txt) != "":
                 tw, _ = measure_text(txt, fsz, fwt)
                 pad_x = 0 if aln == "center" else min(int(node.get("textPaddingX", 10)), max(0, (nw - max(1, tw - 8)) // 2))
                 if has_opt or pad_x >= 4:
@@ -1600,7 +1649,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 **({"worstCase": node["_worst_case"]} if "_worst_case" in node else {}),
                 **({"textAlignment": 1, "_expectedTextAlignment": 1} if node.get("_text_v_align") == "middle" else {}),
             })
-            return make_axvg_vector_shape(
+            shape = make_axvg_vector_shape(
                 next_id(), name, nx, ny, nw, nh,
                 fill_hex=fill_h, stroke_hex=stroke_h, radius=rad,
                 text=txt, font_size=fsz, font_weight=fwt, text_color_hex=txt_h, align=aln, font_family=node.get("fontFamily", "Inter"),
@@ -1608,8 +1657,11 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 italic=node.get("italic", False), underline=node.get("underline", False),
                 strikethrough=node.get("strikethrough", False), letter_spacing=node.get("letterSpacing", 0),
                 rotation=node.get("rotation"),
-                v_align=node.get("_text_v_align"),
+                v_align=node.get("_text_v_align"), line_height=node.get("lineHeight"),
             )
+            if material:
+                shape["nativeMaterial"] = material
+            return shape
         # Box / Container
         fill_h = resolve_color(node.get("fill"), theme_dict)
         stroke_h = resolve_color(node.get("stroke"), theme_dict)
@@ -1620,21 +1672,23 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
         rad = node.get("radius", 0)
         bg_name = node.get("bgName", f"bg-{name}")
         child_items = []
-        _grad = _parse_gradient_spec(node, theme_dict) if os.environ.get("AXURE_VECTOR_GRADIENT") == "1" else None
-        if _grad:
+        material = _native_material(node, theme_dict)
+        if material and not _has_optical_fx(node):
             if cur_modal:
                 modal_targets.append(bg_name)
             flat_spec_children.append({
                 "kind": "rect", "name": bg_name, "_geometryOwner": name, "x": nx, "y": ny, "w": nw, "h": nh,
-                "fill": None, "stroke": stroke_h, "radius": rad, "inModal": cur_modal, "gradient": _grad,
+                "fill": fill_h or material.get("gradient", {}).get("fallback"), "stroke": stroke_h, "radius": rad, "inModal": cur_modal,
             })
-            child_items.append(make_axvg_vector_shape(
-                next_id(), bg_name, nx, ny, nw, nh, fill_hex=None,
+            shape = make_axvg_vector_shape(
+                next_id(), bg_name, nx, ny, nw, nh, fill_hex=fill_h,
                 stroke_hex=stroke_h, radius=rad, alpha=float(node.get("opacity", 1.0)),
                 stroke_width=float(node.get("strokeWidth", 1)), border_sides=_node_border_sides(node),
-                gradient=_grad,
-            ))
-            _grad = None if child_items else _grad
+            )
+            shape["nativeMaterial"] = material
+            if material.get("gradient") and rad:
+                shape["corners"] = [min(rad, nw // 2, nh // 2)] * 4
+            child_items.append(shape)
         elif _has_optical_fx(node):
             if cur_modal:
                 modal_targets.append(bg_name)

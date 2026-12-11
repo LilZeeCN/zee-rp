@@ -60,6 +60,9 @@ def image_dependencies(root, base_dir):
                 return False
         elif any(key in node for key in ("src", "image", "file", "leftIcon")):
             return False
+        backdrop = node.get("backdrop")
+        if isinstance(backdrop, dict) and "src" in backdrop and not visit({"type": "image", "src": backdrop["src"]}):
+            return False
         # Only visit typed layout branches, never arbitrary data records.
         return all(visit(node.get(key)) for key in ("children", "states", "root", "tree", "template"))
 
