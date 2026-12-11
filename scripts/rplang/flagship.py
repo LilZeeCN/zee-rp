@@ -5,7 +5,9 @@ import math
 import re
 from pathlib import Path
 
-from .core import fail, fields, ident, ptr
+from design_craft import CRAFT
+
+from .core import _estimate_visual_px, fail, fields, ident, ptr
 
 
 DESIGN = json.loads((Path(__file__).resolve().parent.parent / "flagship-design.json").read_text(encoding="utf-8"))
@@ -62,15 +64,24 @@ def _items(value, minimum, maximum, path):
     return value
 
 
-def _text_height(value, size, width, leading):
+def _text_height(value, size, width, leading, measured=False):
     # Reserve room for explicit line breaks and approximate wrapped display text.
-    lines = sum(max(1, math.ceil(len(line) * size * .55 / width)) for line in value.split("\n"))
+    if measured:
+        width = max(1, width - CRAFT["nativeTextSafety"])
+        lines = sum(max(1, math.ceil(_estimate_visual_px(line, size, 700) * CRAFT["nativeDisplayFontDifference"] / width))
+                    for line in value.split("\n"))
+    else:
+        lines = sum(max(1, math.ceil(len(line) * size * .55 / width)) for line in value.split("\n"))
     return math.ceil(lines * leading + 6)
 
 
 
 def compile_flagship(page, plan, path):
-    fields(plan, {"layout", "brand", "title", "blocks", "navigation", "displayFont", "theme", "artDirection"}, path)
+    fields(plan, {"layout", "brand", "title", "blocks", "navigation", "displayFont", "theme", "artDirection", "designCraft"}, path)
+    designed = plan.get("designCraft", False)
+    def height_for(value, size, width, leading):
+        return _text_height(value, size, width, leading, designed)
+
     canvas = page.get("canvas", {"w": 1440, "h": 900})
     fields(canvas, {"w", "h"}, ptr(path, "canvas"))
     w, h = canvas.get("w"), canvas.get("h")
@@ -177,10 +188,10 @@ def compile_flagship(page, plan, path):
             children = []
             if variant == "centered":
                 hero = theme["heroSize"]
-                heading_h = _text_height(headline, hero, inner, hero + 4)
+                heading_h = height_for(headline, hero, inner, hero + 4)
                 title_y = 126
                 body_y = title_y + heading_h + 14
-                body_h = _text_height(body, body_size, inner - 120, body_size + 7)
+                body_h = height_for(body, body_size, inner - 120, body_size + 7)
                 cta_y = body_y + (body_h + 18 if body else 4)
                 stage_y = cta_y + (66 if "cta" in block else 20)
                 stage_h = round(inner * frame_h / frame_w)
@@ -201,10 +212,10 @@ def compile_flagship(page, plan, path):
                                     ("left", "right", "top", "bottom", "center", "none"), ptr(bp, "textSide"))
                 align = text_side if text_side in {"left", "right"} else "center"
                 title_x = inset if align == "left" else rail - inset - title_w if align == "right" else (rail - title_w) // 2
-                heading_h = _text_height(headline, hero, title_w, hero + 1)
+                heading_h = height_for(headline, hero, title_w, hero + 1)
                 body_w = min(title_w, 570)
                 body_x = title_x if align == "left" else title_x + title_w - body_w if align == "right" else (rail - body_w) // 2
-                body_h = _text_height(body, body_size, body_w, body_size + 7)
+                body_h = height_for(body, body_size, body_w, body_size + 7)
                 title_y = 150 if text_side == "top" else max(150, height - heading_h - body_h - 156) if text_side == "bottom" else 235
                 if eyebrow:
                     children.append(label(f"{key}_eyebrow", eyebrow, title_x, title_y - 38, title_w, 24, 14, secondary, 700, 2.4, align=align))
@@ -303,7 +314,7 @@ def compile_flagship(page, plan, path):
             photo_x, text_x = (inset, inset + side + 38) if image_side == "left" else (inset + side, inset)
             title_y = 223 if spacing == "standard" and legacy else margin + round(photo_h * .28)
             title_w = side - (56 if image_side == "left" else 42)
-            title_h = 159 if legacy else _text_height(headline, size, title_w, size + 3)
+            title_h = 159 if legacy else height_for(headline, size, title_w, size + 3)
             children = [
                 {"id": f"{key}_photo", "type": "image", "src": source, "fit": "cover",
                  "x": photo_x, "y": margin, "w": side, "h": photo_h, "radius": theme["imageRadius"]},
@@ -315,13 +326,13 @@ def compile_flagship(page, plan, path):
                 children.append(label(f"{key}_body", body, text_x, title_y + title_h + 4, title_w, 110, body_size, secondary))
         elif role in {"statement", "metrics"}:
             align = _choose(block.get("align", "center"), ("left", "center", "right"), ptr(bp, "align"))
-            display = theme["heroSize"] if role == "statement" else size
+            display = (min(theme["heroSize"], 64) if designed else theme["heroSize"]) if role == "statement" else size
             title_y = 123 if role == "statement" else 116
-            title_h = _text_height(headline, display, inner, display + 3)
+            title_h = height_for(headline, display, inner, display + 3)
             body_w = min(inner, 660)
             body_x = inset if align == "left" else rail - inset - body_w if align == "right" else (rail - body_w) // 2
             body_y = title_y + title_h + 18
-            body_h = _text_height(body, body_size, body_w, body_size + 7)
+            body_h = height_for(body, body_size, body_w, body_size + 7)
             children = [label(f"{key}_title", headline, inset, title_y, inner, title_h, display, text, 700,
                               theme["heroTracking"] if role == "statement" else tracking, display + 3, align)]
             if eyebrow:
@@ -394,7 +405,7 @@ def compile_flagship(page, plan, path):
                 next_y += 19
                 for k, item in enumerate(items):
                     content = _copy(item, ptr(ptr(tp, "items"), k))
-                    item_h = _text_height(content, 15, width - 17, 20)
+                    item_h = height_for(content, 15, width - 17, 20)
                     card.append(label(f"{tid}_item_{k}", "• " + content, 20, next_y, width, item_h, 15, text))
                     next_y += item_h + 7
                 cards.append((tid, card, featured, next_y + 20))

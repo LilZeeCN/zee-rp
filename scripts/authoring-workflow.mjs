@@ -1,3 +1,5 @@
+import { bindFinalExport, checkRpHash } from './preview-final-file.mjs';
+export { planDesignBrief, designDiagnostics, prepareDesignedSource } from './design-foundation.mjs';
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from 'node:fs';
@@ -66,12 +68,13 @@ export function withTempRp1File(rp1Text, fn) {
 export const verifyStepItemsSchema = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['click', 'fill', 'input', 'drag', 'swipe', 'wait', 'advanceTime', 'navigate', 'expect', 'assert'] },
+    action: { type: 'string', enum: ['click', 'press', 'fill', 'input', 'drag', 'swipe', 'wait', 'advanceTime', 'navigate', 'expect', 'assert'] },
     target: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'object', anyOf: [
       { required: ['logicalId'] }, { required: ['guid'] }, { required: ['record', 'id'] },
     ], properties: { logicalId: { type: 'string', minLength: 1 }, guid: { type: 'string', pattern: '^[0-9a-fA-F]{32}$' },
       record: { type: 'integer' }, id: { type: 'integer' } }, additionalProperties: false }] },
     value: { type: 'string' },
+    key: { anyOf: [{ enum: ['Tab','Enter','Escape','ArrowDown','ArrowUp','Home','End'] }, { type: 'string', pattern: '^[a-z㐀-鿿]$' }] },
     rowIndex: { type: 'integer', minimum: 0 },
     dx: { type: 'number' },
     dy: { type: 'number' },
@@ -85,6 +88,8 @@ export const verifyStepItemsSchema = {
       type: 'object',
       properties: {
         text: { anyOf: [{ type: 'string' }, { type: 'object' }] }, value: { type: 'string' }, visible: { anyOf: [{ type: 'boolean' }, { type: 'object' }] },
+        hitTarget: { type: 'boolean' }, assetLoaded: { type: 'boolean' }, textFits: { type: 'boolean' },
+        inViewport: { type: 'boolean' }, focused: { type: 'boolean' }, domWidth: { type: 'number' },
         enabled: { type: 'boolean' }, checked: { anyOf: [{ type: 'boolean' }, { type: 'object' }] }, panelState: { anyOf: [{ type: 'string' }, { type: 'object' }] },
         variables: { type: 'object' },
         width: { type: 'number', minimum: 0 }, height: { type: 'number', minimum: 0 },
@@ -106,7 +111,7 @@ export const verifyStepItemsSchema = {
 
 export const mcpInstructions = [
   'Create an editable Axure .rp from RP/1 with generate_prototype. Use prototype_recipe for runnable examples, includeImage:true for direct visual review, and diagnose_prototype to repair source errors. For a free canvas project use studio_describe(topic="workflow") before writing.',
-  'For a new brief, call generate_prototype({brief}) first. Brand, launch and ambiguous product pages default to flagship: choose a visual theme first, then author the returned 3–8 chapter storyboard with varied roles and composition variants; call {director} for validation and {director,output} for assets plus native .rp. Avoid repeating the warm hardware template. For actual operations, use business composition and bind changing visuals to real inputs with composition.visual. See docs/flagship.md.',
+  'For every new product brief use generate_prototype({brief}) to start the same workflow. Compare two task-based structures for each key page, select one focus and declare essential imagery, then set the visual direction. Validate with {design}, then compile {design, spec, output} or {design, director, output} to native RP/1. Use source/rp1/recipe directly to rebuild existing projects.',
   'Use revise_prototype to edit an existing RP/1 project with its .rp; preserve the shared baseline for native edits.',
   'Use export_prototype for official Axure HTML from an existing .rp, and verify_prototype to run real clicks, drags, swipes, fills, waits and geometry/state assertions in headless Chrome. Use gui_roundtrip when evidence must include editor open/save/reopen. Report structure, HTML export and browser behavior as separate results.',
 ].join(' ');
@@ -118,7 +123,7 @@ function implementation() {
   const sourceDirs = ['scripts', 'bin', 'studio', 'examples/authoring'];
   const files = ['package.json', 'references/rp-language.schema.json', ...sourceDirs.flatMap(listImplementationFiles),
     ...nativeAuthoringProfiles.filter(item => item.state === 'official-reference-passed').map(item => item.file),
-    ...['scripts/surface-capabilities.json', 'scripts/flagship-design.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
+    ...['scripts/surface-capabilities.json', 'scripts/design-craft.json', 'scripts/flagship-design.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
       'examples/rp-language/native-gestures.rp1', 'examples/rp-language/carousel-slider-captcha.rp1'].filter(path => existsSync(join(ROOT, path)))];
   const packsRoot = join(ROOT, 'examples/studio/reference-packs');
   if (existsSync(packsRoot)) for (const name of readdirSync(packsRoot)) {
@@ -561,7 +566,7 @@ function prepareWebFonts(webFonts, workDir) {
   });
 }
 
-export async function exportPrototype({ rp, output, cwd, projectDir, baseline, includeWidgetMap = true, webFonts = [] }) {
+export async function exportPrototype({ rp, output, cwd, projectDir, baseline, includeWidgetMap = true, webFonts = [], expectedRpSha256 }) {
   const workDir = resolveWorkDir(cwd ?? projectDir);
   const source = resolve(workDir, rp);
   let rpVersion;
@@ -583,6 +588,7 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
     if (!rpVersion) {
       throw Object.assign(new Error('无法识别 RP9 或 RP11 的文件头。'), { code: 'E_HTML_RP' });
     }
+    if (expectedRpSha256 !== undefined) checkRpHash(source, expectedRpSha256);
     stage = 'output';
     const target = output === undefined ? source.slice(0, -3) + '-html' : resolve(workDir, output);
     assertWritable(target);
@@ -622,8 +628,9 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
         mappingDiagnostic = { code: 'W_AXURE_WIDGET_MAP', severity: 'warning', message: error.message };
       }
     }
+    const finalFile = expectedRpSha256 === undefined ? null : bindFinalExport(source, htmlDir, expectedRpSha256);
     return {
-      status: 'completed', rp: source, rpVersion, output: htmlDir, entry, axureBuild: identity.build, generatorSettings,
+      status: 'completed', rp: source, rpVersion, ...(finalFile ? { finalFile } : {}), output: htmlDir, entry, axureBuild: identity.build, generatorSettings,
       interactionCompilation,
       ...(widgetMapPath ? { widgetMap: widgetMapPath } : {}),
       ...(mappingDiagnostic || interactionCompilation.diagnostics.length ? { diagnostics: [
@@ -680,6 +687,7 @@ export function authoringTools({ generate, sync, listTools }) {
       inputSchema: { type: 'object', properties: {
         rp: { type: 'string', minLength: 1 },
         output: { type: 'string', minLength: 1 },
+        expectedRpSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         baseline: { type: 'string', minLength: 1 },
         includeWidgetMap: { type: 'boolean' },
         webFonts: { type: 'array', maxItems: 24, items: {
@@ -699,6 +707,7 @@ export function authoringTools({ generate, sync, listTools }) {
         html: { type: 'string', minLength: 1 },
         engine: { type: 'string', enum: ['auto', 'official', 'studio-html'] },
         frame: { type: 'string', enum: ['viewport', 'artboard'] },
+        expectedRpSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         baseline: { type: 'string', minLength: 1 },
         source: { type: 'string', minLength: 1 },
         page: { type: 'string', minLength: 1 },

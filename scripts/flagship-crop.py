@@ -90,7 +90,7 @@ def main(slots):
             if max(ImageStat.Stat(framed_look).stddev) < 3.5:
                 raise ValueError("素材是空白、透明或近乎纯色；此槽位需要实际产品影像。")
             for name, original, framed in seen:
-                if similar(original_look, original) or similar(framed_look, framed):
+                if not slot.get("allowRepeatedSources") and (similar(original_look, original) or similar(framed_look, framed)):
                     return {"error": f"镜头与 {name} 重复或近乎相同，请选另一张。",
                             "code": "E_DIRECTOR_ASSET_DUPLICATE", "pointer": slot["at"]}
             seen.append((slot["shot"], original_look, framed_look))

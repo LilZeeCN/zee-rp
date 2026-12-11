@@ -1,4 +1,5 @@
-import { loadDirector, prepareDirector, routeAuthoringBrief } from './flagship-director.mjs';
+import { planDesignBrief, designDiagnostics, prepareDesignedSource } from './design-foundation.mjs';
+import { loadDirector, prepareDirector, routeLegacyAuthoringBrief } from './flagship-director.mjs';
 import { nativeReferenceVerification } from './native-authoring-profiles.mjs';
 import { validateInput } from '../studio/schema-validation.mjs';
 export { validateInput } from '../studio/schema-validation.mjs';
@@ -1654,9 +1655,9 @@ export async function generatePrototypeWithCompiler(args, compiler, hooks) {
   return job.next(compiled).value;
 }
 
-function* prototypeBuild({ brief, director, rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
+function* prototypeBuild({ brief, design, legacyBrief, director, rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
   let spec = { language: 'rp/1', target: 9 };
-  let unlock = null, directorPlan = null, directorReport = null;
+  let unlock = null, directorPlan = null, directorReport = null, designReport = null;
   let stage = 'validation', output, artifactDir, source, resolvedSourceFile = null, inlineCompilePath = null, plan;
   let publishedCompanionSource = null, publishedRecipeOutput = null, publishedInteractions = null;
   const replaced = new Map();
@@ -1667,7 +1668,18 @@ function* prototypeBuild({ brief, director, rp1: inlineRp1Arg, spec: inputSpec, 
       throw new Error('brief、director、rp1、recipe、spec、source、sourcePath 只能选择一个输入入口。');
     if (brief !== undefined) {
       if (brief.length > 12_000) throw new Error('brief 最多 12000 字符。');
-      return routeAuthoringBrief(brief);
+      if (design !== undefined || requestedOutput !== undefined) {
+        throw Object.assign(new Error('先取得任务决策表，再用 design 与原型源码提交生成。'), { code: 'E_DESIGN_DECISION', pointer: '/brief' });
+      }
+      return legacyBrief === true ? routeLegacyAuthoringBrief(brief) : planDesignBrief(brief);
+    }
+    if (design !== undefined) {
+      const diagnostics = designDiagnostics(design);
+      if (diagnostics.length) return { status: 'failed', stage: 'design', diagnostics };
+      if (!requestedOutput && [director, inlineRp1Arg, inputSpec, sourcePathArg, sourcePathAlias, recipe].every(value => value === undefined)) {
+        return { status: 'design-valid', nextAction: '添加 spec 或 director 与 output 生成 RP9。' };
+      }
+      if (baseRp !== undefined) throw new Error('新设计生成使用独立输出。有原生改稿的存量文件请用同步入口。');
     }
     if (director !== undefined) {
       if (program || programs || sharedRoutines || baseRp || variants?.length)
@@ -1799,6 +1811,16 @@ function* prototypeBuild({ brief, director, rp1: inlineRp1Arg, spec: inputSpec, 
     if (!authored) {
       throw new Error('arguments.spec 必须是对象（或通过 rp1/source 提供 RP/1 源码）');
     }
+    if (design !== undefined) {
+      stage = 'design';
+      if (!Array.isArray(authored.pages)) throw new Error('需要有效的 RP/1 页面。');
+      const prepared = prepareDesignedSource(authored, design, { stage: artifactDir, base: workDir,
+        sourceBase: resolvedSourceFile ? dirname(resolvedSourceFile) : directorPlan ? null : workDir,
+        cacheDir: join(dirname(output), '.zee-cache', 'director'), noCache });
+      authored = prepared.authored;
+      designReport = prepared.report;
+      writeFileSync(designReport.decision, JSON.stringify(design, null, 2) + '\n', { flag: 'wx' });
+    }
     spec = { language: 'rp/1', target: 9, ...authored };
     if (!Array.isArray(spec.pages) || spec.pages.length < 1) {
       throw new Error('arguments.spec.pages 至少需要 1 项');
@@ -1815,7 +1837,7 @@ function* prototypeBuild({ brief, director, rp1: inlineRp1Arg, spec: inputSpec, 
     reportPrototypeProgress('compile', 0, 1);
     const buildCacheRoot = !noCache && (cacheRoot ?? join(dirname(output), '.zee-cache'));
     const compileStarted = performance.now();
-    const compiled = yield [resolvedSourceFile ?? inlineCompilePath ?? source, artifactDir, {
+    const compiled = yield [design === undefined ? (resolvedSourceFile ?? inlineCompilePath ?? source) : source, artifactDir, {
       strictAudit, autoHeal: Boolean(autoHeal), nativeProgram: nativeInteractions?.program || nativeInteractions?.programs ? nativeInteractions.path : undefined,
       skipPreviews: verifyMode === 'fast',
       pageCacheDir: buildCacheRoot ? cacheDirectory(buildCacheRoot, 'pages') : undefined,
@@ -2003,6 +2025,7 @@ function* prototypeBuild({ brief, director, rp1: inlineRp1Arg, spec: inputSpec, 
     if (flowPlan) writeFileSync(flowPlan, JSON.stringify(plan.boundFlows, null, 2) + '\n', { flag: 'wx' });
     const summary = { source: resolvedSourceFile ?? source, baseline: outputBaseline, verification,
       ...(directorReport ? { director: directorReport } : {}),
+      ...(designReport ? { design: designReport } : {}),
       ...(editorHandoff ? { editorHandoff: { ...editorHandoff, mode: handoffMode } } : {}),
       ...(flowPlan ? { flowVerification: { plan: flowPlan,
         ready: flowScenarios.filter(s => s.status === 'ready-to-run').length, total: flowScenarios.length } } : {}),
@@ -3901,9 +3924,11 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: 'brief 分流新需求；发布页用 director 写剧本，加 output 供图并生成原生 RP9。',
+    description: 'brief 开启统一创作。校验 design 任务决策，配合 spec 或 director 生成可编辑 RP9。',
     inputSchema: { type: 'object', properties: {
       brief: { type: 'string' },
+      design: { type: 'object' },
+      legacyBrief: { type: 'boolean' },
       director: { type: ['object', 'string'] },
       recipe: { type: 'string', enum: recipes.map(recipe => recipe.id) },
       rp1: { type: 'string' },
@@ -3946,7 +3971,7 @@ export const sessionTools = [
       verifyViewport: { type: 'object' },
       virtualClock: { type: 'boolean' },
       includeStoryboard: { type: 'boolean' },
-    }, anyOf: [{ required: ['output'] }, { required: ['brief'] }, { required: ['director'] }], additionalProperties: false },
+    }, anyOf: [{ required: ['output'] }, { required: ['brief'] }, { required: ['director'] }, { required: ['design'] }], additionalProperties: false },
     handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
       const rawHtmlCandidate = input.source ?? input.sourcePath;
       const htmlMode = isHtmlInput(rawHtmlCandidate);

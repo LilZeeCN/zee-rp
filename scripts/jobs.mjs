@@ -95,7 +95,7 @@ export class JobManager {
           job.validation = job.result.verification ?? null;
           job.completedAt = new Date().toISOString();
           job.stdout = '';
-          this.complete(job, code, code === 0 && !['completed', 'merged', 'planned', 'needs-storyboard', 'needs-business-source', 'storyboard-valid'].includes(job.result.status) ? '工作进程未返回成功状态' : '');
+          this.complete(job, code, code === 0 && !['completed', 'merged', 'planned', 'needs-design-decisions', 'design-valid', 'needs-storyboard', 'needs-business-source', 'storyboard-valid'].includes(job.result.status) ? '工作进程未返回成功状态' : '');
         } catch { this.complete(job, code ?? 1, '生成子进程未返回完整结果；请查看 stderr 和保留的构建现场。'); }
       });
       child.stdin.end(JSON.stringify({ type: job.type, arguments: job.input, inputHashes: job.inputHashes }));

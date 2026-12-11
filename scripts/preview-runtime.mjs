@@ -1,3 +1,4 @@
+import { checkFinalExport } from './preview-final-file.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -292,6 +293,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
           const labels = new Set(names.map(labelKey));
           const baseRect = d.getElementById('base')?.getBoundingClientRect();
           const probe = w.__zeeRpPreviewProbe;
+          const textMeasure = d.createElement('canvas').getContext('2d');
           const widgets = [...new Set([...labelElements, ...nativeElements])]
             .filter(el => el.tagName !== 'SCRIPT' && !el.classList.contains('panel_state'))
             .flatMap(el => {
@@ -335,6 +337,11 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   }
                 }
                 const input = el.matches('input,textarea,select') ? el : el.querySelector('input,textarea,select');
+                // Axure's checkbox/radio hit area is its visible glyph or label.
+                // The wrapper can be wider than both, especially in repeater rows.
+                const checkGlyph = ['checkbox', 'radio'].includes(input?.type)
+                  ? el.querySelector('label img')?.getBoundingClientRect() : null;
+                const hit = checkGlyph?.width && checkGlyph?.height ? checkGlyph : r;
                 let visible = r.width > 0 && r.height > 0;
                 for (let cur = el; cur; cur = cur.parentElement) {
                   const cs = w.getComputedStyle(cur);
@@ -358,7 +365,42 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 const y = typeof info?.y === 'number' ? info.y : r.top - (baseRect?.top ?? 0);
                 const width = typeof info?.width === 'number' && info.width > 0 ? info.width : r.width;
                 const height = typeof info?.height === 'number' && info.height > 0 ? info.height : r.height;
+                const clientX = hit.left + hit.width / 2, clientY = hit.top + hit.height / 2;
+                const receiver = d.elementFromPoint(clientX, clientY);
                 const textVal = input ? input.value : (el.innerText?.trim() ?? '');
+                const activeState = panelState && [...el.children].find(child => child.classList.contains('panel_state')
+                  && child.getAttribute('data-label') === panelState && w.getComputedStyle(child).display !== 'none');
+                const cssBackdrop = activeState && w.getComputedStyle(activeState).backgroundImage;
+                const backgroundUrl = cssBackdrop && /^url\(["']?(.*?)["']?\)$/.exec(cssBackdrop)?.[1];
+                probe.loadedBackdrops ??= new Map();
+                if (backgroundUrl && !probe.loadedBackdrops.has(backgroundUrl)) {
+                  const asset = new w.Image();
+                  asset.src = backgroundUrl;
+                  probe.loadedBackdrops.set(backgroundUrl, asset);
+                }
+                const image = el.matches('img') ? el : (el.querySelector('img[id$="_img"]') ?? probe.loadedBackdrops.get(backgroundUrl));
+                const textBox = el.querySelector('.text');
+                let textFits = null;
+                if (textBox && visible && textVal) {
+                  const range = d.createRange();
+                  const walker = d.createTreeWalker(textBox, w.NodeFilter.SHOW_TEXT);
+                  const lines = [];
+                  for (let textNode = walker.nextNode(); textNode; textNode = walker.nextNode()) {
+                    if (!textNode.textContent.trim()) continue;
+                    const style = w.getComputedStyle(textNode.parentElement);
+                    textMeasure.font = [style.fontStyle,style.fontWeight,style.fontSize,style.fontFamily].join(' ');
+                    const metrics = textMeasure.measureText(textNode.textContent);
+                    range.selectNodeContents(textNode);
+                    for (const rect of range.getClientRects()) {
+                      if (!rect.width || !rect.height) continue;
+                      const baseline = rect.top + metrics.fontBoundingBoxAscent;
+                      lines.push({ left:rect.left, right:rect.right, top:baseline - metrics.actualBoundingBoxAscent,
+                        bottom:baseline + metrics.actualBoundingBoxDescent });
+                    }
+                  }
+                  textFits = lines.length > 0 && lines.every(rect => rect.left >= r.left - 1.5 && rect.right <= r.right + 1.5
+                    && rect.top >= r.top - 1.5 && rect.bottom <= r.bottom + 1.5);
+                }
                 return [{
                   id: el.id, officialId: officialId ?? null,
                   ...(clone ? { domRowSuffix: Number(clone[2]), rowKey: clone[2],
@@ -370,13 +412,20 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   visible,
                   enabled: !input?.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.classList.contains('disabled'),
                   checked: Boolean(input?.checked),
+                  hitTarget: Boolean(visible && receiver && el.contains(receiver)),
+                  assetLoaded: Boolean(visible && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0),
+                  textFits,
+                  inViewport: Boolean(visible && r.left + offX >= -1 && r.right + offX <= window.innerWidth + 1
+                    && r.top + offY >= -1 && r.bottom + offY <= window.innerHeight + 1),
+                  focused: Boolean(input && d.activeElement === input),
+                  domWidth: r.width,
                   inputId: input?.id ?? null,
                   inputTag: input?.tagName?.toLowerCase() ?? null,
                   panelState,
                   x, y, left: x, top: y, right: x + width, bottom: y + height,
                   width, height,
-                  centerX: offX + r.left + r.width / 2,
-                  centerY: offY + r.top + r.height / 2,
+                  centerX: offX + hit.left + hit.width / 2,
+                  centerY: offY + hit.top + hit.height / 2,
                   ...(readStyle ? readStyle(el, {
                     shape: d.getElementById(el.id + '_div') || el,
                     textNode: el.querySelector('.text span, input, textarea, select') || el,
@@ -738,13 +787,13 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
       : (actualText.trim() === String(expText).trim() || normVerifyWs(actualText) === normVerifyWs(expText));
     if (!widget || !textMatched) failures.push({ field: 'text', expected: expText, actual: widget?.text ?? null });
   }
-  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState']) {
+  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState', 'hitTarget', 'assetLoaded', 'textFits', 'inViewport', 'focused']) {
     const value = field === 'visible' && (widget || knownTarget) ? Boolean(widget?.visible) : widget?.[field];
     if (field in expected && value !== expected[field]) {
       failures.push({ field, expected: expected[field], actual: value ?? null });
     }
   }
-  for (const field of ['width', 'height', 'x', 'y', 'left', 'right', 'top', 'bottom']) {
+  for (const field of ['domWidth', 'width', 'height', 'x', 'y', 'left', 'right', 'top', 'bottom']) {
     if (field in expected && (typeof widget?.[field] !== 'number' || Math.abs(widget[field] - expected[field]) > (['width', 'height'].includes(field) ? 0.5 : tol))) {
       failures.push({ field, expected: expected[field], actual: widget?.[field] ?? null });
     }
@@ -1118,6 +1167,15 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
   if (rpPath) assertNotProtected(rpPath);
   if (baselinePath) assertNotProtected(baselinePath);
   const rpHash = rpPath ? createHash('sha256').update(readFileSync(rpPath)).digest('hex') : null;
+  let finalFile;
+  if (input.expectedRpSha256 !== undefined) {
+    try {
+      if (engine !== 'official') throw Object.assign(new Error('最终文件回放需要 engine: official。'), { code: 'E_HTML_FINAL_INPUT' });
+      finalFile = checkFinalExport(rpPath, htmlInputDir, input.expectedRpSha256);
+    } catch (error) {
+      return { status: 'failed', code: error.code, diagnostics: [{ code: error.code, message: error.message }] };
+    }
+  }
   if (sourcePath) assertNotProtected(sourcePath);
   if (htmlInputDir) assertNotProtected(htmlInputDir);
   for (const [kind, p] of [['screenshot', screenshotPath], ['storyboard', storyboardPath]]) {
@@ -1579,8 +1637,30 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
 
         if (step.action === 'click') {
           if (!widget.enabled) throw Object.assign(new Error(`目标 "${step.target}" 当前被禁用。`), { code: 'E_PREVIEW_DISABLED', stepIndex: i });
-          await page.mouseClick(widget.centerX, widget.centerY);
+          const x = widget.centerX + (step.dx ?? 0);
+          const y = widget.centerY + (step.dy ?? 0);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || outsideViewport({ centerX:x, centerY:y })) {
+            throw Object.assign(new Error('点击位置超出当前预览视口。'), { code:'E_PREVIEW_OUTSIDE_VIEWPORT', stepIndex:i });
+          }
+          await page.mouseClick(x, y);
           if (!input.fast || activeEngine === 'official') await new Promise(r => setTimeout(r, 60));
+        } else if (step.action === 'press') {
+          const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, Home: 36, End: 35 };
+          const key = step.key;
+          const ascii = typeof key === 'string' && /^[a-z]$/.test(key);
+          const unicode = typeof key === 'string' && /^[㐀-鿿]$/u.test(key);
+          if (!ascii && !unicode && !Object.hasOwn(codes, key)) {
+            throw Object.assign(new Error('不支持的键盘验收按键。'), { code: 'E_VERIFY_INPUT', stepIndex: i });
+          }
+          if (unicode) {
+            await page.send('Input.dispatchKeyEvent', { type:'char', key, text:key, unmodifiedText:key });
+          } else {
+            const upper = ascii ? key.toUpperCase() : null;
+            const args = { key, code: upper ? 'Key' + upper : key, windowsVirtualKeyCode: upper ? upper.charCodeAt(0) : codes[key] };
+            await page.send('Input.dispatchKeyEvent', { ...args, type: ascii ? 'keyDown' : 'rawKeyDown',
+              ...(ascii ? { text:key, unmodifiedText:key } : {}) });
+            await page.send('Input.dispatchKeyEvent', { ...args, type:'keyUp' });
+          }
         } else if (step.action === 'fill') {
           if (!widget.enabled) throw Object.assign(new Error(`目标 "${step.target}" 当前被禁用。`), { code: 'E_PREVIEW_DISABLED', stepIndex: i });
           if (!widget.inputId) throw Object.assign(new Error(`目标 "${step.target}" 不含原生表单输入控件。`), { code: 'E_PREVIEW_INPUT', stepIndex: i });
@@ -1873,6 +1953,14 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
       }), { flag: 'wx' });
       pruneBuildCache(join(workDir, '.zee-cache'));
     } catch { /* Verification still uses the fresh browser result. */ }
+  }
+  if (finalFile) {
+    try { result.finalFile = checkFinalExport(rpPath, htmlInputDir, input.expectedRpSha256); }
+    catch (error) {
+      result.status = 'failed';
+      result.verification.behaviorVerified = false;
+      result.diagnostics = [...(result.diagnostics ?? []), { code: error.code, message: error.message }];
+    }
   }
   return finishVerification(result, { proofDirectory, rpPath, rpHash, sourcePath, map, steps, stepDetail });
 }

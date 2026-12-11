@@ -9,6 +9,7 @@ import string
 from rp_product import expand_product_spec, compute_product_impact
 from .bound_flows import declare_flow_variables, emit_bound_flows, verify_flow_ownership
 from .composition import expand_composition_pages
+from .visual_relations import compile_bar_chart
 from .core import fixed_decimal
 from .core import AXURE_GLOBALS, BOUND_OPS, BOUND_SIDES, DRAG_MODES, MOVE_EASINGS, MOVE_MODES, PAGE_EVENTS, PANEL_ANIMATIONS, PANEL_GESTURES, PANEL_MODES, WIDGET_GEOM_ACCESSORS, _js_mod
 from .core import ACTION_PROPS, BOX_ALIGN_ALIASES, BOX_TEXT_CONTAINER_KEYS, BOX_TEXT_STYLE_KEYS, CARD_CONTENT_KEYS, CHECK_KINDS, COLOR_TOKENS, DEVICE_CANVAS_PRESETS, EVENTS, EVENT_SHORTHANDS, FORM_KINDS, FUNCTION_REGISTRY, GEOMETRY, INLINE_EXPR_HINT_RE, JUSTIFY_ALIASES, LanguageError, MACRO_ITEM_PROPS, MACRO_PROPS, MACRO_SLOTS, NODE_PROPS, NODE_SOURCE_ALIASES, OPTION_KINDS, SCALARS, SHORTHAND_NODE_KINDS, STATE_STYLE_KEYS, TEXT_ALIGN_ALIASES, TEXT_INPUT_KINDS, THEMES, _estimate_visual_px, _resolve_pointer, are_when_asts_mutually_exclusive, eval_builtin_function, expand_carousel_macro, expand_data_table_macro, expand_detail_card_macro, expand_form_card_macro, expand_kv_list_macro, expand_list_item_macro, expand_master_detail_macro, expand_nav_bar_macro, expand_phone_shell_macro, expand_progress_bar_macro, expand_searchable_list_macro, expand_slider_captcha_macro, expand_stat_row_macro, expand_tab_bar_macro, expand_wizard_card_macro, fail, fields, ident, is_inline_expr_text, normalize_color_token, normalize_font_weight, normalize_panel_state_dict, normalize_panel_states_in_tree, parse_domain_type, parse_font_shorthand, parse_inline_expr, parse_template_string, ptr, sanitize_dingbats, suggest_function_names, unescape_literal_text, validate_device, validate_font_size, validate_source_tree, validate_statecharts
@@ -1022,6 +1023,8 @@ class Frontend:
         if not isinstance(source, dict):
             return source
         source = copy.copy(source)
+        if source.get("type") == "bar-chart":
+            return compile_bar_chart(source, path)
         if "type" not in source:
             if "when" in source and ("then" in source or "else" in source) and "id" in source:
                 source["type"] = "when"
@@ -1967,8 +1970,8 @@ class Frontend:
             if kind not in ({"label", "paragraph", "button", "badge"} | TEXT_INPUT_KINDS):
                 fail("E_TARGET_TYPE", ptr(path, text_prop), "Runtime text bindings need label/paragraph/button/badge/input/textarea")
             self.value_bindings.append((logical, scope, runtime_text, ptr(path, text_prop)))
-        if self.row_context(scope)[1] is not None and kind in FORM_KINDS | {"dynamic-panel"}:
-            fail("E_ROW_CONTAINER", path, "Row templates currently support visual nodes and events")
+        if self.row_context(scope)[1] is not None and kind in (FORM_KINDS - {"checkbox"}) | {"dynamic-panel"}:
+            fail("E_ROW_CONTAINER", path, "Row templates support visual nodes, checkboxes and events")
         if "size" in source and "fontSize" not in source:
             source = {**source, "fontSize": source["size"]}
         if "weight" in source and "fontWeight" not in source:

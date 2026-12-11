@@ -14,29 +14,32 @@ const sample = () => JSON.parse(readFileSync(new URL('../examples/flagship-direc
 const assets = plan => plan.chapters.flatMap(chapter => chapter.asset ? [chapter.asset] :
   (chapter.tiles ?? chapter.options ?? []).flatMap(row => row.asset ? [row.asset] : []));
 
-test('fresh MCP advertises the two beats and routes vague product pages and operational forms separately', async () => {
+test('fresh MCP retains the explicit legacy brief option and existing director workflow', async () => {
   const client = new Client({ name: 'director-check', version: '1.0.0' });
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs'), '--profile=author'] }));
     assert.match(client.getInstructions(), /generate_prototype\(\{brief\}\)/);
     const call = async input => (await client.callTool({ name: 'generate_prototype', arguments: input })).structuredContent;
+    for (const brief of ['原创品牌官网', '商品库存后台', '校园活动 App']) {
+      assert.equal((await call({ brief })).status, 'needs-design-decisions');
+    }
     for (const brief of ['给我的新硬件做个产品页', '帮我设计一个原创器材品牌官网', 'A product launch for a coffee brewer']) {
-      const result = await call({ brief });
+      const result = await call({ brief, legacyBrief: true });
       assert.equal(result.status, 'needs-storyboard');
       assert.deepEqual(result.storyboard.chapters.map(ch => ch.role), ['hero', 'bento', 'detail', 'configurator']);
       assert.equal(result.storyboard.chapters[0].asset.safeSide, 'left');
     }
-    const software = (await call({ brief: '给我们的 SaaS 协作工具做产品官网' })).storyboard;
+    const software = (await call({ brief: '给我们的 SaaS 协作工具做产品官网', legacyBrief: true })).storyboard;
     assert.equal(software.theme, 'cold-white');
     assert.equal(software.chapters[0].variant, 'centered');
     assert.equal(software.chapters[0].tone, 'light');
     assert.ok(software.chapters.some(section => section.role === 'showcase'));
     assert.ok(software.chapters.every(section => section.role !== 'configurator'));
-    const editorial = (await call({ brief: '为建筑与声音艺术空间做品牌官网' })).storyboard;
+    const editorial = (await call({ brief: '为建筑与声音艺术空间做品牌官网', legacyBrief: true })).storyboard;
     assert.equal(editorial.theme, 'editorial');
     assert.deepEqual(editorial.chapters.map(section => section.role), ['hero', 'statement', 'detail', 'detail']);
     for (const brief of ['做一个产品库存后台，能筛选库存列表', '给订单审批做表单', 'Build a dashboard for approvals']) {
-      assert.equal((await call({ brief })).status, 'needs-business-source');
+      assert.equal((await call({ brief, legacyBrief: true })).status, 'needs-business-source');
     }
     assert.equal((await call({ director: sample() })).status, 'storyboard-valid');
   } finally { await client.close(); }

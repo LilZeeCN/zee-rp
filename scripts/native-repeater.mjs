@@ -4,6 +4,7 @@ import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
 import { parsePayload, encodePayload, field, walkNodes } from './parse-payload.mjs';
 import { closureOf, cloneInto } from './clone-closure.mjs';
 import { synthesizeRepeaterTemplate } from './native-widget-synthesizer.mjs';
+import { replaceNativeSlot } from './native-forms.mjs';
 import { detectFileVersion } from './version.mjs';
 
 // 使用净室合成的中继器原生外壳，不再依赖本机安装的 Libraries/Default.rplib。
@@ -71,5 +72,6 @@ export function createNativeRepeater(file, rowFile, plan) {
   });
   field(diagram.body,'diagram-objects').items.push(ref(rep.id));
   graph.roots.splice(graph.roots.length-1,0,...created);
+  if (plan.slotName) replaceNativeSlot(graph, strings, rep, plan.slotName);
   return replaceRecord(file,record,encodeRecord(record,strings,encodePayload(graph.roots)));
 }

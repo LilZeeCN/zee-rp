@@ -1,11 +1,13 @@
 # 旗舰发布页
 
-品牌官网、产品发布和偏展示的产品页先写导演剧本。数据录入、业务列表和后台继续使用业务 `composition`。既有 RP/1 或明确选择低层构图时，可直接传 `spec` 或 `source`。
+展示页、后台和移动 App 从同一个入口启动。已有 RP/1 可以直接传 `source`、`rp1` 或 `spec` 重建，已有剧本可以继续传 `director`。
 
-## 两拍创作
+## 从任务到成品
 
-1. 调用 `generate_prototype({brief})`。发布页返回 `needs-storyboard`，并先给出视觉基因和可替换的章节起点；业务需求返回 `needs-business-source`。创作 Agent 应先定 `theme`/`artDirection`，再按品牌和内容挑选 3–8 个章节，不要照抄起点。
-2. 调用 `generate_prototype({director: "storyboard.json", output: "launch.rp", cwd})`。工具准备本地素材，编译可编辑 RP9，再返回素材账本和完整 RP/1 源码。长渲染可用 `async:true` 后查询 `jobs`。不带 `output` 时只校验剧本并返回每个镜头的帧尺寸和安全侧。用 `export_prototype` 生成 Axure 官方 HTML，再用 `verify_prototype` 和 `gui_roundtrip` 分别检查交互和编辑器往返。
+1. 调用 `generate_prototype({brief})` 获取同一份设计决策模板。给每个关键页说明首屏任务、信息密度和顺序、主操作及导航、图片或图表的职能。比较两种结构，再选择一种并明确首屏主角。
+2. 填写受众、字体和色板，给实际需要视觉内容的页面指定素材槽。用 `generate_prototype({design})` 检查缺项。完整示例见 `examples/real-cases/decisions.mjs`。
+3. 用 `generate_prototype({design, director, output, cwd})` 生成展示页。业务与移动端用 `{design, spec, output, cwd}`。展示剧本按任务选择 3–8 个章节。耗时素材处理可以用 `async:true` 后查询 `jobs`。对 RP/1 原生图片，素材槽提供元件 ID、照片路径和焦点。对展示剧本，素材槽通过 `directorShot` 指向章节镜头。
+4. 用 `gui_roundtrip` 在 RP9 保存并重开，取 `outputSha256`。用相同 `expectedRpSha256` 导出这一份 .rp，然后在 `verify_prototype` 中一并传入 `rp`、`html`、`engine:"official"` 和 `expectedRpSha256`。回放前后都核对原生文件与官方 HTML 的哈希。新图表可在 RP/1 JSON 中使用 `bar-chart`，通过 `categories`、`series`、`unit` 和 `maximum` 生成共享尺度的原生动态面板。
 
 ## 视觉基因
 

@@ -4,6 +4,8 @@ import math
 import re
 from pathlib import Path
 
+from design_craft import CRAFT
+
 from .core import _estimate_visual_px, fail, fields, ident, ptr
 from .flagship import compile_flagship
 from .visual_relations import attach_visual_relation, compile_visual_relation
@@ -29,7 +31,7 @@ def _text(value, path, empty=False):
 
 def _width(text, size, weight):
     # Safety margin for native Arial/PingFang fallback versus preview metrics.
-    return _estimate_visual_px(text, size, weight) * 1.10 + 16
+    return _estimate_visual_px(text, size, weight) * CRAFT["nativeFontDifference"] + CRAFT["nativeTextSafety"]
 
 
 def _lines(text, w, size, weight):
@@ -53,7 +55,7 @@ def _lines(text, w, size, weight):
 
 
 def _label(key, name, value, w, size, color, weight=400):
-    h = _lines(value, w, size, weight) * math.ceil(size * 1.40) + 4
+    h = _lines(value, w, size, weight) * math.ceil(size * 1.40) + CRAFT["textInset"]
     return {"type": "label", "id": key, "name": name, "text": value, "w": w, "h": h,
             "fontSize": size, "fontWeight": weight, "color": color, "wrap": True}
 
@@ -670,7 +672,7 @@ def expand_composition_pages(spec):
         if isinstance(plan, dict) and plan.get("layout") == "flagship":
             compile_flagship(page, plan, p)
             continue
-        fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation", "visual"}, p)
+        fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation", "visual", "designCraft"}, p)
         layout = plan.get("layout", "default")
         if layout not in COMPOSITION_CONTRACT["layouts"]:
             fail("E_COMPOSITION", ptr(p, "layout"), "Unknown page layout role")
@@ -738,6 +740,13 @@ def expand_composition_pages(spec):
             if block["role"] == "action" and "description" in block and ({key+"_choice", key+"_description"} & roles.keys()):
                 fail("E_COMPOSITION", bp, "Action description id conflicts with another block")
         c = PALETTES[mood]
+        direction = plan.get("designCraft")
+        if direction:
+            fields(direction, {"palette", "font", "rationale"}, ptr(p, "designCraft"))
+            palette = direction["palette"]
+            c = {**c, "paper": palette["background"], "surface": palette["surface"],
+                 "ink": palette["ink"], "muted": palette["muted"], "accent": palette["accent"],
+                 "button": palette["accent"], "on": palette["onAccent"]}
         wide = w >= 760
         margin = min(88, max(48, 8 * (w // 96))) if wide else 24
         total = w - 2 * margin
@@ -748,7 +757,7 @@ def expand_composition_pages(spec):
                           else layout not in ("catalog", "receipt", "handoff") and len(left) >= 2 and len(right) >= 2)
         gap = 28 if decision else 48
         side = min(350, int(total * .36)) if split and decision else min(400, int(total * .42)) if split else 0
-        main = total - side - gap if split else total if layout == "catalog" else min(total, 680)
+        main = total - side - gap if split else total if layout == "catalog" or "designCraft" in plan else min(total, 680)
         is_catalog = layout == "catalog"
         full_header = layout in ("task", "decision") and split
         heading_w = total if full_header else main
@@ -805,6 +814,16 @@ def expand_composition_pages(spec):
                       "w": w, "h": h, "fill": c["paper"], "strokeWidth": 0}
         if "visual" in plan:
             attach_visual_relation(root, visual_source, visual_cases, visual_path)
+        if direction:
+            def polish(node):
+                if node["type"] in {"label", "paragraph", "button", "badge"}:
+                    node.setdefault("fontFamily", direction["font"])
+                if node["type"] == "box" and node.get("children") and node.get("stroke") == c["rule"]:
+                    node.pop("stroke")
+                    node["strokeWidth"] = 0
+                for child in node.get("children", []):
+                    polish(child)
+            polish(root)
         page["canvas"] = size
         page["root"] = {"type": "box", "id": "CompositionRoot", "name": "页面", "layout": "stack",
                         "w": w, "h": "hug", "children": [background, {**root, "x": 0, "y": 0}]}

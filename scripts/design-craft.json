@@ -1,0 +1,10 @@
+{
+  "space": [4, 8, 12, 16, 24, 32, 48, 64],
+  "type": {"note":[12,18],"body":[14,21],"lead":[18,26],"title":[28,36],"display":[48,56]},
+  "icon": [16, 20, 24, 32],
+  "target": {"desktop":32,"mobile":44},
+  "textInset": 4,
+  "nativeTextSafety": 16,
+  "nativeFontDifference": 1.1,
+  "nativeDisplayFontDifference": 1.12
+}

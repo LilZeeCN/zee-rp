@@ -8,6 +8,7 @@ import math
 import os
 import re
 from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, RADIUS_TOKENS, SPACING_TOKENS
+from design_craft import CRAFT
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from .fonts import ASSETS_SPEC_DIR, image_asset_bytes, load_font, load_image_asset, measure_text, wrap_text
 from .tokens import blend_hex_over_rgb, contrast_ratio_hex, hex_to_rgb_float, hex_to_rgba_tuple, parse_padding, resolve_color, snap_token
@@ -26,7 +27,7 @@ def expand_inline_primitives(node, base_dir=None, available_w=None):
         raw_w = source.get("w")
         max_w = int(available_w) if available_w is not None else resolve_size(raw_w, 320, "w")
         para_pt, para_pr, para_pb, para_pl = parse_padding(source.get("padding", 0))
-        lines = wrap_text(source.get("text", ""), max(1, max_w - para_pl - para_pr - 4), fsz, fwt)
+        lines = wrap_text(source.get("text", ""), max(1, max_w - para_pl - para_pr - CRAFT["textInset"]), fsz, fwt)
         max_lines = source.get("maxLines")
         if max_lines and len(lines) > int(max_lines):
             lines = lines[:int(max_lines)]
@@ -1278,7 +1279,10 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                     for fc in flat_spec_children[prev_cnt:]:
                         fc["_repeaterPreviewExtraRow"] = True
                 return first_res
-            return None
+            slot_name = unique_emit_name(f"__native-slot-{name}")
+            repeaters[-1]["slotName"] = slot_name
+            return make_axvg_vector_shape(next_id(), slot_name, nx, ny, nw, nh,
+                                          fill_hex=None, stroke_hex=None, radius=0)
         if ntype == "dynamic-panel":
             dynamic_panels.append({
                 "name": name,
