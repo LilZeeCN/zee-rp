@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "brand": "FIELD / 01",
+  "title": "FIELD/01 · Analog synthesizer",
+  "displayFont": "Inter",
+  "navigation": [
+    {
+      "label": "Play",
+      "target": "play"
+    },
+    {
+      "label": "Build",
+      "target": "build"
+    },
+    {
+      "label": "Finishes",
+      "target": "finishes"
+    }
+  ],
+  "chapters": [
+    {
+      "id": "intro",
+      "role": "hero",
+      "tone": "dark",
+      "eyebrow": "FIELD / 01    ·    ANALOG SYNTHESIZER",
+      "title": "Play it\nby feel.",
+      "body": "Shape an analog signal with your hands. Find a sound you’ll want to play again.",
+      "visualIntent": "Dark opening. Two lines of display type left, suspended three-quarter product view right, with all corners in frame.",
+      "cta": {
+        "label": "Explore FIELD/01",
+        "target": "play"
+      },
+      "asset": {
+        "shot": "product",
+        "subject": "Complete sand aluminum FIELD/01 from a floating front-right three-quarter angle",
+        "safeSide": "left",
+        "ratio": [
+          560,
+          520
+        ],
+        "focus": {
+          "x": 0.5,
+          "y": 0.5
+        },
+        "source": {
+          "kind": "blender",
+          "path": "field01.blend",
+          "scene": "Hero"
+        }
+      }
+    },
+    {
+      "id": "play",
+      "role": "bento",
+      "tone": "light",
+      "eyebrow": "01 / THE INSTRUMENT",
+      "title": "Three ways into a sound.",
+      "body": "Start with a note. Watch it take shape. Give it a pattern.",
+      "visualIntent": "Open into warm paper. Keybed is the visual anchor; the scope and sequencer stack alongside it. Keep the bottom caption band clear.",
+      "reveal": "fade",
+      "tiles": [
+        {
+          "id": "keys",
+          "title": "Play the first note.",
+          "body": "Fifteen white keys and a full set of accidentals.",
+          "asset": {
+            "shot": "keybed",
+            "subject": "Large oblique view of porcelain keys and black keybed",
+            "safeSide": "bottom",
+            "ratio": [
+              576,
+              484
+            ],
+            "focus": {
+              "x": 0.47,
+              "y": 0.54
+            },
+            "source": {
+              "kind": "blender",
+              "path": "field01.blend",
+              "scene": "Keys"
+            }
+          }
+        },
+        {
+          "id": "scope",
+          "title": "See the waveform.",
+          "body": "An amber scope follows the oscillator.",
+          "icon": "wave",
+          "asset": {
+            "shot": "oscillator",
+            "subject": "Amber oscilloscope and dark glass under grazing light",
+            "safeSide": "bottom",
+            "ratio": [
+              352,
+              234
+            ],
+            "focus": {
+              "x": 0.5,
+              "y": 0.43
+            },
+            "source": {
+              "kind": "blender",
+              "path": "field01.blend",
+              "scene": "Oscilloscope"
+            }
+          }
+        },
+        {
+          "id": "sequence",
+          "title": "Build a pattern.",
+          "body": "Tap a step to put the phrase in motion.",
+          "asset": {
+            "shot": "sequencer",
+            "subject": "A row of sequencer keys and amber LEDs on the moss chassis",
+            "safeSide": "bottom",
+            "ratio": [
+              352,
+              234
+            ],
+            "focus": {
+              "x": 0.55,
+              "y": 0.46
+            },
+            "source": {
+              "kind": "blender",
+              "path": "field01.blend",
+              "scene": "Sequencer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "role": "detail",
+      "tone": "dark",
+      "eyebrow": "02 / THE BUILD",
+      "title": "Texture you\ncan feel.",
+      "body": "A knurled aluminum dial gives your fingers a solid grip. Its amber index tells you where you left it.",
+      "visualIntent": "Bring back the dark stage. Cut to a back-right macro of the level dial and metal edge, a shot absent from the feature grid.",
+      "reveal": "rise",
+      "asset": {
+        "shot": "machined-metal",
+        "subject": "Rightmost metal dial, knurled ridges and bead-blasted aluminum corner",
+        "safeSide": "left",
+        "ratio": [
+          472,
+          502
+        ],
+        "focus": {
+          "x": 0.48,
+          "y": 0.45
+        },
+        "source": {
+          "kind": "blender",
+          "path": "field01.blend",
+          "scene": "Metal"
+        }
+      }
+    },
+    {
+      "id": "finishes",
+      "role": "configurator",
+      "tone": "light",
+      "eyebrow": "03 / THE FINISHES",
+      "title": "Pick a finish.",
+      "body": "Warm Sand or muted Moss. The same instrument, finished two ways.",
+      "visualIntent": "Resolve on a warm display plinth. Match lens and lighting between options so switching isolates the anodized color.",
+      "options": [
+        {
+          "id": "sand",
+          "label": "Sand",
+          "asset": {
+            "shot": "sand-finish",
+            "subject": "Warm sand chassis in a clean front-three-quarter finish view",
+            "safeSide": "left",
+            "ratio": [
+              642,
+              428
+            ],
+            "focus": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "source": {
+              "kind": "blender",
+              "path": "field01.blend",
+              "scene": "Sand"
+            }
+          }
+        },
+        {
+          "id": "moss",
+          "label": "Moss",
+          "asset": {
+            "shot": "moss-finish",
+            "subject": "Muted moss chassis at the same scale and camera angle",
+            "safeSide": "left",
+            "ratio": [
+              642,
+              428
+            ],
+            "focus": {
+              "x": 0.5,
+              "y": 0.5
+            },
+            "source": {
+              "kind": "blender",
+              "path": "field01.blend",
+              "scene": "Moss"
+            }
+          }
+        }
+      ],
+      "titleLines": 1
+    }
+  ]
+}

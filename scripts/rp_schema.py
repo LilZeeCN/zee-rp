@@ -576,10 +576,10 @@ def language_schema():
                 "focus": ref("imageFocus"), "icon": text}, ["id", "title", "image"])
     finish = obj({"id": ident, "label": nonempty, "image": ref("src")}, ["id", "label", "image"])
     chapter_types = {
-        "hero": ({"image": ref("src"), "cta": route}, ["image"]),
+        "hero": ({"image": ref("src"), "imagePlacement": {"const": "product"}, "cta": route}, ["image"]),
         "bento": ({"tiles": {**array(tile, 3), "maxItems": 3}}, ["tiles"]),
         "detail": ({"image": ref("src")}, ["image"]),
-        "configurator": ({"options": {**array(finish, 2), "maxItems": 4}}, ["options"]),
+        "configurator": ({"titleLines": {"type": "integer", "minimum": 1, "maximum": 3}, "options": {**array(finish, 2), "maxItems": 4}}, ["options"]),
     }
     chapters = [obj({"id": ident, "role": {"const": role}, "title": nonempty, "eyebrow": text, "body": text,
                      "tone": {"enum": ["light", "dark"]}, "reveal": reveal_effect, **props}, ["id", "role", *required])

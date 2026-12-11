@@ -48,7 +48,7 @@ def compile_flagship(page, plan, path):
     for i, block in enumerate(blocks):
         bp = ptr(ptr(path, "blocks"), i)
         fields(block, {"id", "role", "title", "eyebrow", "body", "image", "cta", "tone",
-                       "tiles", "options", "reveal"}, bp)
+                       "tiles", "options", "reveal", "imagePlacement", "titleLines"}, bp)
         key = ident(block.get("id"), ptr(bp, "id"))
         if key in names:
             fail("E_FLAGSHIP", ptr(bp, "id"), "Chapter IDs must be unique")
@@ -71,25 +71,47 @@ def compile_flagship(page, plan, path):
             children.append(label(f"{key}_body", body, inset, 152, inner, 64, 18, secondary))
         backdrop = {"fill": background}
 
+        if "imagePlacement" in block and (role != "hero" or block["imagePlacement"] != "product"):
+            fail("E_FLAGSHIP", ptr(bp, "imagePlacement"), "Only Hero supports product image placement")
+        if "titleLines" in block and (role != "configurator" or type(block["titleLines"]) is not int or
+                                      not 1 <= block["titleLines"] <= 3):
+            fail("E_FLAGSHIP", ptr(bp, "titleLines"), "Configurator title occupies one to three lines")
         if role == "hero":
             if i != 0:
                 fail("E_FLAGSHIP", bp, "Hero must be the first chapter")
             height = min(h, 900)
-            backdrop["src"] = _copy(block.get("image"), ptr(bp, "image"))
+            product = block.get("imagePlacement") == "product"
+            source = _copy(block.get("image"), ptr(bp, "image"))
+            if product and rail < 1000:
+                fail("E_FLAGSHIP", bp, "Product Hero needs a 1000px content rail")
+            if not product:
+                backdrop["src"] = source
             children = [
                 label(f"{key}_title", headline, inset, 216, min(520, inner), 264, 120, text, 700, -5.4, 122),
                 label(f"{key}_body", body, inset + 4, 482, min(320, inner), 86, 18, secondary, leading=25),
             ]
+            if product:
+                children[0].update({"y": 221, "w": 392, "h": 193, "fontSize": 92,
+                                    "lineHeight": 94, "letterSpacing": -4.8})
+                children[1].update({"y": 430, "h": 82})
+                children.insert(0, {"id": f"{key}_product", "name": "Hero product", "type": "image",
+                                    "src": source, "x": 432, "y": 150, "w": 560, "h": 520})
             if eyebrow:
                 children.append(label(f"{key}_eyebrow", eyebrow, inset + 4, 186, 390, 24, 14, secondary, 700, 2))
             if "cta" in block:
                 caption, action = _route(block["cta"], ptr(bp, "cta"))
-                children.append(button(f"{key}_cta", caption, inset + 4, 594, 164, action))
+                children.append(button(f"{key}_cta", caption, inset + 4, 530 if product else 594, 164, action))
         elif role == "bento":
             tiles = block.get("tiles")
             if not isinstance(tiles, list) or len(tiles) != 3:
                 fail("E_FLAGSHIP", ptr(bp, "tiles"), "Bento requires one wide tile and two stacked tiles")
             height = 766
+            heading.update({"y": 94})
+            for item in children:
+                if item["id"] == f"{key}_eyebrow":
+                    item.update({"y": 68})
+                elif item["id"] == f"{key}_body":
+                    item.update({"y": 165})
             gap = 16
             left = round(inner * 0.61)
             right = inner - left - gap
@@ -133,10 +155,15 @@ def compile_flagship(page, plan, path):
             ]
         elif role == "configurator":
             height = 655
-            heading.update({"w": 282, "h": 182, "y": 130, "fontSize": 48, "lineHeight": 54})
+            title_lines = block.get("titleLines", min(3, max(2, len(headline.splitlines()))))
+            title_height = 54 * title_lines
+            heading.update({"w": 282, "h": title_height, "y": 108, "fontSize": 48, "lineHeight": 54, "wrap": title_lines > 1})
+            for item in children:
+                if item["id"] == f"{key}_eyebrow":
+                    item.update({"y": 78, "w": 282})
             if body:
                 body_label = next(item for item in children if item["id"] == f"{key}_body")
-                body_label.update({"w": 248, "h": 72, "y": 329})
+                body_label.update({"w": 248, "h": 82, "y": 129 + title_height})
             options = block.get("options")
             if not isinstance(options, list) or not 2 <= len(options) <= 4:
                 fail("E_FLAGSHIP", ptr(bp, "options"), "Provide two to four product views")
@@ -153,7 +180,7 @@ def compile_flagship(page, plan, path):
                     {"id": "photo", "type": "image", "src": photo, "fit": "cover",
                      "w": panel_width, "h": panel_height, "radius": 28},
                 ])})
-                option_button = button(f"{key}_{state}", caption, inset + (j % 2) * 130, 427 + (j // 2) * 52, 120, {
+                option_button = button(f"{key}_{state}", caption, inset + (j % 2) * 130, 230 + title_height + (j // 2) * 52, 120, {
                     "type": "set-panel-state", "target": f"{key}_views", "state": state,
                     "enterAnimation": "fade", "enterDuration": 250,
                     "exitAnimation": "fade", "exitDuration": 180,
@@ -188,7 +215,7 @@ def compile_flagship(page, plan, path):
         caption, action = _route(route, ptr(ptr(path, "navigation"), i))
         links.append(button(f"nav_link_{i}", caption, rail - inset - (len(navigation) - i) * 122, 12,
                             112, action, dark=True, height=40))
-    sections.append(panel("masthead", "Fixed navigation", 0, nav_h, links, {"fill": "#17110FD4"},
+    sections.append(panel("masthead", "Fixed navigation", 0, nav_h, links, {"fill": "#17110F"},
                           fixed={"horizontal": "center", "vertical": "top"}))
     page.update({"canvas": {"w": rail, "h": h}, "alignment": "center", "root": box("flagship", rail, y, sections)})
     if reveal:

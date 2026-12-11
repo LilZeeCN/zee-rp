@@ -1,20 +1,40 @@
 # 旗舰发布页
 
-用 `generate_prototype` 生成原生 RP9 页面。将发布页的 `composition.layout` 设为 `flagship`，提供 `brand`、`title` 和按阅读顺序排列的 `blocks`。各章节的标题、按钮、动态面板和样式可在 Axure 编辑器修改。
+品牌官网、产品发布和偏展示的产品页先写导演剧本。数据录入、业务列表和后台继续使用业务 `composition`。已有 RP/1 或明确选择低层构图时，可直接传 `spec` 或 `source`。
 
-| 章节 | 源码字段 |
-| --- | --- |
-| `hero` | `image`、标题、说明与可选 `cta` |
-| `bento` | `tiles` 中的三张图，依次为左侧大图、右上与右下。各卡片可声明 `focus: {x, y}` |
-| `detail` | `image`、文案与 `tone: "dark"` 或 `"light"` |
-| `configurator` | 两至四项 `options`，每项包含 `id`、`label`、`image` |
+## 两拍创作
 
-设定导航项 `{label, target}` 后，链接会滚动到对应章节 ID。内容栏最大宽度为 1000 px，章节背景随浏览器宽度延展。Hero 取原生背景图的居中覆盖。普通 `image` 使用 `fit: "cover"` 时，可通过归一化 `focus` 坐标控制裁切。原图会按目标比例裁入原生 ImageBox。
+1. 调用 `generate_prototype({brief: "想给新做的硬件做个产品页"})`。发布页返回 `needs-storyboard`、四章起步结构和各槽位的比例。业务需求返回 `needs-business-source`。创作 Agent 根据原话写产品文案、画面和节点，替换剧本里的示意内容。用 `generate_prototype({director: "storyboard.json", cwd})` 单独校验剧本。
+2. 调用 `generate_prototype({director: "storyboard.json", output: "launch.rp", cwd})`。工具备齐素材，编译为可编辑 RP9，再返回素材账本和完整 RP/1 源码。长渲染可用 `async:true` 后查询 `jobs`。用 `export_prototype` 生成 Axure 官方 HTML，再用 `verify_prototype` 和 `gui_roundtrip` 分别检查交互和编辑器往返。
 
-在独立 RP/1 结构中，动态面板可声明 `fullWidth: true` 与 `fixed: {horizontal: "center", vertical: "top"}`。面板状态的 `backdrop` 可包含 `fill` 和 `src`。全宽影响面板背景，子元件的尺寸按源稿保留。导航的半透明覆盖由原生面板填色实现。
+剧本要求 4–6 章、唯一首屏、至少两次明暗切换，含首屏、Bento、材质细节与配色。每章写 `visualIntent`；至少一章有 `reveal`（`fade` 或 `rise`）。导航和首屏按钮必须指向实际章节，配色提供 2–4 个不同的产品图，`titleLines` 控制标题与说明的间距。三个 Bento 槽位可选用原生几何形状组成的 `icon: "wave"`，也可使用已有的 RP/1 图标。可从 [FIELD/01 剧本](../examples/flagship-director/storyboard.json) 开始。用 [Blender 场景脚本](../examples/flagship-director/model.py) 本地构建同款硬件的七个视角：
 
-形状的 `gradient` 可声明线性或径向、多色停靠点与偏移。逐角圆角用 `radius` 加 `corners` 指定，Axure RP9 在启用的角上使用同一个半径。形状可以同时使用内阴影和外阴影。不透明表面可以叠加外阴影，Axure 以独立形状保留这些阴影。进入视口动效用章节的 `reveal: "fade"` 或 `"rise"`，也可以用页面级 `reveal: [{target, effect, offset, duration}]`。滚动触发由原生页面事件执行，视口判断以 Axure 表达式保存。
+```shell
+blender -b --python-exit-code 1 --python examples/flagship-director/model.py -- /path/to/project/field01.blend
+```
 
-`export_prototype` 接收 `webFonts` 数组。把 Axure 文本使用的字体族填入 `family`，把本地字体文件或 HTTPS 字体地址填入 `src`。可变字体可写 `weight: [100, 900]`。本地字体随官方 HTML 输出目录一起携带。排印可通过 RP/1 文本的 `fontSize`、`fontWeight`、`letterSpacing`、`lineHeight` 指定。
+剧本和 `field01.blend` 放在同一目录。剧本用路径传入时，素材路径以剧本目录为准；内联剧本以 `cwd` 为准。
+
+| 槽位 | `ratio` 推荐值 | `safeSide` | 入位 |
+| --- | --- | --- | --- |
+| Hero | `[560,520]` | `left` | 全图等比进入右侧原生 ImageBox，背景独立全宽 |
+| Bento 大图 | `[576,484]` | `bottom` | 焦点引导填充裁切，底部为独立标题与说明 |
+| Bento 上、下图 | `[352,234]` | `bottom` | 同上，各用独立镜头 |
+| 材质 | `[472,502]` | `left` | 焦点引导填充裁切，文字在图外 |
+| 每个配色 | `[642,428]` | `left` | 焦点引导填充裁切，每张图进入独立原生面板状态 |
+
+每个影像槽位填写唯一 `shot`、构图 `subject`、归一化像素焦点 `focus:{x,y}` 和 `source`。`bounds:[left,top,right,bottom]` 可声明必须保留的主体边界；首屏透明图可直接测出边界，非透明图需要显式提供。声明不可达的边界会返回错误。重复镜头 ID、重复来源、改名或转码后的近同画面、空白与近纯色素材都会被拦截。
+
+- `source:{kind:"blender",path:"field01.blend",scene:"Hero"}` 按槽位比例渲染指定场景。Blender 不需要网络或 Key，`ZEE_BLENDER` 可指定本机程序。缓存按场景文件内容和目标尺寸匹配，`noCache:true` 可进行冷生成。
+- `source:{kind:"image",path:"my-shot.webp"}` 直接取用本地 PNG/JPEG/WebP，可接已经生成或拍摄的资产。Blender 槽位可声明 `fallback:"my-shot.webp"`，无缓存且渲染无法执行时使用；缺图会给出具体槽位错误。
+- 图像提供者目前都在本机工作。新产品可以先准备 3D 场景或本地影像，再由剧本驱动供给与编译。MCP 不会擅自请求外部生图服务。
+
+## 原生构图与导出
+
+低层 RP/1 继续支持 `composition.layout: "flagship"`。既有 Hero 的 `image` 仍可作全宽背景；图像已按安全比例准备时，`imagePlacement: "product"` 用独立 ImageBox 保留主体。章节背景全宽，内容在 1000 px 居中栏内。固定导航由原生动态面板生成，使用不透明背景遮挡正文。
+
+独立 RP/1 动态面板可声明 `fullWidth: true` 与 `fixed: {horizontal: "center", vertical: "top"}`，状态 `backdrop` 可包含 `fill` 和 `src`。全宽影响背景，子元件依然保留源稿尺寸。形状支持线性/径向渐变、多色停靠点、共享半径的逐角圆角，以及叠加外阴影和内阴影。滚动入场由原生页面事件触发，视口判断保留为 Axure 表达式。
+
+`export_prototype` 的 `webFonts` 接收形如 `{family:"Inter",src:"InterVariable.woff2",weight:[100,900]}` 的条目，本地字体随官方 HTML 输出携带。正文可通过 `fontSize`、`fontWeight`、`letterSpacing` 和 `lineHeight` 调整。
 
 [RP/1 JSON Schema](../references/rp-language.schema.json)

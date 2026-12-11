@@ -1,3 +1,4 @@
+import { loadDirector, prepareDirector, routeAuthoringBrief } from './flagship-director.mjs';
 import { nativeReferenceVerification } from './native-authoring-profiles.mjs';
 import { validateInput } from '../studio/schema-validation.mjs';
 export { validateInput } from '../studio/schema-validation.mjs';
@@ -46,8 +47,7 @@ const visualRelationsSchema = JSON.parse(readFileSync(new URL('./rplang/visual-r
 // full RP/1 source contract and compiler, where scene bounds and IDs are known.
 const visualRelationsToolSchema = { type: visualRelationsSchema.type, required: visualRelationsSchema.required };
 const semanticCompositionSchema = { type: 'object', required: ['title', 'blocks'],
-  properties: { visual: visualRelationsToolSchema, layout: { type: "string" }, displayFont: { type: "string" } },
-  description: 'Native layout. visual optionally binds an editable scene to a real input. Full shape: RP/1 source schema.' };
+  properties: { visual: visualRelationsToolSchema, layout: { type: "string" }, displayFont: { type: "string" } } };
 const resolveInWork = (p, explicitDir) => {
   if (typeof p !== 'string' || !p) return p;
   return isAbsolute(p) ? p : resolve(resolveWorkDir(explicitDir), p);
@@ -75,7 +75,7 @@ export function listMcpTools({ profile } = {}) {
   const all = sessionTools.map(({ name, description, inputSchema, readOnly }) => ({
     name,
     description,
-    inputSchema: stripSchemaDescriptions(inputSchema),
+    inputSchema: publicInputSchema(name, inputSchema),
     annotations: { readOnlyHint: Boolean(readOnly), destructiveHint: false, openWorldHint: false },
   }));
   return allow ? all.filter(t => allow.has(t.name)) : all;
@@ -1654,18 +1654,30 @@ export async function generatePrototypeWithCompiler(args, compiler, hooks) {
   return job.next(compiled).value;
 }
 
-function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
+function* prototypeBuild({ brief, director, rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
   let spec = { language: 'rp/1', target: 9 };
-  let unlock = null;
+  let unlock = null, directorPlan = null, directorReport = null;
   let stage = 'validation', output, artifactDir, source, resolvedSourceFile = null, inlineCompilePath = null, plan;
   let publishedCompanionSource = null, publishedRecipeOutput = null, publishedInteractions = null;
   const replaced = new Map();
   try {
     const explicitWorkDir = cwd ?? projectDir;
     const workDir = resolveWorkDir(explicitWorkDir);
+    if ([brief, director, inlineRp1Arg, inputSpec, sourcePathArg, sourcePathAlias, recipe].filter(v => v !== undefined).length > 1)
+      throw new Error('brief、director、rp1、recipe、spec、source、sourcePath 只能选择一个输入入口。');
+    if (brief !== undefined) {
+      if (brief.length > 12_000) throw new Error('brief 最多 12000 字符。');
+      return routeAuthoringBrief(brief);
+    }
+    if (director !== undefined) {
+      if (program || programs || sharedRoutines || baseRp || variants?.length)
+        throw new Error('导演剧本使用章节定义交互；后续修改请用生成的 RP/1 源码。');
+      directorPlan = loadDirector(director, workDir);
+      if (!requestedOutput) return { status: 'storyboard-valid', route: 'flagship-director',
+        chapters: directorPlan.plan.chapters.length, slots: directorPlan.slots.map(({ shot, frame, safeSide }) => ({ shot, frame, safeSide })),
+        nextAction: '确认剧本后传入 {director, output} 生成素材和可编辑 RP9。' };
+    }
     if (typeof inputSpec === 'string' && inputSpec.trimStart().startsWith('{')) inputSpec = JSON.parse(inputSpec);
-    if ([inlineRp1Arg, inputSpec, sourcePathArg, sourcePathAlias, recipe].filter(v => v !== undefined).length > 1)
-      throw new Error('rp1、recipe、spec、source、sourcePath 只能选择一个输入入口。');
     const inlineRp1Text = typeof inlineRp1Arg === 'string'
       ? inlineRp1Arg
       : (isInlineRp1Text(inputSpec) ? inputSpec : (isInlineRp1Text(sourcePathArg ?? sourcePathAlias) ? (sourcePathArg ?? sourcePathAlias) : null));
@@ -1773,10 +1785,21 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
       : ((inputSpec && typeof inputSpec === 'object' && !Array.isArray(inputSpec))
           ? inputSpec
           : (resolvedSourceFile ? loadSpecObjectFromSource(resolvedSourceFile) : null));
-    if (!rawSpecObj) {
+    let authored = rawSpecObj;
+    if (directorPlan) {
+      stage = 'director-assets';
+      const prepared = prepareDirector(directorPlan, { stage: artifactDir,
+        cacheDir: join(dirname(output), '.zee-cache', 'director'), noCache });
+      authored = prepared.spec;
+      directorReport = prepared.report;
+      const script = join(artifactDir, 'storyboard.json');
+      writeFileSync(script, JSON.stringify(directorPlan.plan, null, 2) + '\n', { flag: 'wx' });
+      directorReport.storyboard = script;
+    }
+    if (!authored) {
       throw new Error('arguments.spec 必须是对象（或通过 rp1/source 提供 RP/1 源码）');
     }
-    spec = { language: 'rp/1', target: 9, ...rawSpecObj };
+    spec = { language: 'rp/1', target: 9, ...authored };
     if (!Array.isArray(spec.pages) || spec.pages.length < 1) {
       throw new Error('arguments.spec.pages 至少需要 1 项');
     }
@@ -1979,6 +2002,7 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     const flowScenarios = Object.values(plan.boundFlows ?? {}).flatMap(flow => flow.scenarios);
     if (flowPlan) writeFileSync(flowPlan, JSON.stringify(plan.boundFlows, null, 2) + '\n', { flag: 'wx' });
     const summary = { source: resolvedSourceFile ?? source, baseline: outputBaseline, verification,
+      ...(directorReport ? { director: directorReport } : {}),
       ...(editorHandoff ? { editorHandoff: { ...editorHandoff, mode: handoffMode } } : {}),
       ...(flowPlan ? { flowVerification: { plan: flowPlan,
         ready: flowScenarios.filter(s => s.status === 'ready-to-run').length, total: flowScenarios.length } } : {}),
@@ -3773,6 +3797,17 @@ function stripSchemaDescriptions(node) {
   return out;
 }
 
+function publicInputSchema(name, schema) {
+  const shape = stripSchemaDescriptions(schema);
+  if (name === 'generate_prototype') {
+    // Full RP/1 vocabulary is documented by the language schema; runtime
+    // still validates these optional fields against the original tool contract.
+    const spec = shape.properties.spec.oneOf.find(branch => branch.type === 'object');
+    for (const key of ['palette', 'tokens', 'components', 'statecharts', 'variables']) delete spec.properties[key];
+  }
+  return shape;
+}
+
 const paragraphSchema = {
   type: 'object',
   properties: {
@@ -3795,7 +3830,7 @@ const paragraphSchema = {
 const richRunsSchema = {
   oneOf: [
     { type: 'array', items: paragraphSchema },
-    { type: 'object', properties: { paragraphs: { type: 'array', items: paragraphSchema }, defaults: { type: 'object' } }, required: ['paragraphs'], additionalProperties: false },
+    { type: 'object', properties: { paragraphs: { type: 'array', items: { $ref: '#/properties/richRuns/oneOf/0/items' } }, defaults: { type: 'object' } }, required: ['paragraphs'], additionalProperties: false },
   ],
 };
 const targetSchema = {
@@ -3866,8 +3901,10 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '生成可接手的 RP9 .rp；业务页面用 composition 写内容和规则，产品发布页用 composition.layout=flagship，复杂自由画布用 root。',
+    description: 'brief 分流新需求；发布页用 director 写剧本，加 output 供图并生成原生 RP9。',
     inputSchema: { type: 'object', properties: {
+      brief: { type: 'string' },
+      director: { type: ['object', 'string'] },
       recipe: { type: 'string', enum: recipes.map(recipe => recipe.id) },
       rp1: { type: 'string' },
       spec: { oneOf: [
@@ -3909,7 +3946,7 @@ export const sessionTools = [
       verifyViewport: { type: 'object' },
       virtualClock: { type: 'boolean' },
       includeStoryboard: { type: 'boolean' },
-    }, required: ['output'], additionalProperties: false },
+    }, anyOf: [{ required: ['output'] }, { required: ['brief'] }, { required: ['director'] }], additionalProperties: false },
     handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
       const rawHtmlCandidate = input.source ?? input.sourcePath;
       const htmlMode = isHtmlInput(rawHtmlCandidate);
