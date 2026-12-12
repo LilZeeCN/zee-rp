@@ -347,3 +347,132 @@ test('queued MCP generation uses the same native bridge, not a different default
   assert.equal(outcome.route,'html-native-design');
   assert.equal(digest(output),outcome.sha256);
 });
+
+test('frozen HTML row checkboxes are real independent native inputs after explicit repeater binding', {
+  skip:!available()&&'Chrome/Chromium not available',
+}, async t=>{
+  const {dir,call}=await session(t,'row-checks');
+  const makeHtml=(differing=false)=>`<!doctype html><meta charset="utf-8"><title>Seal Packing Queue</title>
+    <style>body{margin:0;font:16px Arial;color:#14251c;background:white}
+    #rack{position:absolute;left:30px;top:40px;width:470px;height:210px}
+    .ticket{position:absolute;left:12px;width:400px;height:52px;background:#edf5ef}
+    label,.name,input{position:absolute;top:12px}.name{left:188px;width:155px;height:32px}
+    label{left:43px;width:70px;height:28px}input{left:14px;margin:0;width:20px;height:20px}
+    #above,#below{position:absolute;left:12px;width:140px;height:22px}</style>
+    <div id="rack"><div id="above" style="top:0;background:#a9c1ad"></div>
+    <div id="first" class="ticket" style="top:32px"><input id="sealed-a" type="checkbox"><label for="sealed-a">Sealed</label><span id="crate-a" class="name">Crate A</span></div>
+    <div id="second" class="ticket" style="top:92px"><input id="sealed-b" type="checkbox" ${differing?'checked':''}><label for="sealed-b">Sealed</label><span id="crate-b" class="name">Crate B</span></div>
+    <div id="below" style="top:156px;background:#27443a"></div></div>`;
+  const output=join(dir,'seals.rp');
+  const source={viewport:{width:640,height:420},requiredNative:[{type:'repeater',target:'orders'}]};
+  const nativeMapping={native:{datasets:{packing:{rows:[{id:'a',title:'Crate A'},{id:'b',title:'Crate B'}]}}},pages:{page_1:{
+    names:{rack:'Packing group',above:'Header strip',below:'Footer strip','sealed-a':'Sealed checkbox'},
+    repeaters:{rack:{id:'orders',name:'Packing repeater',reason:'The user acts on separate orders',dataset:'packing',key:'id',
+      rows:['first','second'],fields:{'crate-a':'title'}}},
+  }}};
+  const draft=await call('generate_prototype',{output,design:{...source,html:makeHtml()}});
+  const final=await call('generate_prototype',{output,noCache:true,includeImage:false,design:{draft:draft.draft,mapping:nativeMapping}});
+  assert.equal(final.status,'completed');
+  const native=readRp(readFileSync(output),{includeLayout:true,includeUsage:true}), widgets=native.pages[0].widgets;
+  assert.deepEqual([native.counts.danglingRefs,native.counts.problems],[0,0]);
+  const ids=Object.fromEntries(widgets.map(w=>[w.name,w.id]));
+  assert.equal(widgets.find(w=>w.name==='Sealed checkbox').className,'Axure:DiagramObject:Checkbox');
+  const repeater=widgets.find(w=>w.name==='Packing repeater');
+  assert.equal(repeater.className,'Axure:DiagramObject:Repeater');
+  assert(native.containedWidgets.some(w=>w.name==='Sealed checkbox' && w.type==='Checkbox'
+    && w.container?.some(layer=>String(layer).startsWith(repeater.name))));
+  const group=widgets.find(w=>w.name==='Packing group').nativeLayout;
+  assert.deepEqual(group.childIds.filter(id=>['Header strip','Packing repeater','Footer strip'].some(name=>ids[name]===id)),
+    [ids['Header strip'],ids['Packing repeater'],ids['Footer strip']]);
+  assert(!widgets.some(w=>w.name.startsWith('__native-slot-')));
+
+  const badOutput=join(dir,'inconsistent.rp');
+  const different=await call('generate_prototype',{output:badOutput,design:{...source,html:makeHtml(true)}});
+  const refused=await call('generate_prototype',{output:badOutput,design:{draft:different.draft,mapping:nativeMapping}},{fail:true});
+  assert.equal(refused.diagnostics[0].code,'E_DESIGN_REPEATER_BINDING');
+  assert(!existsSync(badOutput));
+  if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){
+    const check=(rowIndex,checked)=>({action:'expect',target:'Sealed checkbox',rowIndex,expect:{checked}});
+    const played=await call('verify_prototype',{rp:output,engine:'official',page:'Seal Packing Queue',noCache:true,steps:[
+      check(0,false),check(1,false),{action:'click',target:'Sealed checkbox',rowIndex:0,expect:{checked:true,hitTarget:true}},
+      check(1,false),{action:'click',target:'Sealed checkbox',rowIndex:0,expect:{checked:false}},
+    ]});
+    assert.equal(played.verification.officialHtmlExported,true);
+    assert.equal(played.passed,5);
+    assert.equal(played.verification.behaviorVerified,true);
+  }
+});
+
+
+test('typed HTML row bindings keep real form classes, initial values and row-specific events after freeze', {
+  skip:!available()&&'Chrome/Chromium not available',
+}, async t=>{
+  const {dir,call}=await session(t,'typed-row-fields');
+  const rows=[{id:'a',title:'Lot Fern',tag:'A-15',note:'Fern in bag',ready:false,lane:'East'},
+    {id:'b',title:'Lot Reed',tag:'B-22',note:'Reed in tray',ready:true,lane:'West'}];
+  const html=(bad=false)=>`<!doctype html><meta charset="utf-8"><title>Seed Dispatch</title>
+  <style>body{margin:0;background:#f7faf6;color:#213c2a;font:15px Arial}
+  #shelf{position:absolute;left:30px;top:58px;width:672px;height:274px;background:#f0f5ed}
+  .seedRow{position:absolute;left:12px;width:648px;height:72px;background:white}
+  .seedRow span,.seedRow input,.seedRow textarea,.seedRow select{position:absolute;box-sizing:border-box;margin:0}
+  .heading{left:9px;top:13px;width:113px;height:28px}
+  .ready{left:124px;top:14px;width:19px;height:19px}
+  .barcode{left:155px;top:9px;width:100px;height:34px}
+  .notes{left:269px;top:9px;width:150px;height:43px}
+  .lanes{left:430px;top:9px;width:84px;height:34px}
+  .ranks{left:525px;top:9px;width:105px;height:53px}
+  #swap,#restore{position:absolute;top:12px;left:30px;width:112px;height:34px}
+  #restore{left:156px}</style>
+  <button id="swap">Reverse</button><button id="restore">Restore</button>
+  <div id="shelf">${rows.map(({id,title,tag,note,ready,lane},i)=>`
+    <div id="row-${id}" class="seedRow" style="top:${40+i*86}px">
+      <span class="heading" id="lot-${id}">${title}</span>
+      <input class="ready" id="ready-${id}" type="checkbox" ${ready?'checked':''}>
+      <input class="barcode" id="code-${id}" value="${tag}">
+      <textarea class="notes" id="memo-${id}">${note}</textarea>
+      <select class="lanes" id="lane-${id}"><option ${lane==='East'?'selected':''}>East</option>
+        <option ${lane==='West'?'selected':''} ${bad&&i===1?'value="western"':''}>West</option></select>
+      <select class="ranks" id="rank-${id}" multiple size="3"><option selected>First</option><option>Second</option><option selected>Third</option></select>
+    </div>`).join('')}</div>`;
+  const viewport={width:760,height:465};
+  const output=join(dir,'seed-dispatch.rp');
+  const requiredNative=[{type:'repeater',target:'dispatch'},{type:'checkbox',target:'ready-a'},
+    {type:'textarea',target:'memo-a'},{type:'listbox',target:'rank-a'}];
+  const draft=await call('generate_prototype',{output,design:{html:html(),viewport,requiredNative}});
+  const mapping={native:{datasets:{seeds:{rows}}},pages:{page_1:{
+    repeaters:{shelf:{id:'dispatch',name:'Seed lots repeater',reason:'Review each physical seed lot independently',
+      dataset:'seeds',key:'id',rows:['row-a','row-b'],fields:{
+        'lot-a':'title','code-a':{column:'tag',property:'value'},'memo-a':{column:'note',property:'value'},
+        'ready-a':{column:'ready',property:'checked'},'lane-a':{column:'lane',property:'selected'},
+      },
+    }},
+    on:{'ready-a':{click:[{type:'set-text',target:'lot-a',text:'Checked locally'}]}},
+    click:{swap:[{type:'data-sort',target:'dispatch',column:'id',direction:'descending'}],
+      restore:[{type:'data-clear-sort',target:'dispatch'}]},
+  }}};
+  const result=await call('generate_prototype',{output,noCache:true,includeImage:false,design:{draft:draft.draft,mapping}});
+  assert.equal(result.status,'completed');
+  assert.equal(result.designProjection.draftSha256,draft.draft.sha256);
+  const rowObjects=result.editorHandoff.nativeSlots.filter(w=>w.owner==='dispatch');
+  assert.deepEqual(rowObjects.map(w=>w.type).sort(),['Checkbox','ComboBox','ListBox','TextArea','TextBox']);
+  const at=(id,index)=>'page_1/dispatch/item/'+id+'['+index+']';
+  const ck=(i,checked)=>({action:'expect',target:at('ready-a',i),expect:{checked}});
+  const list=(i,selectedOptions)=>({action:'expect',target:at('rank-a',i),expect:{selectedOptions}});
+  const steps=[ck(0,false),ck(1,true),text(at('lot-a',0),'Lot Fern'),text(at('code-a',1),'B-22'),
+    text(at('memo-a',0),'Fern in bag'),text(at('memo-a',1),'Reed in tray'),text(at('lane-a',0),'East'),text(at('lane-a',1),'West'),
+    list(1,['First','Third']),{action:'click',target:at('ready-a',0),expect:{checked:true,hitTarget:true}},
+    text(at('lot-a',0),'Checked locally'),text(at('lot-a',1),'Lot Reed'),
+    click('swap'),text(at('lot-a',0),'Lot Reed'),ck(0,true),ck(1,false),text(at('lane-a',0),'West'),
+    click('restore'),text(at('lot-a',0),'Lot Fern'),text(at('memo-a',1),'Reed in tray')];
+  for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){
+    const verify=await call('verify_prototype',{rp:output,engine,page:'Seed Dispatch',viewport,compact:false,noCache:true,timeoutMs:1800,steps},{label:'typed-'+engine});
+    assert.equal(verify.verification.behaviorVerified,true,JSON.stringify(verify.steps?.filter(x=>x.status!=='passed')));
+    assert.equal(verify.passed,steps.length);
+  }
+  const rejected=join(dir,'lost-select-values.rp');
+  const badDraft=await call('generate_prototype',{output:rejected,design:{html:html(true),viewport,requiredNative}});
+  const bad=await call('generate_prototype',{output:rejected,design:{draft:badDraft.draft,mapping}},{fail:true});
+  assert.equal(bad.diagnostics[0].code,'E_DESIGN_REPEATER_BINDING');
+  assert.match(bad.diagnostics[0].message,/cannot preserve the authored input type, options/);
+  assert(!existsSync(rejected));
+});

@@ -2316,7 +2316,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                 row = compile_stage(rep["template"], f"{tag}__{rep['name']}__item", {"w": rep["w"], "h": rep["rowHeight"]},
                                     kind="repeater-template", parent_scene=tag, repeater=rep["name"],
                                     host_background=rep.get("hostBackground"))
-                lists.append({k: rep[k] for k in ("name", "x", "y", "w", "h", "rowGap", "rowHeight", "pageSize", "model", "rows")} | {"item": row})
+                lists.append({k: rep[k] for k in ("name", "x", "y", "w", "h", "rowGap", "rowHeight", "pageSize", "model", "rows", "slotName") if k in rep} | {"item": row})
             return panels, lists
 
         def compile_stage(tree, tag, stage_canvas, device=None, prefix=None, kind="panel-state", parent_scene=None,

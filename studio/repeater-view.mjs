@@ -75,3 +75,57 @@ export function bindRepeaterTemplate(template,row){
  const visit=node=>{if(!node||typeof node!=='object')return;for(const field of ['text','value','placeholder'])if(field in node)node[field]=bind(node[field]);for(const span of node.spans||[])span.text=bind(span.text);for(const child of node.children||[])visit(child);for(const state of node.states||[])visit(state.root);if(node.template)visit(node.template);};
  visit(result);return result;
 }
+
+// Rendered position is never an identity. Runtime-only incarnation can separate
+// a deleted record from a new record that reuses the same business key.
+export function repeaterRowScope(ownerScopedId, rowId, incarnation) {
+  const encode = value => encodeURIComponent(String(value)).replace(/~/g, '%7E');
+  return ownerScopedId + '/@row/' + encode(rowId)
+    + (incarnation == null ? '' : '~' + encode(incarnation));
+}
+
+export function resolveRepeaterRowTarget(instances, target, rowScope = null) {
+  if (target == null) return null;
+  const raw = String(target?.ref ?? target);
+  const nodes = Array.from(instances ?? []);
+  const direct = nodes.find(node => node.scopedId === raw);
+  if (direct || !rowScope) return direct ?? null;
+  const matches = nodes.filter(node => node.rowInstanceScope === rowScope
+    && (node.id === raw || node.name === raw || node.templateScopedId === raw
+      || node.templateScopedId?.replace('/template/', '/item/') === raw));
+  if (matches.length > 1) {
+    throw Object.assign(new Error('行内目标不唯一：' + raw), { code:'E_REPEATER_TARGET_AMBIGUOUS', target:raw });
+  }
+  return matches[0] ?? null;
+}
+
+// Axure instantiates a private dataset per Repeater unless RP/1 explicitly
+// declared it shared. This runs on a newly built, disposable Studio document
+// used to reproduce a native artifact, not on existing Studio authorities.
+export function splitNativeRepeaterDatasets(document){
+  const groups=new Map();
+  const walk=node=>{
+    if(!node)return;
+    if(node.type==='repeater'&&!Array.isArray(node.dataset)){
+      const name=repeaterDatasetName(node);
+      if(document.datasets?.[name]&&document.datasets[name].shared!==true){
+        if(!groups.has(name))groups.set(name,[]);
+        groups.get(name).push(node);
+      }
+    }
+    for(const child of node.children??[])walk(child);
+    for(const state of node.states??[])walk(state.root);
+    walk(node.template);
+  };
+  for(const page of document.pages)walk(page.root);
+  let seq=0;
+  for(const [dataset,owners] of groups){
+    if(owners.length<2)continue;
+    for(const node of owners){
+      let key;
+      do{key='__rp_private_data_'+(++seq);}while(Object.hasOwn(document.datasets,key));
+      document.datasets[key]=structuredClone(document.datasets[dataset]);
+      node.dataset=key;
+    }
+  }
+}

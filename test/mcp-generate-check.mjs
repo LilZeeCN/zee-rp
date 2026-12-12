@@ -25,8 +25,8 @@ const call = async (name, args) => {
   assert(!result.isError, result.content[0].text);
   return result.structuredContent ?? JSON.parse(result.content[0].text);
 };
-const readRpViaMcp = async rpPath => {
-  const res = await call('rp_command', { action: 'run', command: 'rp-read', args: [rpPath, '--json'] });
+const readRpViaMcp = async (rpPath, layout = false) => {
+  const res = await call('rp_command', { action: 'run', command: 'rp-read', args: [rpPath, '--json', ...(layout?['--include-layout']:[])] });
   const payload = res.truncated ? JSON.parse(readFileSync(res.fullReportPath, 'utf8')) : res;
   return JSON.parse(payload.stdout);
 };
@@ -97,6 +97,46 @@ try {
     assert.equal(result.editorHandoff.status, 'passed');
     assert.equal(result.eventCoverage.declared, result.eventCoverage.materialized);
     assert(result.eventCoverage.declared > 0);
+  });
+  await check('native RP/1 repeaters retain their parent and drawing order without any row controls', async () => {
+    const rp1 = [
+      'rp/1 target=9 name="Packing layer probe" domain=web theme=enterprise-light',
+      'model Parcel id=text title=text',
+      'dataset orders model=Parcel',
+      '  - id="a" title="Crate A"',
+      '  - id="b" title="Crate B"',
+      'page #home [640x420] name="Pack station"',
+      '  box #body [640x420] layout=stack fill=#FFFFFF',
+      '    box #rack [500x280] x=40 y=54 layout=stack name="Packing rack"',
+      '      box #mat [442x172] x=0 y=0 fill=#EEF6F0 name="Backing mat"',
+      '      repeater #orders [400x108] x=16 y=22 dataset=orders key=id rowHeight=46 rowGap=8 name="Packing orders"',
+      '        :template',
+      '          box #entry [400x46] layout=stack',
+      '            label #title [140x32] x=230 y=7 "=item.title"',
+      '      box #tag [47x18] x=360 y=24 fill=#286A58 name="Top tab"',
+    ];
+    const output=join(work,'repeater-layer-placement.rp');
+    const built=await call('generate_prototype',{rp1:rp1.join('\n'),output,includeImage:false,noCache:true});
+    assert.equal(built.status,'completed',JSON.stringify(built.diagnostics));
+    const truth=await readRpViaMcp(output,true);
+    const page=truth.pages[0], byName=Object.fromEntries(page.widgets.map(w=>[w.name,w]));
+    const repeater=byName['Packing orders'], rack=byName['Packing rack'];
+    const before=byName['Backing mat'].id, after=byName['Top tab'].id;
+    assert.equal(repeater.className,'Axure:DiagramObject:Repeater');
+    assert.deepEqual([repeater.x,repeater.y,repeater.w,repeater.h],[56,76,400,108]);
+    assert.deepEqual(rack.nativeLayout.childIds,[before,repeater.id,after]);
+    assert(page.diagramObjects.indexOf(before)<page.diagramObjects.indexOf(repeater.id)
+      && page.diagramObjects.indexOf(repeater.id)<page.diagramObjects.indexOf(after));
+    assert.equal(truth.counts.danglingRefs,0);
+    assert(!page.widgets.some(w=>w.name.startsWith('__native-slot-')));
+    const unsupported=[...rp1];
+    unsupported.splice(-1,0,
+      '            repeater #nested [170x46] dataset=orders key=id rowHeight=24',
+      '              :template',
+      '                label #nested-title [150x24] "=item.title"');
+    const refused=await failure({rp1:unsupported.join('\n'),output:join(work,'unsupported-repeater-input.rp')});
+    assert.equal(refused.diagnostics[0].code,'E_ROW_CONTAINER');
+    assert(!existsSync(join(work,'unsupported-repeater-input.rp')));
   });
   await check('authoring routes to a proved shared board and carries the official replay', async () => {
     for (const capability of ['native-adaptive-switch', 'native-repeater-itemload']) {

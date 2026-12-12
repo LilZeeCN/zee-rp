@@ -447,17 +447,15 @@ column #checkout_form [420xhug] x=24 y=24 gap=12 padding=16
     assert.equal(rpExport.ok, true, JSON.stringify(rpExport));
     assert.equal(rpExport.report.summary.threeZerosPassed, true, JSON.stringify(rpExport.report));
     assert.equal(rpExport.report.geometryAlignment.passed99PercentWithin1Px, true, JSON.stringify(rpExport.report.geometryAlignment));
-    assert.ok(
-      rpExport.report.entries.some(item => item.nodeId === 'notes_box' && item.feature === 'input.multiline'),
-      'textarea (input.multiline) must disclose RP9 single-line TextBox compatibility note'
-    );
+    assert.ok(!rpExport.report.entries.some(item => item.nodeId === 'notes_box' && item.feature === 'input.multiline'),
+      'A supported multiline input must not be reported as downgraded');
 
     // Inspect actual .rp binary via readRp to confirm genuine native Axure form widget classes!
     const rpParsed = readRp(readFileSync(outRp));
     assert.equal(rpParsed.problems.length, 0);
     const widgets = rpParsed.pages[0].widgets || [];
     const widgetTypes = new Set(widgets.map(w => w.type));
-    for (const expectedClass of ['Checkbox', 'RadioButton', 'ComboBox', 'ListBox', 'TextBox']) {
+    for (const expectedClass of ['Checkbox', 'RadioButton', 'ComboBox', 'ListBox', 'TextArea']) {
       assert.ok(widgetTypes.has(expectedClass), `Native .rp must contain ${expectedClass} (got ${[...widgetTypes].join(', ')})`);
     }
   });

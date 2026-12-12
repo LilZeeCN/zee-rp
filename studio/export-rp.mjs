@@ -981,12 +981,19 @@ export function classifyNodeCompatibility(node, pageId, entries) {
     });
   }
   if (node.type === 'input' && node.rotation) entries.push({ ...baseInfo, classification: 'native-init-action', feature: 'input.rotation', browserPreserved: true, nativePreviewPreserved: true, reason: 'RP9 TextBox 静态旋转不参与预览；导出保留角度，并生成原生 OnLoad 绝对旋转动作，输入框仍可编辑', strategy: 'native-widget-onload-rotate', editorStaticRotationSupported: false });
-  if (node.type === 'input' && node.multiline) entries.push({ ...baseInfo, classification: 'unsupported', feature: 'input.multiline', browserPreserved: true, reason: '当前原生出口将 input 映射为单行 TextBox，multiline 多行输入仅在浏览器侧与代码出口生效', fallback: '导出为原生可编辑输入框（保留坐标、尺寸、占位符与文本），不栅格化' });
+  if (node.type === 'input' && node.multiline && Number.isInteger(node.maxLength)) entries.push({
+    ...baseInfo, classification:'unsupported', feature:'input.multiline', browserPreserved:true,
+    reason:'原生多行 TextArea 的当前编译契约不支持 maxLength；不能同时保留两项',
+    fallback:'普通 Studio 导出维持原生单行 TextBox；要求多行时请移除长度限制并重新检查，不静默降级严格交付',
+  });
   if(node.type==='repeater')for(const key of ['filter','sort','pageSize','page','on']){
     const value=key==='on'?nodeEvents(node):node[key];
     const hasValue=value!==undefined&&value!==null&&(typeof value!=='object'||Object.keys(value).length>0);
     const native=nodePropertyCapability('repeater',key).surfaces.native;
-    if(hasValue&&native.status==='unsupported')entries.push({...baseInfo,classification:'unsupported',feature:`repeater.${key}`,reason:native.reason,browserPreserved:key!=='on',declarations:{[key]:structuredClone(value)},fallback:'保留可编辑列表、原始数据与画布源；严格原生交付请使用完整RP/1数据动作流程'});
+    const unsupported=key==='on'
+      ? Object.keys(value??{}).some(event=>!['itemload','itemLoad','item-load'].includes(event))
+      : native.status==='unsupported';
+    if(hasValue&&unsupported)entries.push({...baseInfo,classification:'unsupported',feature:`repeater.${key}`,reason:native.reason,browserPreserved:key!=='on',declarations:{[key]:structuredClone(value)},fallback:'保留可编辑列表、原始数据与画布源；严格原生交付请使用完整RP/1数据动作流程'});
   }
   let vectorSpec = null;
   if (node.type === 'path') {
@@ -1334,6 +1341,9 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
       if (textCol) out.key = textCol;
     }
     if (node.pageSize !== undefined) out.pageSize = node.pageSize;
+    const events=nodeEvents(node);
+    const loaded=events?.itemload??events?.itemLoad??events?.['item-load'];
+    if(loaded)out.on=normalizeExportOn({itemload:loaded},exportCtx);
     out.rowHeight = node.rowHeight || 56;
     out.rowGap = node.rowGap ?? node.gap ?? 8;
     if (node.template) {
@@ -1389,7 +1399,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
     } else {
       out.options = Array.isArray(node.options) && node.options.length ? [...node.options] : ['选项 1'];
       if (out.type === 'listbox' && node.multiple) out.multiple = true;
-      if (out.type === 'listbox' && Array.isArray(node.selectedIndices) && node.selectedIndices.length) {
+      if (out.type === 'listbox' && Array.isArray(node.selectedIndices)) {
         out.selectedIndices = [...node.selectedIndices];
       } else if (typeof node.selectedIndex === 'number' && node.selectedIndex >= 0 && node.selectedIndex < out.options.length) {
         out.selectedIndex = node.selectedIndex;
@@ -1457,6 +1467,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
       if (node.value !== undefined) out.value = node.value;
       else if (node.text !== undefined) out.value = node.text;
       if (Number.isInteger(node.maxLength) && node.maxLength >= 0) out.maxLength = node.maxLength;
+      else if (node.multiline) out.multiline = true;
       if (node.readOnly) out.readOnly = true;
       if (typeof node.textPaddingX === 'number') out.textPaddingX = Number(node.textPaddingX);
     } else if (node._textMetrics?.truncated) {
@@ -1602,6 +1613,7 @@ function assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets) {
     const rawRows = Array.isArray(dsVal) ? dsVal : (dsVal?.rows || []);
     if (!rawRows.length) continue; // compiler cannot infer a model for empty rows; emitting one fails compile
     cleanDatasets[dsName] = {
+      ...(typeof dsVal?.shared==='boolean'?{shared:dsVal.shared}:{}),
       rows: rawRows.map(r => {
         const rowOut = {};
         for (const [rk, rv] of Object.entries(r || {})) {
@@ -1629,13 +1641,33 @@ function assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets) {
   return { compatEntries, cleanPalette, exportSpec };
 }
 
+function assertDesignRequirements(lineage, pages) {
+  const nodesForPage = new Map(pages.map(page => {
+    const nodes=[];
+    const walk=node=>{
+      if(!node)return;
+      nodes.push(node);
+      for(const child of node.children??[])walk(child);
+      for(const state of node.states??[])walk(state.root);
+      walk(node.template);
+    };
+    walk(page.root);
+    return [page.id,nodes];
+  }));
+  for(const wanted of lineage.requiredNative??[]){
+    const found=[...nodesForPage].some(([page,nodes])=>(!wanted.page||page===wanted.page)
+      && nodes.some(n=>(n.type==='input'&&n.multiline?'textarea':n.type)===wanted.type
+        && (!wanted.target||n.id===wanted.target)));
+    if(!found) throw Object.assign(Error('A required native widget was removed: '+wanted.type
+      +(wanted.target?' '+wanted.target:'')+'; export did not overwrite an existing file.'),{code:'E_DESIGN_REQUIRED_NATIVE'});
+  }
+}
+
 export function buildStudioRp1Spec(doc, { projectDir = null } = {}) {
   const { snapshotDoc, scene, exportPages, inlineDatasets } = prepareStudioExportPages(doc, { projectDir });
   const lineage=snapshotDoc.sourceMeta?.designLineage;
   if(lineage?.draftSha256&&projectDir){
-    if((lineage.requiredNative??[]).some(wanted=>!scene.pages.some(p=>(!wanted.page||p.id===wanted.page)
-      &&p.nodes.some(n=>n.type===wanted.type&&(!wanted.target||n.id===wanted.target)))))
-      throw Object.assign(Error('A required native widget was removed; export did not overwrite an existing file.'),{code:'E_DESIGN_REQUIRED_NATIVE'});
+    assertDesignRequirements(lineage,snapshotDoc.pages);
     copyDesignProvenance(projectDir,null,lineage.draftSha256);
   }
   const { compatEntries, cleanPalette, exportSpec } = assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets);
@@ -1735,9 +1767,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
   const { snapshotDoc, scene, exportPages, inlineDatasets } = prepareStudioExportPages(doc, { projectDir });
   const lineage=snapshotDoc.sourceMeta?.designLineage;
   if(lineage?.draftSha256&&projectDir){
-    if((lineage.requiredNative??[]).some(wanted=>!scene.pages.some(p=>(!wanted.page||p.id===wanted.page)
-      &&p.nodes.some(n=>n.type===wanted.type&&(!wanted.target||n.id===wanted.target)))))
-      throw Object.assign(Error('A required native widget was removed; export did not overwrite an existing file.'),{code:'E_DESIGN_REQUIRED_NATIVE'});
+    assertDesignRequirements(lineage,snapshotDoc.pages);
     copyDesignProvenance(projectDir,null,lineage.draftSha256);
   }
 

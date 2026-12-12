@@ -71,7 +71,7 @@ export const verifyStepItemsSchema = {
       { required: ['logicalId'] }, { required: ['guid'] }, { required: ['record', 'id'] },
     ], properties: { logicalId: { type: 'string', minLength: 1 }, guid: { type: 'string', pattern: '^[0-9a-fA-F]{32}$' },
       record: { type: 'integer' }, id: { type: 'integer' } }, additionalProperties: false }] },
-    value: { type: 'string' },
+    value: { anyOf:[{type:'string'},{type:'array',maxItems:100,items:{type:'string'}}] },
     rowIndex: { type: 'integer', minimum: 0 },
     dx: { type: 'number' },
     dy: { type: 'number' },
@@ -86,7 +86,7 @@ export const verifyStepItemsSchema = {
       properties: {
         text: { anyOf: [{ type: 'string' }, { type: 'object' }] }, value: { type: 'string' }, visible: { anyOf: [{ type: 'boolean' }, { type: 'object' }] },
         enabled: { type: 'boolean' }, hitTarget: { type: 'boolean' }, checked: { anyOf: [{ type: 'boolean' }, { type: 'object' }] }, panelState: { anyOf: [{ type: 'string' }, { type: 'object' }] },
-        variables: { type: 'object' },
+        selectedOptions:{type:'array',items:{type:'string'}}, variables: { type: 'object' },
         width: { type: 'number', minimum: 0 }, height: { type: 'number', minimum: 0 },
         x: { type: 'number' }, y: { type: 'number' }, left: { type: 'number' }, right: { type: 'number' },
         top: { type: 'number' }, bottom: { type: 'number' }, dx: { type: 'number' }, dy: { type: 'number' },
@@ -620,7 +620,8 @@ const compactVerifyStepSchema = {
   properties: {
     action: { type: 'string', enum: ['click', 'fill', 'input', 'drag', 'swipe', 'wait', 'advanceTime', 'navigate', 'expect', 'assert'] },
     target: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'object' }] },
-    value: { type: 'string' },
+    value: { anyOf:[{type:'string'},{type:'array',maxItems:100,items:{type:'string'}}] },
+    rowIndex: {type:'integer',minimum:0},
     page: { type: 'string', minLength: 1 },
     ms: { type: 'number', minimum: 0 },
     expect: { type: 'object' },
@@ -640,7 +641,7 @@ export function authoringTools({ generate, sync, listTools }) {
         projectDir: { type: 'string', minLength: 1 },
       }, required: ['rp'], additionalProperties: false },
       handler: exportPrototype, readOnly: false },
-    { name: 'verify_prototype', description: 'Chrome CDP 原型交互验收，支持官方 HTML 与 studio-html 双引擎及 studio_scenario 步骤。',
+    { name: 'verify_prototype', description: '真实 Chrome 原型验收（Axure 官方 HTML / Studio）。',
       inputSchema: { type: 'object', properties: {
         rp: { type: 'string', minLength: 1 },
         html: { type: 'string', minLength: 1 },

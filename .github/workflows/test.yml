@@ -28,6 +28,10 @@ jobs:
       - run: npm run test:bin
       - run: npm run test:blank
       - run: npm run test:library-index
+      - run: npm run test:runtime
+      - run: npm run test:repeater-forms
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - run: npm run test:native-oracle
       - run: npm run test:protocol
       - run: npm run test:format-invariants

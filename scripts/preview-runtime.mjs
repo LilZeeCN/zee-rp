@@ -299,13 +299,14 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 // Axure's static object table contains the template ID only.
                 const clone = el.id.match(/^(u\d+)-(\d+)$/);
                 const baseId = clone?.[1] ?? el.id;
-                let rowBox = null;
+                let rowBox = null, repeaterOwnerScope = null;
                 if (clone) {
                   for (let parent = el.parentElement; parent; parent = parent.parentElement) {
                     const repeater = parent.parentElement;
                     if (repeater?.id && parent.id === repeater.id + '-' + clone[2] &&
                         repeater.querySelector(':scope > script[type="axure-repeater-template"]')) {
                       rowBox = parent.getBoundingClientRect();
+                      repeaterOwnerScope = repeater.id;
                       break;
                     }
                   }
@@ -368,7 +369,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 const textVal = input ? input.value : (el.innerText?.trim() ?? '');
                 return [{
                   id: el.id, officialId: officialId ?? null,
-                  ...(clone ? { domRowSuffix: Number(clone[2]), rowKey: clone[2],
+                  ...(clone ? { domRowSuffix: Number(clone[2]), rowKey: clone[2], repeaterOwnerScope,
                     ...(rowBox ? { rowX: rowBox.left, rowY: rowBox.top, rowVisible: rowBox.width > 0 && rowBox.height > 0 } : {}),
                   } : {}),
                   name: el.getAttribute('data-label'),
@@ -376,7 +377,8 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   value: textVal,
                   visible,
                   enabled: !input?.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.classList.contains('disabled'),
-                  checked: Boolean(input?.checked),
+                  ...(input?.type === 'checkbox' || input?.type === 'radio' ? {checked:Boolean(input.checked)} : {}),
+                  ...(input?.tagName === 'SELECT' ? {selectedOptions:Array.from(input.selectedOptions,option=>option.value)} : {}),
                   hitTarget: Boolean(visible && receiver && el.contains(receiver)),
                   inputId: input?.id ?? null,
                   inputTag: input?.tagName?.toLowerCase() ?? null,
@@ -537,6 +539,8 @@ function applyInlineRowTarget(step) {
   if (!step || typeof step.target !== 'string') return step;
   const parsed = parseInlineRowTarget(step.target);
   if (parsed.rowIndex === undefined) return step;
+  if(step.rowIndex!==undefined&&step.rowIndex!==parsed.rowIndex)
+    throw Object.assign(new Error('行内下标与 rowIndex 指向不同的行，未执行交互。'),{code:'E_PREVIEW_ROW_INDEX'});
   return {
     ...step,
     target: parsed.target,
@@ -752,6 +756,10 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
       failures.push({ field, expected: expected[field], actual: value ?? null });
     }
   }
+  if ('selectedOptions' in expected && (!Array.isArray(widget?.selectedOptions)
+      || JSON.stringify(widget.selectedOptions)!==JSON.stringify(expected.selectedOptions))) {
+    failures.push({field:'selectedOptions',expected:expected.selectedOptions,actual:widget?.selectedOptions??null});
+  }
   for (const field of ['width', 'height', 'x', 'y', 'left', 'right', 'top', 'bottom']) {
     if (field in expected && (typeof widget?.[field] !== 'number' || Math.abs(widget[field] - expected[field]) > (['width', 'height'].includes(field) ? 0.5 : tol))) {
       failures.push({ field, expected: expected[field], actual: widget?.[field] ?? null });
@@ -879,13 +887,19 @@ function findWidgetMatch(observation, symbol, target, { allowHidden = false, row
   };
   const templateScope=observation.engine==='studio-html'&&symbol?.id?.includes('/item/')
     ? symbol.id.replace('/item/','/template/') : null;
+  const scopedIds=new Set([symbol?.id,symbol?.logicalId,templateScope,
+    typeof target==='string'&&target.includes('/')?target:null].filter(Boolean));
+  const scoped=pool.filter(w=>w.scopedId&&scopedIds.has(w.scopedId));
   const candidates = symbol?.officialId && observation.engine !== 'studio-html'
     ? pool.filter(w => w.officialId === symbol.officialId)
-    : symbol
-    ? lookupByName([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, templateScope, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])])
+    : scoped.length ? scoped : symbol
+    ? lookupByName([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])])
     : lookupByName([target]);
   if (candidates.some(w => w.rowKey !== undefined)) {
     const rows = candidates.filter(w => w.rowVisible !== false);
+    if (new Set(rows.map(w => w.repeaterOwnerScope).filter(Boolean)).size>1) {
+      return {candidates:rows,widget:undefined,ambiguousRepeater:true};
+    }
     rows.sort((a, b) => observation.engine === 'studio-html'
       ? a.domRowSuffix - b.domRowSuffix
       : ((a.rowY ?? a.y) - (b.rowY ?? b.y)) || ((a.rowX ?? a.x) - (b.rowX ?? b.x)) || (a.domRowSuffix - b.domRowSuffix));
@@ -1022,7 +1036,8 @@ async function exportStudioHtmlForVerify({ rpPath, rpHash, sourcePath, baselineP
   try {
     const docInput = portablePreviewInput({ rpPath, rpHash, sourcePath, baselinePath });
     const watchedHash = docInput.hash ?? verifyFileHash(docInput.path);
-    const doc = importToStudioDocument(docInput.path, { projectDir: tempStageDir });
+    const doc = importToStudioDocument(docInput.path, { projectDir: tempStageDir,
+      nativeDatasetOwnership:docInput.kind==='matching-companion' });
     const htmlDir = join(tempStageDir, 'studio-html');
     await exportStudioDocumentToCode(doc, { outDir: htmlDir, registerExport: false });
     if (verifyFileHash(docInput.path) !== watchedHash || (rpPath && verifyFileHash(rpPath) !== rpHash)) {
@@ -1530,6 +1545,9 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           try {
             symbol = tryResolve(step.target);
           } catch (err) {
+            const ownerScopes=new Set((err.candidates??[]).filter(id=>id.includes('/item/')).map(id=>id.split('/item/')[0]));
+            if(ownerScopes.size>1 && !String(step.target).includes('/item/'))
+              throw Object.assign(err,{code:'E_PREVIEW_AMBIGUOUS',stepIndex:i});
             if (step._leafTarget) {
               try { symbol = tryResolve(step._leafTarget); } catch {}
             }
@@ -1560,13 +1578,13 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           } catch { /* Cold or evicted cache entry. */ }
         }
         const allowHidden = step.action === 'expect' && step.expect?.visible === false;
-        let { candidates, widget } = step.target
+        let { candidates, widget, ambiguousRepeater } = step.target
           ? findWidgetMatch(before, symbol, step.target, { allowHidden, rowIndex: step.rowIndex })
           : { candidates: [], widget: null };
-        if (step.target && step.rowIndex === undefined && candidates.length > 1) {
+        if (step.target && (ambiguousRepeater || step.rowIndex === undefined && candidates.length > 1)) {
           const { _leafTarget: _dropLeaf, ...cleanStep } = step;
           const matchedRows = candidates.slice(0, 8).map((w, idx) => ({ rowIndex: idx, text: w.text ?? '', visible: w.visible }));
-          throw Object.assign(new Error(`目标 "${step.target}" 在预览中匹配到 ${candidates.length} 个实例，请指定 rowIndex。`), {
+          throw Object.assign(new Error(ambiguousRepeater ? `目标 "${step.target}" 匹配不同的中继器；请指定完整中继器/行模板路径。` : `目标 "${step.target}" 在预览中匹配到 ${candidates.length} 个实例，请指定 rowIndex。`), {
             code: 'E_PREVIEW_AMBIGUOUS',
             stepIndex: i,
             rule: '中继器行模板元件在预览中存在多个行实例，须通过 rowIndex（从 0 开始）或内联下标指定具体行。',
@@ -1607,11 +1625,19 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
                 const el = w.document.getElementById(${JSON.stringify(widget.inputId)});
                 if (el) {
                   el.focus();
+                  const value = ${JSON.stringify(step.value ?? '')};
                   if (el.tagName === 'SELECT') {
-                    el.value = ${JSON.stringify(step.value ?? '')};
-                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                    if (Array.isArray(value)) {
+                      if (!el.multiple || value.some(v=>!Array.from(el.options).some(o=>o.value===v&&!o.disabled))) return {ok:false};
+                      for(const option of el.options) option.selected=value.includes(option.value);
+                    } else {
+                      if (!Array.from(el.options).some(o=>o.value===String(value)&&!o.disabled)) return {ok:false};
+                      el.value=String(value);
+                    }
+                    el.dispatchEvent(new w.Event('change', { bubbles: true }));
                     return { mode: 'select', ok: true };
                   }
+                  if (Array.isArray(value) || !['INPUT','TEXTAREA'].includes(el.tagName) || el.readOnly) return {ok:false};
                   if (el.type === 'checkbox' || el.type === 'radio') {
                     el.click();
                     return { mode: 'check', ok: true };
@@ -1758,6 +1784,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
             visible: finalMatch.widget.visible,
             panelState: finalMatch.widget.panelState,
             ...('hitTarget' in (step.expect ?? {}) ? {hitTarget:finalMatch.widget.hitTarget ?? null} : {}),
+            ...('selectedOptions' in (step.expect ?? {}) ? {selectedOptions:finalMatch.widget.selectedOptions ?? null} : {}),
             x: finalMatch.widget.x,
             y: finalMatch.widget.y,
             width: finalMatch.widget.width,

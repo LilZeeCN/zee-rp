@@ -1,4 +1,5 @@
 import { SCENARIO_STEP_SCHEMA, BROWSER_SCENARIO_STEP_SCHEMA } from './scenario-contract.mjs';
+import { matchLiveSceneTargets } from './runtime.mjs';
 import { observeAxure } from '../scripts/preview-runtime.mjs';
 
 export { BROWSER_SCENARIO_STEP_SCHEMA };
@@ -56,23 +57,18 @@ export async function resolvePointerHit(page, selector) {
 
 // 语义步骤目标 → 浏览器层 CSS 选择器（data-node-id 或作用域 data-scoped-id）。
 export async function resolveBrowserStepSelector(page, target) {
-  const id = String(target).replace(/^@/, '').replace(/:/g, '/');
-  const resolved = id.includes('/')
-    ? await page.evaluate(`(() => {
-        const rt = window.__STUDIO_APP__.state.runtimeState;
-        const id = ${JSON.stringify(id)};
-        const pagePrefix = rt.currentPageId + '/';
-        const suffix = id.startsWith(pagePrefix) ? id.slice(pagePrefix.length) : id;
-        return (rt.activePageScene?.nodes || []).find(n =>
-          n.scopedId === id
-          || n.scopedId === pagePrefix + id
-          || n.id === suffix
-          || n.scopedId.endsWith('/' + suffix)
-        )?.scopedId;
-      })()`)
-    : null;
-  if (id.includes('/') && !resolved) throw new Error(`未找到指定作用域目标: ${target}`);
-  return resolved ? `#screen-root [data-scoped-id=${JSON.stringify(resolved)}]` : `#screen-root [data-node-id=${JSON.stringify(id)}]`;
+  const state = await page.evaluate(`(() => {
+    const rt = window.__STUDIO_APP__.state.runtimeState;
+    return { page:rt.currentPageId, nodes:rt.activePageScene?.nodes?.map(n=>({
+      id:n.id, name:n.name, scopedId:n.scopedId, visible:n.visible, rowInstanceScope:n.rowInstanceScope,
+      rowIndex:n.rowIndex, templateScopedId:n.templateScopedId, repeaterTemplateOwner:n.repeaterTemplateOwner,
+    })) };
+  })()`);
+  const matches = matchLiveSceneTargets(state.nodes,target,state.page);
+  if(matches.length>1) throw Object.assign(Error(`运行态目标 ${target} 有多个实例，请指定行或完整作用域`),
+    { code:matches.some(n=>n.rowInstanceScope)?'E_REPEATER_TARGET_AMBIGUOUS':'E_RUNTIME_TARGET_AMBIGUOUS' });
+  if(!matches.length) throw Error(`未找到指定目标: ${target}`);
+  return `#screen-root [data-scoped-id=${JSON.stringify(matches[0].scopedId)}]`;
 }
 
 async function pointerTarget(page, selector, action, value) {
@@ -90,7 +86,6 @@ async function pointerTarget(page, selector, action, value) {
     await new Promise(resolve => setTimeout(resolve, 40));
   } while (Date.now() < deadline);
   if (!target) throw lastError;
-  await page.mouseClick(target.point.x, target.point.y);
   if (action === 'input' || action === 'fill') {
     const textVal = String(value ?? '');
     const special = await page.evaluate(`(() => {
@@ -156,6 +151,7 @@ async function pointerTarget(page, selector, action, value) {
       await page.mouseClick(special.point.x, special.point.y);
       return;
     }
+    await page.mouseClick(target.point.x, target.point.y);
     await page.send('Input.dispatchKeyEvent', {
       type: 'keyDown',
       key: 'a',
@@ -172,7 +168,7 @@ async function pointerTarget(page, selector, action, value) {
     }
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab' });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab' });
-  }
+  } else await page.mouseClick(target.point.x, target.point.y);
 }
 
 // Counts only assertions that the executor actually evaluates; shared with the
@@ -337,6 +333,9 @@ export async function runInteractionSteps(page, doc, steps, { layer, url = null,
           scopedId,
           text: el.matches('input,textarea,select') ? el.value : el.innerText,
           visible,
+          ...(el.hasAttribute('data-checked') ? { checked: el.getAttribute('data-checked') === 'true' } : {}),
+          ...(nodeType==='listbox' ? {selected:[...el.querySelectorAll('[role="option"][aria-selected="true"]')].map(o=>o.dataset.runtimeListboxOption)}
+            : nodeType==='combobox' && el.matches('select') ? {selected:el.value} : {}),
           ...(${includeGeometry} && visible ? { rect:{x:rect.x-(boardRect?.x??0),y:rect.y-(boardRect?.y??0),w:rect.width,h:rect.height} } : {}),
         });
         if (!visible) continue;
@@ -557,19 +556,10 @@ export async function runInteractionSteps(page, doc, steps, { layer, url = null,
       let actual;
       let failures;
       const deadline = Date.now() + 4000;
-      const matchBrowserWidget = (w, rawName, curPage) => {
-        const normName = String(rawName).replace(/^@/, '').replace(/:/g, '/');
-        if (!normName.includes('/')) return w.name === normName;
-        const pagePrefix = `${curPage}/`;
-        const suffix = normName.startsWith(pagePrefix) ? normName.slice(pagePrefix.length) : normName;
-        return w.scopedId === normName || w.scopedId === pagePrefix + normName || w.name === suffix || Boolean(w.scopedId && w.scopedId.endsWith('/' + suffix));
-      };
-      const matchBrowserNode = (n, rawName, curPage) => {
-        const normName = String(rawName).replace(/^@/, '').replace(/:/g, '/');
-        if (!normName.includes('/')) return n.id === normName;
-        const pagePrefix = `${curPage}/`;
-        const suffix = normName.startsWith(pagePrefix) ? normName.slice(pagePrefix.length) : normName;
-        return n.scopedId === normName || n.scopedId === pagePrefix + normName || n.id === suffix || Boolean(n.scopedId && n.scopedId.endsWith('/' + suffix));
+      const actualTarget = name => {
+        const nodes = matchLiveSceneTargets(actual.nodes,name,actual.page);
+        const node = nodes.length===1 ? nodes[0] : null;
+        return { node, widget:node ? actual.widgets?.find(w=>w.scopedId===node.scopedId) : null };
       };
       do {
         actual = await read();
@@ -578,56 +568,51 @@ export async function runInteractionSteps(page, doc, steps, { layer, url = null,
         if (step.expect?.page !== undefined && actual.page !== step.expect.page) failures.push('page');
         for (const [name, value] of Object.entries(step.expect?.variables || {})) if (String(actual.variables?.[name]) !== String(value)) failures.push(`variable:${name}`);
         for (const [name, value] of Object.entries(step.expect?.visible || {})) {
-          const matches = w => !native ? matchBrowserWidget(w, name, actual.page) : w.name === name.replace(/:/g, '/').split('/').at(-1);
-          const visible = actual.widgets?.some(w => matches(w) && w.visible) || false;
+          const visible = native ? actual.widgets?.some(w=>w.name===name.replace(/:/g,'/').split('/').at(-1)&&w.visible)||false
+            : Boolean(actualTarget(name).widget?.visible);
           if (typeof value !== 'boolean' || visible !== value) failures.push(`visible:${name}`);
         }
         const normBrowserWs = s => String(s).replace(/[ \t]+/g, ' ').trim();
         for (const [name, value] of Object.entries(step.expect?.text || {})) {
-          const widget = actual.widgets?.find(w => (!native ? matchBrowserWidget(w, name, actual.page) : w.name === name.replace(/:/g, '/').split('/').at(-1)) && w.visible);
+          const widget = native ? actual.widgets?.find(w=>w.name===name.replace(/:/g,'/').split('/').at(-1)&&w.visible) : actualTarget(name).widget;
           const needle = value !== null && typeof value === 'object'
             ? (typeof value.includes === 'string' ? value.includes : typeof value.contains === 'string' ? value.contains : null)
             : null;
-          const textOk = Boolean(widget) && (needle !== null
+          const textOk = Boolean(widget?.visible) && (needle !== null
             ? (widget.text.includes(needle) || normBrowserWs(widget.text).includes(normBrowserWs(needle)))
             : (widget.text.trim() === String(value).trim() || normBrowserWs(widget.text) === normBrowserWs(value)));
           if (!textOk) failures.push(`text:${name}`);
         }
         if (!native) {
           for (const [name, value] of Object.entries(step.expect?.checked || {})) {
-            const normName = String(name).replace(/^@/, '').replace(/:/g, '/');
-            const candidates = (actual.nodes || []).filter(n => matchBrowserNode(n, normName, actual.page));
-            const scopedKey = candidates[0]?.scopedId || (normName.includes('/') && actual.checked?.[normName] !== undefined ? normName : `${actual.page}/${normName}`);
-            const curChk = Boolean(actual.checked?.[scopedKey] ?? candidates[0]?.checked);
-            if (curChk !== Boolean(value)) failures.push(`checked:${name}`);
+            const {node,widget}=actualTarget(name);
+            if (!node || !['checkbox','radio'].includes(node.type) || widget?.checked !== Boolean(value))
+              failures.push(`checked:${name}`);
           }
           for (const [name, value] of Object.entries(step.expect?.selected || {})) {
-            const normName = String(name).replace(/^@/, '').replace(/:/g, '/');
-            const candidates = (actual.nodes || []).filter(n => matchBrowserNode(n, normName, actual.page));
-            const node = candidates[0];
-            const scopedKey = node?.scopedId || (normName.includes('/') && (actual.selectedOptions?.[normName] !== undefined || actual.selectedNodes?.[normName] !== undefined) ? normName : `${actual.page}/${normName}`);
-            const curSel = (node && (node.type === 'combobox' || node.type === 'listbox')) || actual.selectedOptions?.[scopedKey] !== undefined
-              ? actual.selectedOptions?.[scopedKey]
-              : (actual.selectedNodes?.[scopedKey] ?? actual.checked?.[scopedKey] ?? node?.selected);
-            const okSel = typeof value === 'boolean'
-              ? Boolean(curSel) === value
+            const {node,widget}=actualTarget(name);
+            const key=node?.scopedId;
+            const curSel=!node ? undefined : node.type==='combobox' || node.type==='listbox'
+              ? (actual.selectedOptions?.[key] ?? (node.type==='listbox'&&!node.multiple ? widget?.selected?.[0] : widget?.selected))
+              : (actual.selectedNodes?.[key] ?? actual.checked?.[key] ?? node.selected ?? node.checked);
+            const okSel = Boolean(node) && (typeof value === 'boolean'
+              ? curSel !== undefined && Boolean(curSel) === value
               : Array.isArray(value)
                 ? JSON.stringify(curSel) === JSON.stringify(value)
-                : String(curSel ?? '') === String(value);
-            if (!okSel) failures.push(`selected:${name}`);
+                : String(curSel ?? '') === String(value));
+            const domMatches = !widget || widget.selected === undefined || (Array.isArray(widget.selected)
+              ? JSON.stringify([...widget.selected].sort()) === JSON.stringify((Array.isArray(curSel) ? [...curSel] : curSel ? [curSel] : []).sort())
+              : widget.selected === curSel);
+            if (!okSel || !domMatches) failures.push(`selected:${name}`);
           }
           for (const [name, value] of Object.entries(step.expect?.panelState || {})) {
-            const normName = String(name).replace(/^@/, '').replace(/:/g, '/');
-            const candidates = (actual.nodes || []).filter(n => n.type === 'dynamic-panel' && matchBrowserNode(n, normName, actual.page));
-            const actualPanelState = candidates.length === 1
-              ? (actual.panelStates?.[candidates[0].scopedId] ?? actual.panelStates?.[`${actual.page}/${candidates[0].id}`])
-              : undefined;
+            const {node}=actualTarget(name);
+            const actualPanelState = node?.type==='dynamic-panel' ? (actual.panelStates?.[node.scopedId] ?? node.activeStateId) : undefined;
             const rawVal = String(value ?? '').trim();
             const afterColon = rawVal.includes(':') ? rawVal.split(':').pop() : rawVal;
             const bareExpectedState = afterColon.includes('/') ? afterColon.split('/').pop() : afterColon;
-            if (candidates.length !== 1 || (actualPanelState !== rawVal && actualPanelState !== bareExpectedState)) {
+            if (!actualPanelState || (actualPanelState !== rawVal && actualPanelState !== bareExpectedState))
               failures.push(`panelState:${name}`);
-            }
           }
           for (const [name, value] of Object.entries(step.expect?.datasetCount || {})) if (actual.datasets?.[name]?.visibleRows?.length !== value) failures.push(`datasetCount:${name}`);
           for (const [name, fields] of Object.entries(step.expect?.datasetFirstRow || {})) {

@@ -37,10 +37,11 @@ const SLOT_TYPES=Object.freeze(['repeater','dynamic-panel','input','checkbox','r
 const NATIVE_CARD=Object.freeze({
   repeater:'同一行结构承载可操作的真实数据；视觉相似不是证据。',
   'dynamic-panel':'一个位置切换具名原生状态；不是每个切换按钮都需要面板。',
-  input:'普通 HTML 单行输入可投影为原生输入；多行原生行为需要另查完整 RP/1。',
+  input:'普通 HTML 单行文本输入可投影为原生 TextBox。',
+  textarea:'普通 HTML 文本域可投影为原生 TextArea；多行加 maxLength 目前不支持严格原生投影。',
   checkbox:'独立二值选择；确认初值和点击后的状态。',
   radio:'同组互斥选择。',combobox:'有限选项的下拉选择。',
-  listbox:'原生列表框走完整 RP/1；当前混合入口不把下拉框换成列表框。',
+  listbox:'真实 HTML 列表式 select（size 或 multiple）可保留原生列表框；普通下拉不会被误换。',
   table:'原生表格走完整 RP/1；保留普通 HTML 表的构图不等于具备表格对象。',
   master:'需要真实 Axure 母版时走完整 RP/1；不能用 HTML 复用外观冒充。',
   'adaptive-view':'需要真实自适应视图时使用完整 RP/1；冻结画板按既定视口测量。',
@@ -55,7 +56,7 @@ export function describeNativeHtmlDesign({name,draft,cwd}={}) {
   const {draft:sealed}=readFrozenDesign(draft,cwd);
   if(name!==undefined)need(Object.hasOwn(NATIVE_CARD,name),'Unknown native mapping capability: '+name);
   const details={
-    repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[已测的直接子行ID（数据顺序）],fields:{第一行文本ID:数据列}}。mapping.native.datasets 提供真实行。同型、等节距、可核对原稿文案才提升；行版式从第一行测量结果推导。不需改写 HTML。',
+    repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[已测的直接子行ID（数据顺序）],fields:{第一行ID:列名 或 {column:列名,property:"text"|"value"|"checked"|"selected"}}}。mapping.native.datasets 提供真实行。同型等节距、数据与原稿初值一致才提升。不需改写 HTML。',
     'dynamic-panel':'mapping.pages[pageId].slots[anchorId] 是同 ID 的原生 dynamic-panel。states 第一项只给 {id,name}：直接保留原稿区域作为初态；其余状态可声明可编辑 root。',
     vectors:'mapping.pages[pageId].vectors=[普通 HTML SVG ID]。单层实色 path 和等比 viewBox；未显式提升的 SVG 保留单图；不能保真的标记矢量会拒绝。',
     actions:'mapping.pages[pageId].click={按钮ID:[动作对象]}；也可 on={节点ID:{click:{cases:[{label,when,actions},…]}}}、pageOn。使用 data-filter/data-clear-filter → {target:{ref:中继器ID}}；用 names={ID:业务名} 只改交接名称。',
@@ -245,7 +246,7 @@ async function captureDesign(html,vp,{late=false,vectors=[]}={}) {
   }
 }
 
-function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId) {
+function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId,formLosses) {
   const code='E_DESIGN_REPEATER_BINDING';
   const check=(ok,message)=>need(ok,message,code);
   check(anchor?.type==='box'&&Array.isArray(anchor.children),'Select a measured parent for the repeated data');
@@ -272,40 +273,79 @@ function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId) {
     'A native Repeater cannot occlude an authored sibling; leave surrounding content outside its measured region');
   const template=structuredClone(first);
   const fields=new Map(Object.entries(rule.fields));
-  const found=new Set(),leafMetrics=[];
+  const found=new Set(),leafMetrics=[],itemLoad=[],rowForms=[];
+  const radioGroups=members.map(()=>new Map());
   // Design measurement carries original styles and local coordinates; our
   // equivalence check only ignores the explicitly bound field text and IDs.
-  const lens=(n,ignoreText)=>Object.fromEntries(Object.entries(n).filter(([k])=>!['id','name','x','y','children'].includes(k)
-    &&!(k==='text'&&ignoreText)));
+  const optionsOf=n=>n.type==='listbox' ? n.options?.[(n.selectedIndices??[])[0]] : n.options?.[n.selectedIndex??0];
+  const lens=(n,prop)=>Object.fromEntries(Object.entries(n).filter(([k])=>!['id','name','x','y','children'].includes(k)
+    && !(n.type==='radio'&&k==='group')
+    && !(prop==='selected'&&['selectedIndex','selectedIndices'].includes(k))&&k!==prop));
   const canon=v=>Array.isArray(v)?v.map(canon):object(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;
-  const allowed=new Set(['box','label','paragraph','button','divider']);
+  const formKinds=new Set(['input','checkbox','radio','combobox','listbox']);
+  const allowed=new Set(['box','label','paragraph','button','divider',...formKinds]);
   const visit=(base,others,x=0,y=0,root=false)=>{
     const binding=fields.get(base.id),bound=fields.has(base.id);
+    const column=typeof binding==='string' ? binding : binding?.column;
+    const prop=bound ? typeof binding==='string' ? (base.type==='input'?'value':'text') : binding?.property : null;
     check(allowed.has(base.type)&&!base.on&&!base.src,'Element cannot be lifted without changing its native role: '+base.id);
+    if(formKinds.has(base.type)) {
+      check(![base,...others].some(n=>formLosses.has(n?.id) || n?.multiline && n?.maxLength!==undefined),
+        'A measured row form cannot preserve the authored input type, options or multiline length setting: '+base.id);
+      rowForms.push({id:base.id,type:base.type==='input'&&base.multiline?'textarea':base.type,name:base.name??base.id,
+        owner:rule.id,scope:pageId+'/'+rule.id+'/item/'+base.id,expectedBounds:{x,y,w:base.w,h:base.h}});
+    }
     if(bound){
-      check(validId(binding)&&['label','paragraph','button'].includes(base.type)&&!base.children?.length&&!base.spans,
-        'Bind a single editable text leaf, not an arbitrary rich group: '+base.id);
+      const compatible=prop==='text' ? ['label','paragraph','button'].includes(base.type) && !base.spans
+        : prop==='value' ? base.type==='input'
+        : prop==='checked' ? ['checkbox','radio'].includes(base.type)
+        : prop==='selected' ? ['combobox','listbox'].includes(base.type)&&!base.multiple&&new Set(base.options).size===base.options.length
+        : false;
+      check((typeof binding==='string'||allKeys(binding,['column','property']))&&validId(column)&&compatible&&!base.children?.length,
+        'Bind an editable leaf to a matching text, value, checked or single selection column: '+base.id);
       found.add(base.id);
-      leafMetrics.push({id:base.id,column:binding,x,y,w:base.w,h:base.h});
+      leafMetrics.push({id:base.id,column,property:prop,x,y,w:base.w,h:base.h});
     }
-    const sig=JSON.stringify(canon(lens(base,bound)));
+    const sig=JSON.stringify(canon(lens(base,prop)));
     for(const [i,n] of others.entries()){
-      check(n&&(root||n.x===base.x&&n.y===base.y)&&JSON.stringify(canon(lens(n,bound)))===sig
+      check(n&&(root||n.x===base.x&&n.y===base.y)&&JSON.stringify(canon(lens(n,prop)))===sig
         && (n.children?.length??0)===(base.children?.length??0),
-        'Measured repeater rows differ in paint, geometry or static copy at '+base.id);
-      if(bound)check(Object.hasOwn(rows[i],binding)&&String(rows[i][binding])===n.text,
-        'Dataset value disagrees with frozen row '+(i+1)+' at '+base.id);
+        'Measured repeater rows differ in paint, geometry or unbound content at '+base.id);
+      if(base.type==='radio'){
+        check(Boolean(base.group)===Boolean(n.group),'Repeated radio groups differ at '+base.id);
+        if(base.group){
+          const rowGroups=radioGroups[i], existing=rowGroups.get(base.group);
+          check(existing===undefined ? ![...rowGroups.values()].includes(n.group) : existing===n.group,
+            'Repeated rows have different radio group topology: '+base.id);
+          rowGroups.set(base.group,n.group);
+        }
+      }
+      if(bound){
+        const cell=rows[i][column];
+        const same=prop==='checked' ? typeof cell==='boolean'&&cell===Boolean(n.checked)
+          : prop==='selected' ? typeof cell==='string'&&cell===optionsOf(n)
+          : Object.hasOwn(rows[i],column)&&String(cell)===String(n[prop]??'');
+        check(same,'Dataset value disagrees with frozen row '+(i+1)+' at '+base.id+' ('+prop+')');
+      }
     }
-    if(bound)base.text={item:binding};
+    if(prop==='text'||prop==='value')base[prop]={item:column};
+    if(prop==='checked')itemLoad.push({type:'set-check',target:base.id,checked:{item:column}});
+    if(prop==='selected')itemLoad.push({type:'set-option',target:base.id,value:{item:column}});
     for(const [i,child] of (base.children??[]).entries())
       visit(child,others.map(n=>n.children[i]),x+(child.x??0),y+(child.y??0));
   };
   visit(template,members,0,0,true);
   check(found.size===fields.size,'At least one mapped field is not an editable leaf of the first measured row');
+  const seen=new Set();
+  for(const groups of radioGroups) for(const name of groups.values()){
+    check(!seen.has(name),'HTML radio name couples different rows; use separate groups before projecting isolated native rows: '+name);
+    seen.add(name);
+  }
   Object.assign(template,{x:0,y:0});
   const node={id:rule.id,name:goodName(rule.name,rule.id),type:'repeater',dataset:rule.dataset,key:rule.key,
-    x:first.x,y:first.y,w:first.w,h,rowHeight:first.h,rowGap:pitch-first.h,template};
-  return {node,members,report:{id:node.id,type:'repeater',name:node.name,x:node.x,y:node.y,w:node.w,h:node.h,
+    x:first.x,y:first.y,w:first.w,h,rowHeight:first.h,rowGap:pitch-first.h,template,
+    ...(itemLoad.length?{on:{itemload:itemLoad}}:{})};
+  return {node,members,rowForms,report:{id:node.id,type:'repeater',name:node.name,x:node.x,y:node.y,w:node.w,h:node.h,
     dataset:rule.dataset,rowCount:rows.length,derivedFrom:{page:pageId,anchor:anchor.id,rows:rule.rows,
       rowHeight:node.rowHeight,rowGap:node.rowGap,leafMetrics,reason:rule.reason}}};
 }
@@ -387,7 +427,9 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors']), 'Unknown native page contract key');
   for(const [key,table] of Object.entries(contract)) if(key!=='vectors')need(object(table),'Native contract '+key+' must be an object');
   const slots=contract.slots??{};
-  const nativeSlots=[];
+  const nativeSlots=[],nativeRowControls=[];
+  const formLosses=new Set((ordinary.summary.warnings??[]).filter(w=>w.feature.startsWith('Native select cannot')
+    || w.feature.startsWith('Native text field cannot')).map(w=>w.node));
   need(mapping!==null || Object.keys(slots).length===manifest.slots.length&&manifest.slots.every(id=>Object.hasOwn(slots,id)),
     'Every marked native slot must have exactly one definition');
   const externalFields=new Set(['src','url','href','asset','html','code','css','customFilter','backgroundImage','className']);
@@ -452,12 +494,13 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   }
   for(const [anchorId,rule] of Object.entries(contract.repeaters??{})){
     const anchor=nodes.get(anchorId);
-    const promoted=liftMeasuredRepeater(anchor,rule,projectNative,nodes,page.id);
+    const promoted=liftMeasuredRepeater(anchor,rule,projectNative,nodes,page.id,formLosses);
     for(const member of promoted.members)deindex(member);
     const idx=anchor.children.indexOf(promoted.members[0]);
     anchor.children.splice(idx,promoted.members.length,promoted.node);
     index(promoted.node);
     nativeSlots.push(promoted.report);
+    nativeRowControls.push(...promoted.rowForms);
   }
   if(mapping!==null){
     const authoredBounds=measureRecord(ordinary).data;
@@ -498,10 +541,10 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     for(const [event,actions] of Object.entries(node.on??{})){
       const list=Array.isArray(actions)?actions:actions?.cases;
       checkActionList(list);
-      declaredEvents.push({id:node.id,name:node.name??node.id,event,...(node.pageLevel?{pageLevel:true}:{scope:scopes.get(node.id)})});
+      declaredEvents.push({id:node.id,name:node.name??node.id,type:node.type,event,...(node.pageLevel?{pageLevel:true}:{scope:scopes.get(node.id)})});
     }
   }
-  return {page:result,report:{id:page.id,pageName:result.name,...ordinary.summary,projected,restoredCopy,nativeSlots,declaredEvents,
+  return {page:result,report:{id:page.id,pageName:result.name,...ordinary.summary,projected,restoredCopy,nativeSlots,nativeRowControls,declaredEvents,
     scriptsIgnored:manifest.ignoredScripts,editability:'native shapes, text and supported explicit native widgets; bitmap assets stay separate'}};
 }
 
@@ -527,7 +570,7 @@ function validateNativeContract(projectNative){
     need(object(projectNative.datasets),'Native datasets must be an object');
     for(const [key,value] of Object.entries(projectNative.datasets)){
       const rows=Array.isArray(value)?value:value?.rows;
-      need(validId(key) && (Array.isArray(value)||allKeys(value,['rows','columns','key'])) && Array.isArray(rows)&&rows.length<=300
+      need(validId(key) && (Array.isArray(value)||allKeys(value,['rows','columns','key','shared'])) && (value.shared===undefined||value.shared===true) && Array.isArray(rows)&&rows.length<=300
         && rows.every(row=>object(row)&&Object.keys(row).length<=40&&Object.entries(row).every(([k,v])=>validId(k)&&dataType(v))),
         'Dataset requires inline scalar rows, up to 300 × 40: '+key);
     }
@@ -544,7 +587,7 @@ export function isDesignFreeze(design) {
 }
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
-const frozenKinds=['repeater','dynamic-panel','input','checkbox','radio','combobox','listbox','table','master','adaptive-view'];
+const frozenKinds=['repeater','dynamic-panel','input','textarea','checkbox','radio','combobox','listbox','table','master','adaptive-view'];
 const freezeSchemaVersion=1;
 
 function measureRecord(ordinary){
@@ -715,9 +758,19 @@ export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={})
     spec.pages.push(item.page);
     reports.push({...item.report,viewport:vp,requestsBlocked:captured.blocked});
   }
+  if(source){
+    const owners=new Map();
+    for(const p of reports)for(const repeater of p.nativeSlots.filter(slot=>slot.type==='repeater')){
+      const prior=owners.get(repeater.dataset);
+      if(prior)need(projectNative.datasets?.[repeater.dataset]?.shared===true&&prior.page===p.id,
+        'Multiple repeaters must declare a shared dataset on one page or use different datasets: '+repeater.dataset,
+        'E_DESIGN_REPEATER_DATASET_SCOPE');
+      owners.set(repeater.dataset,{page:p.id});
+    }
+  }
   const hard=source?.frozen.requiredNative??[];
   for(const wanted of hard)need(reports.some(p=>(!wanted.page||p.id===wanted.page)&&
-    p.nativeSlots.some(w=>w.type===wanted.type&&(!wanted.target||w.id===wanted.target))),
+    [...p.nativeSlots,...p.nativeRowControls].some(w=>w.type===wanted.type&&(!wanted.target||w.id===wanted.target))),
     'Required native '+wanted.type+' is not in the mapping. Use a real supported binding or the full native route.', 'E_DESIGN_REQUIRED_NATIVE');
   if(source)spec.designLineage={draftSha256:source.draft.sha256,requiredNative:hard};
   return {spec,provenance:source,report:{route:'html-native-design',stage:source?'mapped':'inline-compat',requiredNative:hard,

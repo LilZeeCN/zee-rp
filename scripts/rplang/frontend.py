@@ -1967,8 +1967,8 @@ class Frontend:
             if kind not in ({"label", "paragraph", "button", "badge"} | TEXT_INPUT_KINDS):
                 fail("E_TARGET_TYPE", ptr(path, text_prop), "Runtime text bindings need label/paragraph/button/badge/input/textarea")
             self.value_bindings.append((logical, scope, runtime_text, ptr(path, text_prop)))
-        if self.row_context(scope)[1] is not None and kind in FORM_KINDS | {"dynamic-panel"}:
-            fail("E_ROW_CONTAINER", path, "Row templates currently support visual nodes and events")
+        if self.row_context(scope)[1] is not None and kind == "dynamic-panel":
+            fail("E_ROW_CONTAINER", path, "Dynamic panels require separate native state records, which this repeater row compiler does not yet assemble")
         if "size" in source and "fontSize" not in source:
             source = {**source, "fontSize": source["size"]}
         if "weight" in source and "fontWeight" not in source:

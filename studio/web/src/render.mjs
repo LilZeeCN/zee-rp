@@ -119,8 +119,15 @@ export function buildNodeElementHtml(n, pageId, childrenHtml = '', parent = null
   else if (n.clip === true || n.type === 'dynamic-panel' || (n.radius > 0 && childrenHtml)) styles.push('overflow:hidden');
   const css = visualCss(n);
   const style = extra => escapeHtml([...styles, extra || '', ...Object.entries(css).map(([key, value]) => `${key}:${value}`)].join(';'));
+  const events = n.on || {};
+  const rowControl = state.mode === 'interact' && n.rowInstanceScope && !n.locked && n.interactive !== false
+    && (['button','input','checkbox','radio','combobox','listbox'].includes(n.type)
+      || ['click','drag','dragStart','dragDrop','swipeLeft','swipeRight','swipeUp','swipeDown'].some(event => events[event]));
+  // The row background keeps click-to-select; only authored controls receive
+  // pointer events through its non-interactive local rendering wrapper.
+  if (rowControl) styles.push('pointer-events:auto');
   const textClass = ['button', 'label', 'paragraph', 'badge'].includes(n.type) ? ' studio-text' : '';
-  const commonAttrs = `class="studio-node studio-${n.type}${textClass}" data-node-id="${escapeHtml(n.id)}" data-scoped-id="${escapeHtml(n.scopedId)}" data-page-id="${escapeHtml(pageId)}" data-node-type="${escapeHtml(n.type)}" data-locked="${n.locked ? 'true' : 'false'}"${n.booleanOperand ? ' data-boolean-operand' : ''}`;
+  const commonAttrs = `class="studio-node studio-${n.type}${textClass}" data-node-id="${escapeHtml(n.id)}" data-scoped-id="${escapeHtml(n.scopedId)}" data-page-id="${escapeHtml(pageId)}" data-node-type="${escapeHtml(n.type)}" data-locked="${n.locked ? 'true' : 'false'}"${n.booleanOperand ? ' data-boolean-operand' : ''}${rowControl ? ' data-runtime-row-control' : ''}`;
 
   if (n.type === 'path') {
     const vb = n.viewBox && typeof n.viewBox === 'object'
@@ -210,9 +217,9 @@ export function buildNodeElementHtml(n, pageId, childrenHtml = '', parent = null
     );
     const itemsHtml = opts.map(opt => {
       const active = selValues.has(String(opt));
-      return `<div class="studio-text-content" data-runtime-listbox="${escapeHtml(n.scopedId)}" data-runtime-listbox-option="${escapeHtml(opt)}" style="padding:6px 10px;border-radius:6px;cursor:${n.disabled ? 'not-allowed' : 'pointer'};background:${active ? 'var(--brand-soft,#DCEFE6)' : 'transparent'};color:${active ? 'var(--brand,#2E6F57)' : 'inherit'};font-weight:${active ? 600 : 400};">${escapeHtml(opt)}</div>`;
+      return `<div class="studio-text-content" role="option" aria-selected="${active}" data-runtime-listbox="${escapeHtml(n.scopedId)}" data-runtime-listbox-option="${escapeHtml(opt)}" style="padding:6px 10px;border-radius:6px;cursor:${n.disabled ? 'not-allowed' : 'pointer'};background:${active ? 'var(--brand-soft,#DCEFE6)' : 'transparent'};color:${active ? 'var(--brand,#2E6F57)' : 'inherit'};font-weight:${active ? 600 : 400};">${escapeHtml(opt)}</div>`;
     }).join('');
-    return `<div ${commonAttrs} style="${style('overflow-y:auto;padding:4px;display:flex;flex-direction:column;gap:2px')}">${itemsHtml}${childrenHtml}</div>`;
+    return `<div ${commonAttrs} role="listbox" aria-multiselectable="${Boolean(n.multiple)}" style="${style('overflow-y:auto;padding:4px;display:flex;flex-direction:column;gap:2px')}">${itemsHtml}${childrenHtml}</div>`;
   }
 
   if (n.type === 'repeater') {
@@ -288,7 +295,11 @@ export function renderNodeTree(source,pageId) {
   return (children.get(null) || []).map(n => render(n, null)).join('');
 }
 
-export function renderPageNodes(pg) {return renderNodeTree(pg.nodes,pg.id);}
+export function renderPageNodes(pg) {
+  // Runtime instances are indexed with page coordinates for hit tests. Draw
+  // them only from their repeater's row-local tree, never twice.
+  return renderNodeTree(pg.nodes.filter(n => !n.rowInstanceScope), pg.id);
+}
 
 export function tokenCss() {
   return escapeHtml(Object.entries({ ...state.doc?.palette, ...state.doc?.tokens?.colors }).map(([key, value]) => `--${key}:${value}`).join(';'));
@@ -438,6 +449,7 @@ function bindRuntimeStageEvents(stage, onRuntimeInput, onRuntimeRowSelect) {
 
   stage.querySelectorAll('.repeater-row-item').forEach(rowEl => {
     rowEl.addEventListener('click', async e => {
+      if (e.target.closest('.repeater-row-item') !== rowEl || e.target.closest('[data-runtime-row-control]')) return;
       e.stopPropagation();
       const dataset = rowEl.getAttribute('data-repeater');
       const rowId = rowEl.getAttribute('data-row-id');

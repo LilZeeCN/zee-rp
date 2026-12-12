@@ -34,7 +34,7 @@ test('合约发现与端口 Schema：port:0 校验、节点语法别名与批量
   assert.equal(textareaDesc.ok, true);
   assert.equal(textareaDesc.type, 'input');
   assert.equal(textareaDesc.aliasOf, 'input');
-  assert.match(textareaDesc.note, /TextBox/);
+  assert.match(textareaDesc.note, /TextArea/);
 
   const batchDesc = await studioHandlers.studio_describe({
     topic: 'node',
@@ -101,7 +101,7 @@ column #home_body [fillxhug] gap=8
           +onClick [{"type":"set-var","name":"autoBreak","value":"=@chk_break.checked"}]
         select #sel_duration [fillx44] options=["25分钟","45分钟","60分钟"] selected="25分钟"
         listbox #lst_sound [fillx60] options=["白噪音","雨声"] selectedIndex=0
-        textarea #txt_intent [fillx44] placeholder="写下本轮意图"
+        textarea #txt_intent [fillx44] placeholder="写下本轮意图" maxLength=42
         button #btn_apply_dur [fillx44] "同步时长"
           +onClick [{"type":"set-var","name":"selectedDur","value":"=@sel_duration.selected"}]
   tab-bar #bottom_tabs items=[{"label":"工作台","active":true},{"label":"复盘","goto":"summary"}]

@@ -321,7 +321,7 @@ function buildNodePropertyCapability(type, field, { operation = 'edit', node = n
       result.surfaces.native = fact('implemented', '导出为 Axure 原生 TextBox/TextArea ReadOnly (tag 0x19 bool) 并在预览中生成 readonly 属性', 'scripts/native-widget-synthesizer.mjs');
     }
     if (field === 'multiline') {
-      result.surfaces.native = fact('partial', '导出为同尺寸原生可编辑 TextBox，并在兼容报告中披露多行退化边界', 'studio/export-rp.mjs:resolvedTreeToRp1Node');
+      result.surfaces.native = fact('partial', '通常导出为原生可编辑 TextArea；多行与 maxLength 同时指定时会在兼容报告标出，不属于严格支持', 'studio/export-rp.mjs:resolvedTreeToRp1Node');
     }
   }
   if (type === 'checkbox' || type === 'radio') {
@@ -387,13 +387,17 @@ function buildNodePropertyCapability(type, field, { operation = 'edit', node = n
       matched = true;
       if (field === 'on') {
         result.surfaces.canvas = fact('metadata', '保留列表事件声明', 'studio/document.mjs:nodeEvents');
-        result.surfaces.runtime = fact('partial', '列表行点击通过运行态 dataset 交互处理', 'studio/runtime.mjs');
+        result.surfaces.runtime = fact('partial', '使用 ItemLoaded 初始化每个真实行实例；列表其他容器事件并未完整覆盖', 'studio/runtime.mjs');
+        result.surfaces.native = fact('partial', '保留原生 ItemLoaded；其他中继器容器事件明确报告不支持', 'studio/export-rp.mjs:resolvedTreeToRp1Node');
+      } else if(field==='pageSize'){
+        result.surfaces.native=fact('implemented','保留原生中继器每页条数','studio/export-rp.mjs:resolvedTreeToRp1Node');
+      } else {
+        result.surfaces.native = fact('unsupported', `repeater.${field}当前不会等价转换为原生运行行为；导出报告明确保留此边界`, 'studio/export-rp.mjs:classifyNodeCompatibility');
       }
-      result.surfaces.native = fact('unsupported', `repeater.${field}当前不会等价转换为原生运行行为；导出报告明确保留此边界`, 'studio/export-rp.mjs:classifyNodeCompatibility');
     }
     if (field === 'template') {
       matched = true;
-      result.surfaces.canvas = fact('partial', '按行绑定=item.field及${item.field}文字，使用模板布局和样式；行内独立动作与任意表达式尚未打通', 'studio/repeater-view.mjs:bindRepeaterTemplate + studio/scene-resolver.mjs:collectResolved');
+      result.surfaces.canvas = fact('partial', '按行绑定=item.field及${item.field}文字，使用模板布局和样式；行内控件支持以具体行实例寻址和常用事件，未覆盖任意表达式', 'studio/repeater-view.mjs:bindRepeaterTemplate + studio/scene-resolver.mjs:collectResolved');
       result.surfaces.runtime = result.surfaces.canvas;
       result.surfaces.native = fact('implemented', '行模板会转换为原生Repeater模板', 'studio/export-rp.mjs:resolvedTreeToRp1Node');
     }

@@ -1,5 +1,5 @@
 import { BoundedCache } from './bounded-cache.mjs';
-import {applyRepeaterView,bindRepeaterTemplate,repeaterDatasetName,repeaterRows} from './repeater-view.mjs';
+import {applyRepeaterView,bindRepeaterTemplate,repeaterDatasetName,repeaterRows,repeaterRowScope} from './repeater-view.mjs';
 import { DEVICE_PRESETS, RENDERER_VERSION, currentDocumentDiagnostics, getCachedNodeCanonical, nodeEvents } from './document.mjs';
 import { normalizeVisualCss, resolveShadowCss, textLayout } from './visual-style.mjs';
 import {
@@ -839,6 +839,35 @@ function resolveRepeaterPage(node, doc) {
   return 1;
 }
 
+// Use one view selection in layout, rendering and runtime action lookup. A
+// runtime dataset must also override its authored inline seed rows.
+export function resolveRepeaterDisplayRows(node, doc, state = null, ownerScopedId = null) {
+  if (ownerScopedId && state?.resolveRepeaterRows) return state.resolveRepeaterRows(node,ownerScopedId);
+  const dsName = repeaterDatasetName(node);
+  const runtimeRows = state?.datasets?.[dsName]?.rows;
+  const allRows = runtimeRows ?? repeaterRows(node, doc);
+  const page = resolveRepeaterPage(node, doc);
+  return { allRows, rows: applyRepeaterView(allRows, { ...node, page }), page };
+}
+
+// Static item interpolation yields literal display data, never another
+// expression. A nested Repeater owns different item values.
+function bindLiveRowBlueprint(source,row) {
+  const bound=bindRepeaterTemplate(source,row);
+  const restore=(raw,node)=>{
+    if (!raw || !node) return;
+    if (typeof raw.text==='string' && typeof node.text==='string' && raw.text!==node.text &&
+        (!raw.text.startsWith('=') || /^=item\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(raw.text))) {
+      node._textResolved=true;
+    }
+    if (raw.template) node.template=raw.template;
+    for (const [i,child] of (raw.children??[]).entries()) restore(child,node.children?.[i]);
+    for (const [i,state] of (raw.states??[]).entries()) restore(state.root,node.states?.[i]?.root);
+  };
+  restore(source,bound);
+  return bound;
+}
+
 export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { projectDir = null, runtimeState = null, scopePrefix = pageId, reusableChildSlices = null, enableChildSliceMeta = false } = {}) {
   const palette = { ...(doc.palette || {}), ...(doc.tokens?.colors || {}) };
   const defaultFontFamily = doc.fonts?.defaultFamily || 'PingFang SC';
@@ -865,6 +894,7 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
       node = expandComponentInstance(node, doc, [], '');
     }
     const fullScopedId = `${prefix}/${node.id}`;
+    if (node.type === 'repeater') node._repeaterOwnerScope = fullScopedId;
     // Runtime text must enter the same measurement/layout path as authored text.
     // Patching only the flattened scene leaves hug sizes and line breaks stale.
     const values = node.type === 'input' ? runtimeState?.inputs : runtimeState?.textOverrides;
@@ -1061,6 +1091,9 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
       }));
     }
     if (node.template) {
+      // Keep the pre-measurement expression. The editable source template is
+      // still measured for tooling, but its evaluation has no item context.
+      if (node.type === 'repeater') node._rowBlueprint = node.template;
       node.template = prepareTree(node.template, 'stack', false, `${prefix}/${node.id}/template`);
     }
     return node;
@@ -1175,8 +1208,7 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
 
     if (node.type === 'repeater') {
       const repW = w ?? innerAvailW;
-      const activePage = resolveRepeaterPage(node, doc);
-      const dsRows = applyRepeaterView(repeaterRows(node, doc), { ...node, page: activePage });
+      const { rows: dsRows } = resolveRepeaterDisplayRows(node, doc, runtimeState, node._repeaterOwnerScope);
       const rowH = Number(node.rowHeight || 56);
       const rowGap = Number(node.rowGap ?? node.gap ?? 8);
       if (node.template) measure(node.template, repW);
@@ -1662,9 +1694,13 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
     selectedOptions: runtimeState?.selectedOptions || null,
     selectedNodes: runtimeState?.selectedNodes || null,
     textOverrides: runtimeState?.textOverrides || null,
+    // Geometry-only runtime lookups must not cache a scene in place of
+    // an actual display render that evaluates per-item text and expressions.
+    evaluateText: typeof runtimeState?.evaluateText === 'function',
     am: doc.assetsManifest || null,
     d: layoutDocument.datasets || null,
     dp: runtimeState?.datasetPages || null,
+    rv: runtimeState?.repeaterViewSpecs || null,
   });
 
   const selected = pageIds ? new Set(pageIds) : null;
@@ -1723,7 +1759,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
 
     const flatNodes = [];
     const nextChildSlices = canSlice ? new Map() : null;
-    function collectResolved(n, scopePrefix, offsetX, offsetY, depth = 0, clipBounds = null, visibleAncestor = true, parentNode = null, panelOwnerId = null, parentScopedId = null, destination = flatNodes, register = true) {
+    function collectResolved(n, scopePrefix, offsetX, offsetY, depth = 0, clipBounds = null, visibleAncestor = true, parentNode = null, panelOwnerId = null, parentScopedId = null, destination = flatNodes, register = true, instance = null) {
       const scopedId = `${scopePrefix}/${n.id}`;
       const visibilityKey = scopedId;
       const ownVisible = runtimeState?.visibility && visibilityKey in runtimeState.visibility ? Boolean(runtimeState.visibility[visibilityKey]) : n.visible !== false && n.hidden !== true;
@@ -1765,6 +1801,12 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         id: n.id,
         ...(n.logicalAlias ? { logicalAlias: n.logicalAlias } : {}),
         scopedId,
+        ...(instance ? {
+          rowInstanceScope: instance.scope,
+          templateScopedId: instance.template + scopedId.slice(instance.scope.length),
+          rowData: instance.data,
+          rowIndex: instance.index,
+        } : {}),
         pageId: pg.id,
         parentId: parentNode?.id || null,
         parentScopedId,
@@ -1876,9 +1918,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         src: n.src || null,
         ...(n.type === 'repeater' ? (() => {
           const datasetName = repeaterDatasetName(n);
-          const allRows = repeaterRows(n, layoutDocument);
-          const activePage = resolveRepeaterPage(n, layoutDocument);
-          const rows = applyRepeaterView(allRows, { ...n, page: activePage });
+          const { allRows, rows, page: activePage } = resolveRepeaterDisplayRows(n, layoutDocument, runtimeState, scopedId);
           return {
             dataset: datasetName,
             key: n.key || 'id',
@@ -1970,13 +2010,21 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
 
       if (n.type === 'repeater' && n.template) {
         resolvedNode.rowViews = resolvedNode.rows.map((row, rowIndex) => {
-          const rowId = String(row._rowId || row.id || `row_${rowIndex + 1}`), bound = bindRepeaterTemplate(n.template, row);
-          const measured = measureAndLayoutTree(bound, n._w, resolvedNode.rowHeight, layoutDocument, pg.id, { projectDir, runtimeState, scopePrefix: `${scopePrefix}/${n.id}/template` });
+          const rowId = String(row._rowId ?? row[n.key || 'id'] ?? `row_${rowIndex + 1}`);
+          const rowScope = repeaterRowScope(scopedId, rowId, row._rowInstanceVersion);
+          const bound = runtimeState ? bindLiveRowBlueprint(n._rowBlueprint ?? n.template,row) : bindRepeaterTemplate(n.template,row);
+          const rowState = runtimeState?.evaluateText ? {
+            ...runtimeState,
+            evaluateText: (expression, context) => runtimeState.evaluateText(expression, { ...context, rowData: row }),
+          } : runtimeState;
+          const measured = measureAndLayoutTree(bound, n._w, resolvedNode.rowHeight, layoutDocument, pg.id,
+            { projectDir, runtimeState: rowState, scopePrefix: rowScope });
           const nodes = [];
-          collectResolved(measured.tree, `${scopePrefix}/${n.id}/template`, 0, 0, depth + 1, null, isVisible, null, null, null, nodes, false);
+          collectResolved(measured.tree, rowScope, 0, 0, depth + 1, null, isVisible, null, null, null, nodes, false,
+            { scope: rowScope, template: `${scopePrefix}/${n.id}/template`, index: rowIndex, data: row });
           const rowClips = measured.fontReport.clipDiagnostics.map(item => ({ ...item, rowId, repeaterId: n.id }));
           fontReport.clipDiagnostics.push(...rowClips); allClipDiagnostics.push(...rowClips);
-          return { rowId, nodes };
+          return { rowId, rowInstanceScope: rowScope, nodes };
         });
         if (register) {
           const start = destination.length;
@@ -2025,7 +2073,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
             const startOrder = startIdx + 1;
             const beforeRowClips = fontReport.clipDiagnostics.length;
             const beforeRowLayouts = fontReport.layoutDiagnostics.length;
-            collectResolved(ch, scopePrefix, offsetX, offsetY, depth + 1, nextClip, isVisible, n, panelOwnerId, scopedId, destination, register);
+            collectResolved(ch, scopePrefix, offsetX, offsetY, depth + 1, nextClip, isVisible, n, panelOwnerId, scopedId, destination, register, instance);
             const resolvedNodes = destination.slice(startIdx);
             const newSlice = {
               chKey: ch._rawChKey,
@@ -2042,7 +2090,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
             ch._reusedSlice = newSlice;
             nextChildSlices.set(ch.id, newSlice);
           } else {
-            collectResolved(ch, scopePrefix, offsetX, offsetY, depth + 1, nextClip, isVisible, n, panelOwnerId, scopedId, destination, register);
+            collectResolved(ch, scopePrefix, offsetX, offsetY, depth + 1, nextClip, isVisible, n, panelOwnerId, scopedId, destination, register, instance);
           }
         }
       }
@@ -2060,7 +2108,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
             isVisible,
             n,
             n.id,
-            scopedId, destination, register
+            scopedId, destination, register, instance
           );
         }
       }

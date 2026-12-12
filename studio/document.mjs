@@ -1,3 +1,4 @@
+import { splitNativeRepeaterDatasets } from './repeater-view.mjs';
 import { BoundedCache, textWeight } from './bounded-cache.mjs';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -579,6 +580,7 @@ const EVENT_SHORTHAND_MAP = [
   ['onPanelStateChange', 'panelStateChange'],
   ['onStateChange', 'stateChange'],
   ['onChange', 'change'],
+  ['onItemLoad', 'itemload'],
   ['onInput', 'input'],
 ];
 
@@ -768,7 +770,7 @@ function normalizeNode(node, pageId, seenIds, pathPtr, assetCollector, interacti
   return copy;
 }
 
-export function importToStudioDocument(sourcePathOrObject, { projectDir = null, documentId = null, baseDir = null } = {}) {
+export function importToStudioDocument(sourcePathOrObject, { projectDir = null, documentId = null, baseDir = null, nativeDatasetOwnership = false } = {}) {
   const parsed = parseSourceSpec(sourcePathOrObject);
   const raw = parsed.spec;
   const resolvedBaseDir = baseDir || parsed.baseDir || process.cwd();
@@ -972,6 +974,7 @@ export function importToStudioDocument(sourcePathOrObject, { projectDir = null, 
     },
   };
 
+  if(nativeDatasetOwnership)splitNativeRepeaterDatasets(doc);
   return normalizeStudioDocument(doc);
 }
 
