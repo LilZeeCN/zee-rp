@@ -40,7 +40,7 @@ async function session(run, env = {}) {
   }
 }
 
-test('agent can discover official export and a runnable native-interaction recipe from MCP alone', async () => {
+test('MCP advertises official export and keeps runnable archived interactions opt-in', async () => {
   await session(async ({ client, call }) => {
     assert.match(client.getInstructions(), /generate_prototype.*export_prototype.*gui_roundtrip/);
     const { tools } = await client.listTools();
@@ -49,7 +49,10 @@ test('agent can discover official export and a runnable native-interaction recip
     assert.equal(tool.inputSchema.additionalProperties, false);
     assert.equal(tool.annotations.readOnlyHint, false);
     const generation = tools.find(t => t.name === 'generate_prototype');
-    assert(generation.inputSchema.properties.recipe.enum.includes('native-gestures'));
+    assert.equal(generation.inputSchema.properties.recipe.enum, undefined);
+    assert.doesNotMatch(JSON.stringify(generation.inputSchema), /native-gestures/);
+    const byDefault = await call('prototype_recipe');
+    assert.deepEqual(byDefault.recipes, []);
     const catalog = await call('prototype_recipe', { recipe: 'native-gestures', includeSource: true });
     assert.match(catalog.recipes[0].sourceText, /onSwipeLeft/);
     assert.deepEqual(catalog.recipes[0].pages, ['demo']);

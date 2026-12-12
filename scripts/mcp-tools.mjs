@@ -3883,7 +3883,7 @@ export const sessionTools = [
     description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。',
     inputSchema: { type: 'object', properties: {
       design: DESIGN_INPUT_SCHEMA,
-      recipe: { type: 'string', description: '已知的归档范例 ID；新创作传 spec 或 rp1' },
+      recipe: { type: 'string', description: '归档范例，仅按已知 ID 主动请求' },
       rp1: { type: 'string' },
       spec: { oneOf: [
         { type: 'string' }, { type: 'object', properties: {

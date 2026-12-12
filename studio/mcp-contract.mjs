@@ -221,7 +221,7 @@ export const studioTools = [
   },
   {
     name: 'studio_scenario',
-    description: '验证交互剧本；hitTest:true 加真实指针。',
+    description: '验证交互剧本；默认不做遮挡/hitTest校验；hitTest:true 用真实浏览器指针。',
     inputSchema: {
       type: 'object',
       properties: {

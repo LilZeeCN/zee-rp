@@ -132,7 +132,7 @@ test('fresh MCP needs only open/context/apply and restores recorded design choic
   const {store}=new StudioPersistence(dir).initOrLoad();assert.equal(getDesignDecisions(store.doc,{scope:{kind:'page',pageId:'home'}}).effective[0].id,'direction');
 });
 
-test('new blank design leads with the task relationship rather than an implicit page template', () => {
+test('new blank design first exposes ordinary HTML, not a layout example or native expression contract', () => {
   for (const domain of ['web', 'mobile']) {
     const doc = createEmptyStudioDocument({ domain });
     const brief = '让读者理解不同时段下的重要状态，保留真实操作。'.repeat(18);
@@ -141,7 +141,13 @@ test('new blank design leads with the task relationship rather than an implicit 
     assert(plan.ready, JSON.stringify(plan.budget));
     assert.equal(plan.brief.task, brief);
     assert.equal(plan.referencePack, null);
-    assert.match(plan.visualExpression.deliver, /composition\.visual/);
+    assert.deepEqual(plan.availableReferencePacks, []);
+    assert.equal(plan.routing.authoringRoute, 'html-native-design');
+    assert.deepEqual(plan.authoring.nextCall.arguments, { topic: 'html-design' });
+    assert.equal(plan.authoring.nextCall.tool, 'studio_describe');
+    assert.match(plan.defaultNewDesign.author, /普通 HTML|静态 HTML/);
+    assert.equal(plan.visualExpression, undefined);
+    assert.doesNotMatch(JSON.stringify(plan.defaultNewDesign), /composition\.visual|composition\.comparison|nativeMapping|capabilities/);
     assert.ok(plan.budget.textBytes <= plan.budget.maxBytes);
   }
   const doc = createEmptyStudioDocument({ domain:'web' });
