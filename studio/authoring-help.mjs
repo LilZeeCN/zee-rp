@@ -1,3 +1,4 @@
+import { DESIGN_AUTHORING, describeNativeHtmlDesign } from '../scripts/html-native-design.mjs';
 import { COMMAND_TYPES_BY_GROUP, VALID_NODE_TYPES } from './commands.mjs';
 import { NODE_PROPERTY_NAMES, NODE_READONLY_PROPERTIES, NODE_UNCONSUMED_PROPERTIES,NODE_SYNTAX_ONLY_PROPERTIES } from './node-properties.mjs';
 import { COMMAND_CONTRACTS } from './command-contracts.mjs';
@@ -6,38 +7,21 @@ import { getDesignCraft } from './design-craft.mjs';
 import {nodePropertyCapability,nodeCapabilitySummary,NODE_CAPABILITY_SURFACES,STUDIO_SOURCE_ONLY_MACROS} from './node-capabilities.mjs';
 
 export const AUTHORING_ENTRY = {
-  discover: 'studio_describe(topic:workflow|rp1|command|node|design|craft)；新起稿用studio_stage(stage:planning)',
-  create: 'studio_command：rp1/sourceMode 或 commands 二选一；同一版本事务、撤销与持久化',
+  discover: '新稿 studio_describe(topic:html-design)；已有工程 studio_describe(topic:rp1|command|node|design|craft)',
+  create: '原创新视觉稿默认 design；既有工程定点编辑使用 studio_command：rp1/sourceMode 或 commands。',
   inspect: 'studio_inspect：语义筛选、可编辑目标、父布局与源坐标；默认8项，可用cursor续取',
   verify: 'studio_design(action:review) → studio_scenario（默认语义层，返回coverage覆盖率与交互lint；hitTest:true 加真实指针遮挡校验，被遮挡返回E_SCENARIO_OCCLUDED） → studio_export(format:rp) → studio_merge(kind:sync_native) → studio_export(format:code) → studio_export(format:bundle) / studio_merge(kind:merge)；视觉、行为、原生往返、可运行代码出口、工程包与并发合并分别验证',
 };
-const sample = 'column #lesson w=350 h=hug gap=24\n  label #word "serendipity" fontFamily=Georgia fontSize=44\n  paragraph #answer [fillxhug] "意外发现美好事物的能力。" visible=false fontSize=16 lineHeight=25\n  button #reveal [fillx48] "揭示答案"\n    +onClick [{"type":"show","target":"answer"}]';
+const sample = 'column #region [fillxhug]\n  label #status "尚未更新"';
 const INTERACTION_GUIDE = {
   conditions: 'when/if/condition 统一为 when 布尔表达式；可写 =$index === 1 或 $index === 1，缺少 = 会补齐。未知变量、错误语法和类型不符在写入前拒绝，整笔事务保持原样。兜底分支用 else:true。',
   ordering: 'cases 按顺序判断，默认首次命中后停止；分支动作按顺序执行。先改文字与显隐，再推进状态变量，最后跳页，避免后续条件读取到已推进的值。',
   expressions: '浏览器与原生共用 RP/1 函数 text/number/concat/contains/length/lower/upper/not/remove；引号内的 $变量 和 @控件保持字面文字。set-text 数值结果会自动转成文字。',
   native: '跨页 set-text 对普通 label/paragraph/button/badge 由导出器自动保存原生状态并在目标页恢复；动态绑定、富文本、输入和行模板不使用此自动桥接。输入框 rotation 由原生 OnLoad 绝对旋转动作恢复，保留可编辑输入；RP9 编辑器不提供 TextBox 静态旋转。',
   debugging: 'studio_scenario 的 stepResults[].executed 返回每个 condition 的 expression/value/matched 和实际动作，同时返回 coverage（分支/面板状态/页面覆盖率）与 warnings（如 W_SHOW_MASKED_BY_HIDDEN_ANCESTOR 祖先隐藏遮蔽）；失败时先核对未命中的条件及变量，再改分支，不用猜。',
-  example: {
-    commands: [
-      { type: 'set-variable', name: 'index', value: 1 },
-      { type: 'addNode', pageId: 'home', node: { type: 'label', id: 'word', text: 'abandon', fontSize: 44, fontFamily: 'Georgia', x: 24, y: 120, w: 330, h: 64 } },
-      { type: 'addNode', pageId: 'home', node: { type: 'button', id: 'next', text: '记住了', x: 24, y: 240, w: 330, h: 48, on: { click: { cases: [
-        { when: '=$index === 1', actions: [{ type: 'set-text', target: 'word', text: 'meticulous' }, { type: 'set-var', name: 'index', value: 2 }] },
-        { when: '=$index === 2', actions: [{ type: 'set-text', target: 'word', text: 'serendipity' }, { type: 'set-var', name: 'index', value: 3 }] },
-        { else: true, actions: [{ type: 'navigate', page: 'done' }] },
-      ] } } } },
-      { type: 'addPage', pageId: 'done', name: '本轮完成' },
-      { type: 'addNode', pageId: 'done', node: { type: 'button', id: 'restart', text: '重新开始', x: 24, y: 200, w: 330, h: 48, on: { click: [
-        { type: 'set-var', name: 'index', value: 1 }, { type: 'set-text', target: 'home/word', text: 'abandon' }, { type: 'navigate', page: 'home' },
-      ] } } },
-    ],
-    scenario: [
-      { action: 'click', target: 'next', expect: { text: { word: 'meticulous' }, variables: { index: 2 } } },
-      { action: 'click', target: 'next', expect: { text: { word: 'serendipity' }, variables: { index: 3 } } },
-      { action: 'click', target: 'next', expect: { page: 'done' } },
-      { action: 'click', target: 'restart', expect: { page: 'home', text: { word: 'abandon' }, variables: { index: 1 } } },
-    ],
+  syntax: {
+    click: [{ type: 'set-text', target: 'status', text: '已更新' }],
+    check: { action: 'expect', expect: { text: { status: '已更新' } } },
   },
 };
 const fail = (code, message, candidates, extra = {}) => { throw Object.assign(new Error(message), { code, candidates, ...extra }); };
@@ -107,18 +91,19 @@ function suggestCommandNames(requested, limit = 4) {
     .map(item => item.cmd);
 }
 
-export function describeAuthoring({ topic = 'workflow', name = null, names = null, partial = false, intent = 'learning', platform = 'mobile', guideId = null,fields=null,operation='edit',surface=null } = {}) {
+export function describeAuthoring({ topic = 'workflow', name = null, names = null, partial = false, intent = 'unspecified', platform = 'mobile', guideId = null,fields=null,operation='edit',surface=null } = {}) {
   if((fields!==null||surface!==null||operation!=='edit')&&topic!=='node')fail('E_NODE_CAPABILITY_QUERY','fields/operation/surface只用于topic:node');
-  if (topic === 'workflow') return { ok: true, entry: AUTHORING_ENTRY,
+  if (topic === 'html-design') return {ok:true,route:'html-native-design',...describeNativeHtmlDesign()};
+  if (topic === 'workflow') return { ok: true, entry: AUTHORING_ENTRY, defaultNewDesign:DESIGN_AUTHORING,
     interactionGuide: structuredClone(INTERACTION_GUIDE),
-    sequence: ['studio_open_project获取工程ID和版本', 'studio_stage(stage:planning,target:{pageId})一次取得任务参考、当前目标与精确写入入口', '多页面原型先用studio_command(addPage, shell:"phone-shell"|"web-page")创建全部目标页，再提交含跨页goto/navigate/set-text的rp1片段', 'studio_describe(topic:rp1)简洁创作或studio_describe(topic:command)精确改稿', 'studio_inspect确认源目标与布局', 'studio_command提交', 'studio_design(action:review)看真实图片并检查nativeReadiness与interactionDiagnostics', 'studio_design(action:explore)比较多构图与交互态', 'studio_scenario语义断言（返回coverage与warnings；语义执行层不做遮挡/hitTest校验，通过≠真实可点；hitTest:true 会先用真实浏览器指针重放校验点击目标，被遮挡返回E_SCENARIO_OCCLUDED且语义不执行该步；多状态遮挡/命中结论仍可用explore.states真实浏览器指针核验）', 'studio_export(format:rp)检查原生与降级报告'],
+    sequence: ['已有工程继续以下步骤；视觉新稿先用 defaultNewDesign', 'studio_open_project获取工程ID和版本', 'studio_stage(stage:planning,target:{pageId},brief:用户任务原文)保留事实，默认从画板取平台、不假定任务类别', '多页面原型先用studio_command(addPage, shell:"phone-shell"|"web-page")创建全部目标页，再提交含跨页goto/navigate/set-text的rp1片段', 'studio_describe(topic:rp1)简洁创作或studio_describe(topic:command)精确改稿', 'studio_inspect确认源目标与布局', 'studio_command提交', 'studio_design(action:review)看真实图片并检查nativeReadiness与interactionDiagnostics', 'studio_design(action:explore)渲染不同阅读结构；states 与 relations 检验真实交互和画面事实', 'studio_scenario语义断言（返回coverage与warnings；语义执行层不做遮挡/hitTest校验，通过≠真实可点；hitTest:true 会先用真实浏览器指针重放校验点击目标，被遮挡返回E_SCENARIO_OCCLUDED且语义不执行该步；多状态遮挡/命中结论仍可用explore.states真实浏览器指针核验）', 'studio_export(format:rp)检查原生与降级报告'],
     rules: ['RP/1的column/row和hug/fill承担内容布局，避免逐节点算高；addNode命令也直接接受column/row/stack/grid并自动规整为box+layout。', 'column 容器内 h:"fill" 按 flex:1 分配扣除固定子节点与 gap 后的剩余高度；row 容器内 w:"fill" 按 flex:1 分配剩余宽度。流式布局中 visible:false 的节点默认仍占据结构空间，如需同位置互斥切换显隐叠放请用 layout:"stack" 或 dynamic-panel。', 'studio_scenario 的 expect.text 仅读取节点自身 text，容器(box)不聚合子节点文本；支持精确全文或 {includes:"子串"}/{contains:"子串"}。', '多页面跨页引用强校验目标页存在：先addPage建立全部页面骨架，再写指向其他页面的goto/navigate或跨页set-text。', '保留稳定ID；局部update只改显式字段，不从省略推断删除。', 'AI审美判断必须看对应版本的图；指标通过不等于用户认可。', '写入回包丢失先查版本与内容，不盲目重复撤销或创建。'],
-    examples: { inspect: { pageId: 'home', role: 'primary-action', fields: ['target', 'layoutContext'] }, edit: { baseRevision: 1, idempotencyKey: 'make-lesson', pageId: 'home', sourceMode: 'insert', rp1: sample } } };
+    examples: { inspect: { pageId: 'home', role: 'primary-action', fields: ['target', 'layoutContext'] }, edit: { baseRevision: 1, idempotencyKey: 'add-region', pageId: 'home', sourceMode: 'insert', rp1: sample } } };
   if (topic === 'rp1') return { ok: true, format: 'studio-rp1-subset',
     interactionGuide: structuredClone(INTERACTION_GUIDE),
     parameters: { rp1: '节点片段文本；支持可选 vars:/tokens: 头部与显式根容器，普通节点写#稳定ID（纯装饰divider/spacer可省略ID）', sourceMode: 'insert新建子树 / update仅修改显式字段（支持dynamic-panel :state与repeater :template增量合并）', pageId: '必须是当前页面ID', parentId: 'insert目标容器（支持 "panelId:stateId" 直接写入指定面板状态）/ update允许区域，可省略', baseRevision: '当前版本', idempotencyKey: '此笔修改的唯一身份' },
-    example: { pageId: 'home', parentId: 'home_screen', sourceMode: 'insert', baseRevision: 1, idempotencyKey: 'lesson-v1', rp1: sample },
-    updateExample: { pageId: 'home', parentId: 'lesson', sourceMode: 'update', baseRevision: 2, idempotencyKey: 'word-copy-v2', rp1: 'label #word "a beautiful coincidence" fontSize=32' },
+    example: { pageId: 'home', parentId: 'home_screen', sourceMode: 'insert', baseRevision: 1, idempotencyKey: 'region-v1', rp1: sample },
+    updateExample: { pageId: 'home', parentId: 'region', sourceMode: 'update', baseRevision: 2, idempotencyKey: 'update-status', rp1: 'label #status "已更新"' },
     supported: ['column/row/stack/grid、hug/fill与内容测量；panel/dynamic-panel支持:state及tabs=[...]自动分段头，repeater支持:template与data=绑定', '一等原生表单控件（checkbox、radio、combobox/select、listbox、textarea/input multiline）及完整宏展开（card、stat-row、list-item、progress-bar、nav-bar、tab-bar）', 'click动作词表：show、hide、toggle、set-text、set-var(别名set-variable)、set-check、set-selected、set-option、set-panel-state、link(别名goto，跳页)、navigate、dataset-*/repeater-*（增删改选与筛选排序），支持+onClick goto=...等简写', '行列号/源码片段诊断、ID与依赖检查、同一原子命令事务'],
     boundaries: ['局部入口支持可选内联 vars:/tokens: 头部声明标量变量与颜色/数值令牌；复杂datasets/components/product声明请用命令或完整generate_prototype工作流。', '不替换整页，不把省略内容、事件或节点当成删除。', '非click事件与无法表示的完整RP/1语义明确拒绝；不等同于整个原生编译器。', 'open-link（打开外部URL）不受Studio运行态支持：提交被拒且不写入（E_INTERACTION_ACTION），外链交互走完整原生RP/1流程。', 'x/y相对父内容盒，手机home_screen默认已有顶部padding；先查询再定位。addPage默认生成裸box根（layout=stack、padding=0），也可传 shell:"phone-shell"（自动带顶部安全区与_screen容器）或 shell:"web-page"（自动column流式布局）。'],
     next: ['studio_inspect读取source与layoutContext', 'studio_describe(topic:command,name:editNodes)', 'studio_inspect(view:contracts)获取组件参数'] };

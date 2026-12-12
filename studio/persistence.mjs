@@ -14,7 +14,8 @@ import {
   copyFileSync,
   statSync,
 } from 'node:fs';
-import { join, resolve, basename } from 'node:path';
+import { join, resolve, basename, dirname } from 'node:path';
+import { copyDesignProvenance } from '../scripts/html-native-design.mjs';
 import {
   SCHEMA_VERSION,
   createEmptyStudioDocument,
@@ -104,6 +105,8 @@ export class StudioPersistence {
         projectDir: this.projectDir,
         documentId: documentId || basename(this.projectDir),
       });
+      if (doc.sourceMeta?.designLineage?.draftSha256)
+        copyDesignProvenance(dirname(resolve(sourcePath)),this.projectDir,doc.sourceMeta.designLineage.draftSha256);
     } else {
       doc = createEmptyStudioDocument({
         name,

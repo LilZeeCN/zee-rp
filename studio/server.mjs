@@ -1186,18 +1186,9 @@ export class StudioServer {
   async routePostDesignExplore(req, res, { parsedUrl, pathname }) {
         const body = await readJsonBody(req);
         if(body.async===true)return sendJson(res,200,await this.operations.start('explore',{...body,pageId:body.pageId||this.scene.pages[0]?.id},this.store.doc));
-        const { exploreVariants } = await import('./explore.mjs');
         try {
-          if (body.candidates) {
-            const { previewCandidates } = await import('./candidate-explorations.mjs');
-            return sendJson(res, 200, await previewCandidates(this, { ...body, pageId: body.pageId || this.scene.pages[0]?.id }));
-          }
-          const result = exploreVariants(this.store.doc, {
-            pageId: body.pageId || this.scene.pages[0]?.id,
-            axes: body.axes || {},
-            limit: Math.max(2, Math.min(40, Number(body.limit) || 12)),
-          });
-          return sendJson(res, 200, result);
+          const { exploreStudio } = await import('./candidate-explorations.mjs');
+          return sendJson(res,200,await exploreStudio(this,body));
         } catch (err) {
           return sendJson(res, 400, { ok: false, code: err.code || 'E_EXPLORE', message: err.message });
         }

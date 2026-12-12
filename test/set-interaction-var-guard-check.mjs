@@ -16,9 +16,32 @@ const fresh = () => {
   return store;
 };
 
-test('public interaction guide executes all three words and cross-page restart in one transaction', () => {
+// Historical branch fixture deliberately stays out of the public authoring help.
+const branchFixture ={
+    commands: [
+      { type: 'set-variable', name: 'index', value: 1 },
+      { type: 'addNode', pageId: 'home', node: { type: 'label', id: 'word', text: 'abandon', fontSize: 44, fontFamily: 'Georgia', x: 24, y: 120, w: 330, h: 64 } },
+      { type: 'addNode', pageId: 'home', node: { type: 'button', id: 'next', text: '记住了', x: 24, y: 240, w: 330, h: 48, on: { click: { cases: [
+        { when: '=$index === 1', actions: [{ type: 'set-text', target: 'word', text: 'meticulous' }, { type: 'set-var', name: 'index', value: 2 }] },
+        { when: '=$index === 2', actions: [{ type: 'set-text', target: 'word', text: 'serendipity' }, { type: 'set-var', name: 'index', value: 3 }] },
+        { else: true, actions: [{ type: 'navigate', page: 'done' }] },
+      ] } } } },
+      { type: 'addPage', pageId: 'done', name: '本轮完成' },
+      { type: 'addNode', pageId: 'done', node: { type: 'button', id: 'restart', text: '重新开始', x: 24, y: 200, w: 330, h: 48, on: { click: [
+        { type: 'set-var', name: 'index', value: 1 }, { type: 'set-text', target: 'home/word', text: 'abandon' }, { type: 'navigate', page: 'home' },
+      ] } } },
+    ],
+    scenario: [
+      { action: 'click', target: 'next', expect: { text: { word: 'meticulous' }, variables: { index: 2 } } },
+      { action: 'click', target: 'next', expect: { text: { word: 'serendipity' }, variables: { index: 3 } } },
+      { action: 'click', target: 'next', expect: { page: 'done' } },
+      { action: 'click', target: 'restart', expect: { page: 'home', text: { word: 'abandon' }, variables: { index: 1 } } },
+    ],
+  };
+test('internal interaction fixture executes all three words and cross-page restart in one transaction', () => {
   const store = fresh();
-  const guide = describeAuthoring({ topic: 'workflow' }).interactionGuide;
+  assert.equal(describeAuthoring({ topic: 'workflow' }).interactionGuide.example, undefined);
+  const guide = {example:branchFixture};
   const result = store.applyTransaction({ commands: guide.example.commands });
   assert.equal(result.ok, true, JSON.stringify(result));
   const scenario = new StudioRuntimeSession(store.doc).runScenario(guide.example.scenario);

@@ -11,7 +11,7 @@ heights = [max((round(images[i, j].height * width / images[i, j].width) for i in
 sheet = Image.new('RGB', (gap + len(columns) * (width + gap), gap + sum(h + header + gap for h in heights)), '#181c22')
 draw = ImageDraw.Draw(sheet)
 font = None
-for path in ['/System/Library/Fonts/PingFang.ttc', '/System/Library/Fonts/Hiragino Sans GB.ttc', '/System/Library/Fonts/Supplemental/Arial.ttf']:
+for path in ['/System/Library/Fonts/PingFang.ttc', '/System/Library/Fonts/Hiragino Sans GB.ttc', '/System/Library/Fonts/Supplemental/Arial.ttf', '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', r'C:\Windows\Fonts\msyh.ttc']:
     try:
         font = ImageFont.truetype(path, 16)
         break
@@ -23,10 +23,14 @@ for i, column in enumerate(columns):
     for j, frame in enumerate(column['frames']):
         x = gap + i * (width + gap)
         label = column['label']
-        while font.getlength(label) > width:
-            label = label[:-2] + '…'
+        if font.getlength(label) > width:
+            remaining = label
+            while remaining and font.getlength(remaining + '…') > width:
+                remaining = remaining[:-1]
+            label = remaining + '…'
         draw.text((x, y + 3), label, fill='#edf1ed', font=font)
-        draw.text((x, y + 26), frame['id'], fill='#aab9ba', font=font)
+        caption = frame['id'] + (' / ' + frame.get('code', '未通过') if frame.get('status') == 'failed' else '')
+        draw.text((x, y + 26), caption, fill='#ffc4bf' if frame.get('status') == 'failed' else '#aab9ba', font=font)
         if (i, j) in images:
             im = images[i, j]
             im = im.resize((width, round(im.height * width / im.width)), Image.Resampling.LANCZOS)

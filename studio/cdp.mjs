@@ -183,7 +183,7 @@ export class CdpSession {
   }
 }
 
-export async function launchChrome({ headless = true, width = 1440, height = 900, dpr = 2 } = {}) {
+export async function launchChrome({ headless = true, width = 1440, height = 900, dpr = 2, isolatedDocumentProxy = null } = {}) {
   const bin = findChromeExecutable();
   const userDataDir = mkdtempSync(join(tmpdir(), 'zee-studio-chrome-'));
   const args = [
@@ -191,7 +191,11 @@ export async function launchChrome({ headless = true, width = 1440, height = 900
     '--remote-debugging-port=0',
     '--no-first-run',
     '--no-default-browser-check',
-    '--no-proxy-server',
+    ...(isolatedDocumentProxy?[
+      '--proxy-server='+isolatedDocumentProxy,'--proxy-bypass-list=<-loopback>',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      '--disable-dns-prefetch','--disable-preconnect','--disable-features=Prerender2,SpeculationRulesPrefetch',
+    ]:['--no-proxy-server']),
     '--disable-background-networking',
     '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows',

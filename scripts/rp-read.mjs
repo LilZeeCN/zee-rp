@@ -16,6 +16,7 @@ import { parsePayload, field, walkNodes } from './parse-payload.mjs';
 import { guidKey } from './duplicate-page.mjs';
 import { EVENTS } from './ix-actions.mjs';
 import { detectFileVersion, versionLabel } from './version.mjs';
+import { createRpLayoutReader, diagramOrder } from './rp-layout-read.mjs';
 
 // wx.MSDataObject 的 DOAName 常量（实测值）。
 const DOA = { POSITION: 3221225573, SIZE: 3221225577 };
@@ -637,7 +638,7 @@ function rawDump(graph, node, depth = 0, seen = new Set()) {
 }
 
 // ---- 主分析 ----
-export function readRp(file, { full = false, path = null, includeMasterWidgets = false, includeVectors = false, includeUsage = false } = {}) {
+export function readRp(file, { full = false, path = null, includeMasterWidgets = false, includeVectors = false, includeUsage = false, includeLayout = false } = {}) {
   const problems = [];
   const problem = (kind, message, extra = {}) => problems.push({ kind, message, ...extra });
 
@@ -766,6 +767,9 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
     });
   }
 
+  const layout = includeLayout ? createRpLayoutReader(docGraph) : null;
+  const stateDiagrams = {};
+
   // 面板状态索引：状态 GUID → {状态名, 记录}。状态 GUID = PanelState 记录 GUID 列表的索引 2。
   const panelStates = new Map();
   const panelStateByRecord = new Map();
@@ -776,7 +780,7 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
       const guidIndex = pairValues(item)?.[1] ?? item.value;
       const state = panelStates.get(guidsOf(graph)[guidIndex - 1]);
       if (!state && onUnresolved) onUnresolved(guidIndex);
-      return { name: state?.name ?? `(状态 ${guidIndex})`, guidIndex, record: state?.record ?? null };
+      return { name: state?.name ?? `(状态 ${guidIndex})`, guidIndex, record: state?.record ?? null, ...(layout ? { guid:state?.guid } : {}) };
     });
   };
   let panelStateRecords = 0;
@@ -788,7 +792,8 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
     const guids = guidsOf(graph);
     const diagram = [...graph.objects.values()].find(o => o.className === 'Axure:PanelDiagram');
     const name = strOf(field(diagram?.body ?? {}, 'Name'));
-    const state = { name: name ?? '(未命名状态)', record: record.index };
+    const state = { name: name ?? '(未命名状态)', record: record.index, ...(layout ? { guid:guids[1] } : {}) };
+    if (layout) stateDiagrams[record.index]=diagramOrder(graph, diagram);
     panelStateByRecord.set(record.index, state);
     for (const guid of [guids[1], guids[0]]) if (guid && !panelStates.has(guid)) panelStates.set(guid, state);
     if (!name) problem('unnamed-panel-state', `PanelState 记录 #${record.index} 没有 Axure:PanelDiagram.Name`, { record: record.index });
@@ -848,6 +853,7 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
         x: geo.x, y: geo.y, w: geo.w, h: geo.h,
         ...textBoxLimit(object),
         ...(vec ? vec : {}),
+        ...(layout ? { nativeLayout:layout.forWidget(graph,object) } : {}),
         ...(panel ? { panel } : {}),
         container: containerPath,
         record: graphRecords.get(graph) ?? null,
@@ -959,6 +965,7 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
         text: textOf(field(object.body, 'RichTextBlock') ?? field(object.body, 'TextBlock')),
         ...textBoxLimit(object),
         ...(vec ? vec : {}),
+        ...(layout ? { nativeLayout:layout.forWidget(graph,object) } : {}),
       };
       const panel = describePanel(graph, object, guidIndex => {
         problem('unresolved-panel-state', `页面「${page.name}」面板「${widget.name}」的状态 ${guidIndex} 解析不到 PanelState 记录`, { page: page.name, widget: widget.name, guidIndex });
@@ -978,6 +985,7 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
     pageSummaries.push({
       name: page.name, folder: page.folder, record: record.index,
       interactions: pageInteractions,
+      ...(layout ? { guid:guids[1], diagramObjects:diagramOrder(graph,pageObject) } : {}),
       widgets,
       counts: {
         widgets: widgets.length,
@@ -1033,6 +1041,7 @@ export function readRp(file, { full = false, path = null, includeMasterWidgets =
       masterFolders: masterMap.folders
     },
     globalVariables,
+    ...(layout ? { nativeLayout:{ stateDiagrams, assets:layout.assets } } : {}),
     containedWidgets,
     duplicates,
     pages: pageSummaries,
@@ -1148,6 +1157,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error('  --include-master-widgets  附共享母版定义中的元件及容器交互');
     process.exit(1);
   }
-  const rp = readRp(readFileSync(target), { full: flags.has('--full'), path: target, includeMasterWidgets: flags.has('--include-master-widgets') });
+  const rp = readRp(readFileSync(target), { full: flags.has('--full'), path: target, includeMasterWidgets: flags.has('--include-master-widgets'), includeLayout: flags.has('--include-layout') });
   console.log(flags.has('--json') ? JSON.stringify(rp, null, 2) : formatRpSummary(rp, { full: flags.has('--full') }));
 }

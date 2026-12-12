@@ -24,6 +24,17 @@ function readPack(id, root) {
   return { directory, manifest };
 }
 
+// Internal fixture/archival inventory. Never expose this as authoring context.
+export function referenceVersionsFor(ids, root = referencePackRoot) {
+  const versions = Object.create(null);
+  for (const id of new Set(ids)) {
+    if (!id) continue;
+    try { versions[id] = readPack(id, root).manifest.version; }
+    catch { /* Keep historical decisions, but mark a missing/drifted dependency stale. */ }
+  }
+  return versions;
+}
+
 export function listReferencePacks(root = referencePackRoot) {
   if (!existsSync(root)) return [];
   return readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'manifest.json'))).map(entry => {
@@ -52,7 +63,7 @@ export function getReferencePack(id, { pageId = null, includeSource = false, inc
     scenarios: manifest.scenarios.map(item => ({ id: item.id, startPageId: item.startPageId, stepCount: item.steps.length })),
     ...(includeSource ? { pageSource: selectedPage } : {}),
     ...(preview ? { previewPath: member(directory, preview) } : {}),
-    note: '可编辑参考作品，不是固定模板或当前工程内容；设计选择不代表用户认可。' };
+    note: '归档样稿，按确切 ID 显式查阅；不是默认模板，也不是当前工程内容。' };
   if (includeImages && preview) result.mcpImages = [{ mimeType: 'image/png', data: readFileSync(member(directory, preview)).toString('base64') }];
   return result;
 }

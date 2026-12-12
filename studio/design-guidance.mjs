@@ -128,30 +128,35 @@ const guides = [
   },
 ];
 
-const defaults = {
-  mobile: { editorial: 'field-story', task: 'task-instrument', learning: 'recall-focus' },
-  web: { editorial: 'field-story', task: 'data-workspace', learning: 'learning-route' },
+// No task class is better than a confident wrong class. This scaffold
+// describes decisions to make, rather than prescribing a screen.
+const neutralGuide = {
+  id: 'task-first', name: '从任务关系起稿', intents: [], platforms: ['mobile','web'],
+  composition: {
+    protagonist: '用户必须识别、比较或决定的一个事实关系',
+    readingOrder: ['识别对象与当前状态','找到做判断的依据','做动作并看到结果'],
+    direction: '先用目标任务确定起点和证据。对比、顺序、地点、依赖需要不同表示；不要先选主题再填内容。',
+  },
+  states: ['初始态：核心问题可以从实际内容得到答案。','动作后：原有事实与发生的变化一同呈现。'],
 };
+const platforms = new Set(['mobile','web']);
 
 function designError(code, message, details = {}) {
   return Object.assign(new Error(message), { code, ...details });
 }
 
-export function getDesignGuidance({ intent = 'editorial', platform = 'mobile', guideId = null } = {}) {
-  if (!['editorial', 'task', 'learning'].includes(intent)) throw designError('E_DESIGN_INTENT', 'intent 请选择 editorial、task 或 learning');
-  if (!Object.hasOwn(defaults, platform)) throw designError('E_DESIGN_PLATFORM', `不支持设计平台 ${JSON.stringify(platform)}；请选择 mobile 或 web`, { allowedPlatforms: Object.keys(defaults) });
-  const selected = guides.find(guide => guide.id === (guideId ?? defaults[platform][intent]));
-  if (!selected) {
-    const candidates = guides.filter(guide => guide.platforms.includes(platform)).map(guide => guide.id);
-    throw designError('E_DESIGN_GUIDE', `设计配方不存在：${guideId}；${platform} 可选：${candidates.join('、')}`, { candidates });
-  }
+export function getDesignGuidance({ intent = 'unspecified', platform = 'mobile', guideId = null } = {}) {
+  if (!['editorial', 'task', 'learning', 'unspecified'].includes(intent)) throw designError('E_DESIGN_INTENT', 'intent 请选择 editorial、task 或 learning');
+  if (!platforms.has(platform)) throw designError('E_DESIGN_PLATFORM', `不支持设计平台 ${JSON.stringify(platform)}；请选择 mobile 或 web`, { allowedPlatforms: [...platforms] });
+  const selected = guideId ? guides.find(guide => guide.id === guideId) : neutralGuide;
+  if (!selected) throw designError('E_DESIGN_GUIDE', `不认识此归档指导 ID：${guideId}。省略它即可按当前任务设计。`);
   if (!selected.platforms.includes(platform)) throw designError('E_DESIGN_GUIDE_PLATFORM', `配方 ${selected.id} 不适用于 ${platform}；适用平台：${selected.platforms.join('、')}`, { guideId: selected.id, allowedPlatforms: selected.platforms });
   return {
     platform,
     guide: structuredClone(selected),
     provenance: { type: 'authored-guidance', userAccepted: false, note: '原创设计指导，不是固定节点模板或已获用户认可的作品；数值与配方可按真实任务调整。' },
     matchesIntent: selected.intents.includes(intent),
-    availableGuides: guides.filter(guide => guide.platforms.includes(platform)).map(({ id, name, intents }) => ({ id, name, intents: [...intents] })),
+    availableGuides: [],
     brief: {
       task: '一句话写清用户本页要完成的事及主要动作。',
       content: '列出必须保留的文案、数据事实和信息优先级，缺失事实不编造。',

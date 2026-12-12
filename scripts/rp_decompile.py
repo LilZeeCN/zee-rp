@@ -72,7 +72,7 @@ SUPPORTED_NATIVE_WIDGET_TYPES = {
 }
 
 
-def read_rp_json(rp_path_or_dict, include_container_events=False):
+def read_rp_json(rp_path_or_dict, include_container_events=False, include_layout=False):
     """Run rp-read.mjs --json on a binary .rp path or return an already parsed dict."""
     if isinstance(rp_path_or_dict, dict):
         return rp_path_or_dict
@@ -82,7 +82,8 @@ def read_rp_json(rp_path_or_dict, include_container_events=False):
         raise FileNotFoundError(f"Missing or unreadable .rp file: {rp_path}")
     proc = subprocess.run(
         ["node", str(RP_READ_MJS), "--json", rp_path,
-         *(["--include-master-widgets"] if include_container_events else [])],
+         *(["--include-master-widgets"] if include_container_events else []),
+         *(["--include-layout"] if include_layout else [])],
         capture_output=True,
         text=True,
         check=False,

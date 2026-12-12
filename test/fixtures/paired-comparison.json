@@ -1,0 +1,31 @@
+{
+  "language":"rp/1",
+  "target":9,
+  "name":"余晖之后",
+  "domain":"web",
+  "pages":[{
+    "id":"lightSurvey",
+    "name":"暗夜改造评估",
+    "canvas":{"w":1240,"h":820},
+    "composition":{
+      "look":"night",
+      "brand":"余晖之后  /  观测站光照评估",
+      "title":"灯光改造，哪一处最有效？",
+      "blocks":[{"id":"source","role":"note","text":"演示数据。两组读数为同一地点的天空背景亮度；不代表实地监测结果。"}],
+      "comparison":{
+        "id":"sky",
+        "metric":"天空背景亮度",
+        "unit":"相对单位",
+        "baselineLabel":"原照明",
+        "alternativeLabel":"遮光改造后",
+        "prefer":"lower",
+        "rows":[
+          {"id":"deck","label":"观测台","baseline":43,"alternative":18},
+          {"id":"walk","label":"栈道","baseline":35,"alternative":26},
+          {"id":"camp","label":"营地","baseline":21,"alternative":23},
+          {"id":"parking","label":"停车点","baseline":59,"alternative":37}
+        ]
+      }
+    }
+  }]
+}

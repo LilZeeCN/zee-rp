@@ -869,10 +869,12 @@ function findWidgetMatch(observation, symbol, target, { allowHidden = false, row
     const normalized = new Set([...exact].map(labelKey).filter(Boolean));
     return pool.filter(w => widgetKeys(w).some(k => normalized.has(labelKey(k))));
   };
+  const templateScope=observation.engine==='studio-html'&&symbol?.id?.includes('/item/')
+    ? symbol.id.replace('/item/','/template/') : null;
   const candidates = symbol?.officialId && observation.engine !== 'studio-html'
     ? pool.filter(w => w.officialId === symbol.officialId)
     : symbol
-    ? lookupByName([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])])
+    ? lookupByName([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, templateScope, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])])
     : lookupByName([target]);
   if (candidates.some(w => w.rowKey !== undefined)) {
     const rows = candidates.filter(w => w.rowVisible !== false);
@@ -1018,7 +1020,7 @@ async function exportStudioHtmlForVerify({ rpPath, rpHash, sourcePath, baselineP
     if (verifyFileHash(docInput.path) !== watchedHash || (rpPath && verifyFileHash(rpPath) !== rpHash)) {
       throw Object.assign(new Error('离线预览准备期间输入发生变化，请重新验收。'), { code: 'E_CONCURRENT_MODIFICATION' });
     }
-    return { htmlDir, kind: docInput.kind };
+    return { htmlDir, kind: docInput.kind, nativeLayout:doc.sourceMeta?.nativeImport };
   } catch (error) {
     rmSync(tempStageDir, { recursive: true, force: true });
     throw error;
@@ -1200,6 +1202,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
       }
     } catch { /* Recheck in Chrome if prior evidence cannot be used. */ }
   }
+  let importedNativeLayout;
   if (!activeHtmlDir) {
     tempStageDir = mkdtempSync(join(tmpdir(), 'zee-verify-'));
     if (engine === 'studio-html') {
@@ -1207,6 +1210,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
       activeHtmlDir = studioExp.htmlDir;
       studioHtmlExported = true;
       previewInput = studioExp.kind;
+      importedNativeLayout = studioExp.nativeLayout;
       activeEngine = 'studio-html';
     } else {
       const exportedHtml = join(tempStageDir, 'html');
@@ -1252,6 +1256,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
         activeHtmlDir = studioExp.htmlDir;
         studioHtmlExported = true;
         previewInput = studioExp.kind;
+        importedNativeLayout = studioExp.nativeLayout;
         activeEngine = 'studio-html';
       }
     }
@@ -1303,6 +1308,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
     frame: frameMode,
     evidence: activeEngine === 'official' ? 'axure-official-html-cdp' : 'studio-html-cdp',
     ...(activeEngine === 'studio-html' ? { previewInput: previewInput ?? 'provided-html' } : {}),
+    ...(importedNativeLayout ? { nativeReconstruction: { status:importedNativeLayout.status,
+      issueCount:importedNativeLayout.issueCount, issues:importedNativeLayout.issues.slice(0,12) } } : {}),
     ...(previewInput === 'current-rp-import' ? { previewLimitations: [
       '离线 HTML 来自当前 .rp 的解析。部分原生控件、图像或行为可能无法还原；不是 Axure 官方预览或视觉等价证明。',
     ] } : {}),

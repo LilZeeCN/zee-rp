@@ -247,7 +247,12 @@ export function parseSvgPathD(dString) {
 
   let i = 0;
   const hasNum = () => i < tokens.length && !/^[a-zA-Z]$/.test(tokens[i]);
-  const nextNum = () => Number(tokens[i++]);
+  const nextNum = () => {
+    if (!hasNum()) throw vectorError('E_VECTOR_PATH_SYNTAX','SVG path 参数不足');
+    const n=Number(tokens[i++]);
+    if (!Number.isFinite(n)) throw vectorError('E_VECTOR_PATH_SYNTAX','SVG path 参数不为有限数字');
+    return n;
+  };
   // SVG arc flags may be written without separators ("a5 5 0 117 0" == flags 1,1);
   // split multi-digit all-boolean tokens one character at a time.
   const nextFlag = () => {
@@ -270,7 +275,7 @@ export function parseSvgPathD(dString) {
     let cmd = tokens[i];
     if (/^[a-zA-Z]$/.test(cmd)) {
       i++;
-    } else if (prevCmd) {
+    } else if (prevCmd && prevCmd.toUpperCase()!=='Z') {
       cmd = prevCmd === 'M' ? 'L' : prevCmd === 'm' ? 'l' : prevCmd;
     } else {
       throw vectorError('E_VECTOR_PATH_SYNTAX', `SVG path 语法错误：起始命令前出现数值 "${cmd}"`);
@@ -278,6 +283,7 @@ export function parseSvgPathD(dString) {
 
     const isRel = cmd === cmd.toLowerCase();
     const upper = cmd.toUpperCase();
+    if (upper !== 'Z' && !hasNum()) throw vectorError('E_VECTOR_PATH_SYNTAX','SVG path 参数不足: '+cmd);
 
     if (upper === 'M') {
       let first = true;

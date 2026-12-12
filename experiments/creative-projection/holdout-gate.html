@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh"><meta charset="UTF-8"><title>渠室 17 · 闸门演练</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:#e7dfcd;color:#1b292a}body{font:16px/1.45 "Noto Sans CJK SC",sans-serif}
+main{width:1140px;margin:0 auto;padding:35px 0 30px}
+.mast{display:flex;justify-content:space-between;border-bottom:2px solid #1b292a;padding:0 0 10px}
+.mast strong,.small,.docket{font:700 14px/1.5 "Liberation Mono",monospace;letter-spacing:1px}.mast i{font:600 13px "Noto Sans CJK SC",sans-serif;color:#8f3f27}
+.intro{display:grid;grid-template-columns:748px 312px;gap:40px;align-items:end;padding:26px 0 20px}
+h1{font:700 53px/1.2 "Noto Serif CJK SC",serif;margin:3px 0 0}
+.intro p{margin:0;color:#45534e;font-size:17px;line-height:1.55}
+.layout{display:grid;grid-template-columns:748px 350px;gap:42px;align-items:start}
+.figure{background:#243a3c;padding:18px 14px 13px;color:#fbf2db}.figure p{margin:0 0 5px;font-weight:600;font-size:14px}.figure .notes{display:flex;justify-content:space-between;color:#ebdebc;font-size:13px}
+.figure svg{width:720px;height:338px;display:block}.mid{display:flex;gap:15px;align-items:baseline}
+.aside{border-top:5px solid #a44429;padding:15px 0 0}.aside p{margin:0 0 5px}
+.metric{font:700 67px/1.15 "Liberation Mono",monospace;letter-spacing:-3px;color:#253d3d}.unit{font-weight:700;color:#45534e}
+#gateResult{font-size:20px;font-weight:700;margin:9px 0 19px;color:#8f3f27}
+.aside h2{font-size:16px;margin:0;color:#1b292a}
+.facts{display:grid;grid-template-columns:1fr 1fr;border-block:1px solid #9c9d8f;padding:13px 0;margin:15px 0 20px;font-size:14px}
+button{font:700 15px "Noto Sans CJK SC",sans-serif;border:1px solid #2b403f;display:block;margin-bottom:10px;width:100%;height:48px;cursor:pointer}
+#trial{background:#2b403f;color:#fff3d9}#reset{background:#e7dfcd;color:#2b403f}
+.footer{margin:18px 0 0;border-top:1px solid #9c9d8f;padding-top:11px;font-size:14px;color:#3e5049}
+.hidden{visibility:hidden}
+</style>
+<main>
+  <div class="mast" id="gate-mast" data-rp-native-copy><strong>CANAL / 17</strong><i>值班演练　·　仅模拟</i></div>
+  <header class="intro">
+    <div><div class="docket">SECTION B–B　 /　 INTAKE</div><h1 id="gate-title">放水之前，先看上游。</h1></div>
+    <p>这是 17 号闸门剖面。水面位置和警戒线共用同一标尺；开闸只改变这次演练。</p>
+  </header>
+  <div class="layout">
+    <section class="figure">
+      <p>剖面 B–B　　从上游看向闸门</p>
+      <svg id="section-art" data-rp-native viewBox="0 0 720 338" preserveAspectRatio="none" stroke-linecap="round" stroke-linejoin="round">
+        <title>渠闸剖面示意</title>
+        <path id="left-wall" d="M20 65 H72 V233 Q110 244 196 259 L420 273 L455 260 V315 H20 Z" fill="#667368"/>
+        <path id="right-wall" d="M452 270 L503 245 H580 L675 223 V147 H699 V315 H452 Z" fill="#667368"/>
+        <path id="high-water" d="M74 98 Q207 91 295 98 T436 98 L436 269 L196 254 Q119 245 74 228 Z" fill="#438889"/>
+        <path id="low-water" class="hidden" d="M74 161 Q216 154 315 161 T436 161 L436 269 L196 254 Q119 245 74 228 Z" fill="#438889"/>
+        <path id="level-before-mark" d="M77 98 Q207 91 295 98 T436 98" fill="none" stroke="#ace1d2" stroke-width="4"/>
+        <path id="level-after-mark" class="hidden" d="M77 161 Q216 154 315 161 T436 161" fill="none" stroke="#ace1d2" stroke-width="4"/>
+        <path id="guard-line" d="M88 119 H429" fill="none" stroke="#ffb06b" stroke-width="2"/>
+        <path id="meter" d="M104 77 V222 M104 77 H119 M104 98 H124 M104 119 H119 M104 140 H124 M104 161 H119 M104 182 H124 M104 203 H119 M104 222 H124" fill="none" stroke="#f9eed4" stroke-width="2"/>
+        <path id="pillar" d="M440 48 H489 V72 H474 V253 H449 V72 H440 Z" fill="#ede2c0"/>
+        <path id="gate-down" d="M452 99 H472 V258 H452 Z M457 108 V244 H467 V108 Z" fill="#bd694a" fill-rule="evenodd"/>
+        <path id="gate-up" class="hidden" d="M452 55 H472 V192 H452 Z M457 64 V182 H467 V64 Z" fill="#bd694a" fill-rule="evenodd"/>
+        <path id="outlet" d="M478 264 Q508 252 568 252 T655 230 L655 247 Q620 264 566 268 T478 279 Z" fill="#438889"/>
+        <path id="through-flow" class="hidden" d="M435 229 C475 229 476 249 518 251 S598 248 627 234" fill="none" stroke="#ace1d2" stroke-width="5"/>
+        <path id="floor-line" d="M25 316 H693" fill="none" stroke="#a0a18e" stroke-width="2"/>
+      </svg>
+      <div class="notes" id="gate-legend" data-rp-native-copy><span>浅绿是实时水面　/　橘线是 2.4 m 警戒线</span><span>不是施工图</span></div>
+    </section>
+    <section class="aside">
+      <h2>上游模拟水位</h2>
+      <div class="mid"><div id="level" class="metric">2.7</div><span class="unit">m</span></div>
+      <p id="gateResult">超警戒 0.3 m · 闸门关闭</p>
+      <div class="facts" id="gate-facts" data-rp-native-copy><div>警戒水位<br>2.4 m</div><div>试演目标<br>开度 40%</div></div>
+      <button id="trial" type="button">试演开闸 40%</button>
+      <button id="reset" type="button">返回原态</button>
+    </section>
+  </div>
+  <p class="footer">模拟读数，不接入任何实际控制。切换后请同时核对水位与闸门位置。</p>
+</main>
+<script type="application/json" id="rp-native-contract">
+{"click":{"trial":[{"type":"hide","target":"high-water"},{"type":"hide","target":"level-before-mark"},{"type":"hide","target":"gate-down"},{"type":"show","target":"low-water"},{"type":"show","target":"level-after-mark"},{"type":"show","target":"gate-up"},{"type":"show","target":"through-flow"},{"type":"set-text","target":"level","text":"1.8"},{"type":"set-text","target":"gateResult","text":"低于警戒 0.6 m · 闸门开度 40%"}],"reset":[{"type":"show","target":"high-water"},{"type":"show","target":"level-before-mark"},{"type":"show","target":"gate-down"},{"type":"hide","target":"low-water"},{"type":"hide","target":"level-after-mark"},{"type":"hide","target":"gate-up"},{"type":"hide","target":"through-flow"},{"type":"set-text","target":"level","text":"2.7"},{"type":"set-text","target":"gateResult","text":"超警戒 0.3 m · 闸门关闭"}]}}
+</script>
+<script>
+const script = document.getElementById('rp-native-contract');
+for (const [id, actions] of Object.entries(JSON.parse(script.textContent).click)) {
+  document.getElementById(id).addEventListener('click', () => {
+    for (const a of actions) {
+      const target = document.getElementById(a.target);
+      if (a.type === 'set-text') target.textContent = a.text;
+      else target.style.visibility = a.type === 'show' ? 'visible' : 'hidden';
+    }
+  });
+}
+</script>
+</html>

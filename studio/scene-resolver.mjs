@@ -1810,6 +1810,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         align: n.align || 'start',
         justify: n.justify || 'start',
         textAlign: textLayout(n).textAlign,
+        ...(n.textVerticalAlign ? {textVerticalAlign:n.textVerticalAlign} : {}),
         fill: n._resolvedFill,
         rawFill: n.fill ?? null,
         stroke: n._booleanResult && !n._resolvedStroke && !n._resolvedFill ? n._resolvedColor : n._resolvedStroke,

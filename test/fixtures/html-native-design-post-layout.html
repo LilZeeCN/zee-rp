@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>百针修补铺 · 派工台</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3ebe0;color:#2d2030;font:400 16px "PingFang SC",sans-serif}
+header{position:absolute;left:48px;top:28px;width:984px;height:52px;border-bottom:1px solid #a39896}
+header p{margin:11px 0;line-height:28px;font-weight:600}
+.issue{position:absolute;top:0;right:0;width:180px;text-align:right;letter-spacing:2px}
+aside{position:absolute;left:48px;top:104px;width:345px;height:508px;background:#312338;color:#fff3d8;border-radius:6px}
+small,.sideTitle,.asideBody,.asideFoot{position:absolute;left:30px;margin:0;line-height:1.32}
+small{top:30px;font-size:13px;letter-spacing:3px}.sideTitle{top:70px;font-size:38px;line-height:1.2}
+.asideBody{top:345px;font-size:18px}.asideFoot{top:414px;font-size:15px;color:#dfc7ce}
+svg{position:absolute;left:36px;top:155px;width:270px;height:158px}
+main{position:absolute;left:436px;top:108px;width:596px;height:504px}
+h1,p{margin:0}
+h1{position:absolute;top:16px;font-size:43px;line-height:1.23}
+.intro{position:absolute;top:84px;width:530px;line-height:1.5;color:#635464}
+button{position:absolute;top:136px;height:44px;border:1px solid #824447;border-radius:4px;font:600 16px "PingFang SC",sans-serif}
+#filter{background:#824447;color:#fff;left:0;width:154px}
+#clear{background:#f3ebe0;color:#633437;left:168px;width:125px}
+#status{position:absolute;top:149px;left:322px;width:272px;color:#633437;font:600 15px "PingFang SC",sans-serif}
+#columns{position:absolute;top:217px;left:0;width:588px;height:35px;background:#e6d7cc;border-radius:4px}
+#columns span{position:absolute;top:6px;font-size:14px;line-height:24px;color:#57454d;font-weight:600}
+#columns span:nth-child(1){left:16px}#columns span:nth-child(2){left:294px}#columns span:nth-child(3){left:462px}
+#repairs{position:absolute;top:262px;left:0;width:588px;height:184px;display:flex;flex-direction:column;gap:8px}
+.ticket{display:grid;grid-template-columns:278px 168px 115px;align-items:center;width:588px;height:48px;flex:0 0 auto;padding-left:16px;background:white;border-radius:4px;color:#57454d}
+.ticket span{font-size:15px;line-height:28px}.ticket span:first-child{font-size:17px;font-weight:600;color:#2d2030}
+#foot{position:absolute;top:475px;left:0;color:#675966;font-size:14px;line-height:22px}
+</style>
+<header id="head">
+ <p id="brand">百 针 修 补 铺 / HUNDRED STITCHES</p>
+ <p class="issue" id="session">周六场　·　07 / 18</p>
+</header>
+<aside id="repair-guide">
+ <small id="side-index">工作台 / 04</small>
+ <h2 id="side-title" class="sideTitle">先缝能缝的</h2>
+ <svg id="stitch-art" viewBox="0 0 270 158">
+  <path id="fabric" fill="#5d4058" d="M12 28 L95 13 L167 43 L254 37 L254 137 L169 142 L83 116 L12 132 Z"/>
+  <path id="stitch" fill="none" stroke="#edaa75" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M23 81 C57 33 62 129 95 69 S135 130 163 77 S209 126 240 76"/>
+  <path id="needle" fill="none" stroke="#fbecd0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M112 126 L212 38 Q221 30 226 34 Q229 38 219 45 Z"/>
+ </svg>
+ <p id="side-body" class="asideBody">材料到齐才能领件。<br>缺材料的放回待补区。</p>
+ <p id="side-foot" class="asideFoot">交回登记台前，请在衣物与纸签<br>两处都标上修补编号。</p>
+</aside>
+<main id="queue-board">
+ <h1 id="headline">今晚的修补单</h1>
+ <p id="cue" class="intro">先看哪些已有材料，再按工作内容领件。更换筛选不会改变原始记录。</p>
+ <button id="filter">只看能开工</button>
+ <button id="clear">显示全部</button>
+ <p id="status">全部 · 3 件</p>
+ <div id="columns"><span id="col1">修补项目</span><span id="col2">所需材料</span><span id="col3">领件状态</span></div>
+ <div id="repairs">
+  <div class="ticket" id="ticket-1"><span id="repair-title">帆布包内袋</span><span id="repair-material">粗棉线</span><span id="repair-ready">已到齐</span></div>
+  <div class="ticket" id="ticket-2"><span id="title-2">田径外套拉链</span><span id="material-2">5号拉链</span><span id="state-2">待补货</span></div>
+  <div class="ticket" id="ticket-3"><span id="title-3">围裙口袋开线</span><span id="material-3">黑色麻线</span><span id="state-3">已到齐</span></div>
+ </div>
+ <p id="foot">材料柜和领件绣签：靠窗口那张长桌。</p>
+</main>
+</html>

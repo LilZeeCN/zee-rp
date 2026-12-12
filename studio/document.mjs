@@ -302,9 +302,9 @@ function isInlineRp1Snippet(value) {
 
 function prepareStudioSource(spec) {
   const source = JSON.stringify(spec);
-  const usesSharedExpansion = spec.language === 'rp/1' && spec.schemaVersion === undefined &&
+  const usesSharedExpansion = String(spec.language||'rp/1').toLowerCase() === 'rp/1' && spec.schemaVersion === undefined &&
     (spec.product || spec.rules || spec.transactions || spec.masters || /"(?:data-table|searchable-list)"/.test(source) ||
-      (Array.isArray(spec.pages) && spec.pages.some(page => page?.composition?.visual !== undefined)));
+      (Array.isArray(spec.pages) && spec.pages.some(page => page?.composition !== undefined)));
   if (!usesSharedExpansion) return normalizeSpecShorthand(spec);
   const proc = spawnPythonSync(['-B', '-m', 'rplang.studio_source'], {
     cwd: join(ROOT, 'scripts'), input: source, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
@@ -353,14 +353,14 @@ with open(sys.argv[2], encoding="utf-8") as f:
     const proc = spawnPythonSync(['-B', '-c', `
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from rp_decompile import decompile_rp
-res = decompile_rp(sys.argv[2])
-print(json.dumps(res['spec'], ensure_ascii=False))
-`, join(ROOT, 'scripts'), absPath], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+from rp_studio_import import import_native_layout
+print(json.dumps(import_native_layout(sys.argv[2]), ensure_ascii=False))
+`, join(ROOT, 'scripts'), absPath], { encoding: 'utf8', maxBuffer: 72 * 1024 * 1024 });
     if (proc.status !== 0) {
       throw Object.assign(new Error(`Failed to decompile .rp into Studio: ${proc.stderr || proc.stdout || proc.error?.message}`), { code: 'E_RP_DECOMPILE' });
     }
-    return { spec: normalizeSpecShorthand(JSON.parse(proc.stdout)), baseDir, sourcePath: absPath };
+    const { spec, assets, report } = JSON.parse(proc.stdout);
+    return { spec: normalizeSpecShorthand(spec), embeddedNativeAssets: assets, nativeImport: report, baseDir, sourcePath: absPath };
   }
   const text = readFileSync(absPath, 'utf8');
   return { spec: prepareStudioSource(JSON.parse(text)), baseDir, sourcePath: absPath };
@@ -657,7 +657,8 @@ export function importCompatibility(doc) {
     scan(page.root, page.id);
   }
   for (const [id, component] of Object.entries(doc.components || {})) scan(component.root, `component:${id}`);
-  return { fullySupportedCount, preservedAsNativePassThrough };
+  const nativeLayout = doc.sourceMeta?.nativeImport;
+  return { fullySupportedCount, preservedAsNativePassThrough, ...(nativeLayout ? { nativeLayout: { ...nativeLayout, issues:nativeLayout.issues.slice(0,24) } } : {}) };
 }
 
 function collectRawWidgetIds(node, out = new Set()) {
@@ -803,6 +804,16 @@ export function importToStudioDocument(sourcePathOrObject, { projectDir = null, 
   function handleAssetNode(node) {
     const src = String(node.src || '');
     if (!src) return;
+    if (parsed.embeddedNativeAssets && Object.hasOwn(parsed.embeddedNativeAssets, src)) {
+      const bytes = Buffer.from(parsed.embeddedNativeAssets[src], 'base64');
+      const digest = sha256(bytes);
+      const dims = readImageDimensions(bytes);
+      const relName = storeStudioImage(src, bytes, digest, assetsManifest, projectDir);
+      node.src = relName;
+      assetsManifest[relName] = { relativePath:relName, originalSrc:src, sha256:digest, bytes:bytes.length,
+        ...dims, embeddedInOriginal: true, missing:!projectDir };
+      return;
+    }
     let absCandidate = isAbsolute(src) ? src : resolve(resolvedBaseDir, src);
     if (!existsSync(absCandidate) && !isAbsolute(src)) {
       const altCandidate = resolve(resolvedBaseDir, '..', src);
@@ -955,6 +966,9 @@ export function importToStudioDocument(sourcePathOrObject, { projectDir = null, 
     sourceMeta: {
       originalSourcePath: parsed.sourcePath,
       importedAt: new Date().toISOString(),
+      ...(parsed.nativeImport ? { nativeImport: parsed.nativeImport } : {}),
+      ...(raw.authoringRoute==='html-native-design'?{authoringRoute:raw.authoringRoute,
+        ...(raw.designLineage?{designLineage:structuredClone(raw.designLineage)}:{})} : {}),
     },
   };
 

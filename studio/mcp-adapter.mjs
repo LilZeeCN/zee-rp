@@ -1,12 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { assertNotProtected, assertWritable, resolveWorkDir } from '../scripts/engine.mjs';
 import { importHtmlToRp1Spec, isHtmlInput } from '../scripts/html-import.mjs';
+import { describeNativeHtmlDesign, freezeNativeDesign, isDesignFreeze, projectNativeDesign, saveDesignProvenance } from '../scripts/html-native-design.mjs';
+export { generateCreativeDesign } from './creative-delivery.mjs';
 import { exportPrototype, runWorkflow, verifyOfficialPreview, verifyStepItemsSchema } from '../scripts/authoring-workflow.mjs';
 import { INSTANCE_REGISTRY_PATH } from './instance-registry-path.mjs';
 import { studioSourceFingerprint } from './source-fingerprint.mjs';
 import { describeAuthoring, AUTHORING_ENTRY } from './authoring-help.mjs';
 import { StudioOperations } from './operations.mjs';
+import { importToStudioDocument } from './document.mjs';
 
 /** projectDir(绝对路径) -> { kind: 'local', studio } | { kind: 'remote', url } */
 const inProcessServers = new Map();
@@ -379,6 +383,7 @@ export const studioHandlers = {
 
   async studio_describe(args = {}) {
     try {
+      if(args.topic==='html-design')return {ok:true,route:'html-native-design',...describeNativeHtmlDesign(args)};
       const description = describeAuthoring(args);
       if (args.topic !== 'rp1') return description;
       const surfaces = JSON.parse(readFileSync(new URL('../scripts/surface-capabilities.json', import.meta.url), 'utf8'));
@@ -404,6 +409,7 @@ export const studioHandlers = {
     projectDir,
     cwd = null,
     sourcePath = null,
+    design = null,
     rp1 = null,
     name = 'Studio Project',
     domain = 'mobile',
@@ -419,8 +425,8 @@ export const studioHandlers = {
     if (!projectDir) {
       throw Object.assign(new Error('projectDir 参数必填'), { code: 'E_PROJECT_DIR_REQUIRED' });
     }
-    if (rp1 !== null && sourcePath !== null) {
-      throw Object.assign(new Error('studio_open_project 中 rp1 与 sourcePath 必须二选一'), { code: 'E_RP1_INPUT' });
+    if ([design,rp1,sourcePath].filter(v=>v!==null).length>1) {
+      throw Object.assign(new Error('studio_open_project 中 design、rp1 与 sourcePath 只能选一种'), { code: 'E_RP1_INPUT' });
     }
     if (port !== null && port !== 0 && (port < 1024 || port > 65535)) {
       throw Object.assign(new Error('port 需为 0（由系统分配空闲端口）或 1024–65535'), { code: 'E_INVALID_PORT', requestedPort: port });
@@ -431,7 +437,33 @@ export const studioHandlers = {
     assertWritable(join(absDir, 'document.json'));
     let htmlImportSummary = null;
     let resolvedSourcePath = null;
-    if (typeof sourcePath === 'string' && isHtmlInput(sourcePath)) {
+    let designProjection=null;
+    if (design!==null) {
+      const canInitialize=()=>!inProcessServers.has(absDir) && (!existsSync(absDir)||readdirSync(absDir).length===0);
+      const occupied=()=>Object.assign(Error('设计只能在一个新 Studio 目录初始化，既有工程未改动。'),{code:'E_DESIGN_REPLACE'});
+      if (!canInitialize()) throw occupied();
+      if(isDesignFreeze(design)){
+        const frozen=await freezeNativeDesign(design,{cwd:workDir,draftPrefix:absDir});
+        return {...frozen,next:{...frozen.next,build:{tool:'studio_open_project',
+          arguments:{projectDir:absDir,design:{draft:frozen.draft,mapping:{}}}}}};
+      }
+      mkdirSync(dirname(absDir),{recursive:true});
+      const staged=mkdtempSync(join(dirname(absDir),'.zee-studio-design-'));
+      try {
+        const projected=await projectNativeDesign(design,{cwd:workDir,assetsDir:join(staged,'assets'),
+          ...(name!=='Studio Project'?{name}:{})});
+        const doc=importToStudioDocument(projected.spec,{projectDir:staged,baseDir:staged,documentId:'design-'+randomUUID()});
+        writeFileSync(join(staged,'.initial-design.spec.json'),JSON.stringify(doc,null,2)+'\n',{flag:'wx'});
+        saveDesignProvenance(staged,projected.provenance);
+        designProjection=projected.report;
+        if (!canInitialize())throw occupied();
+        if (existsSync(absDir))rmdirSync(absDir);
+        renameSync(staged,absDir);
+      } finally {
+        rmSync(staged,{force:true,recursive:true});
+      }
+      resolvedSourcePath=join(absDir,'.initial-design.spec.json');
+    } else if (typeof sourcePath === 'string' && isHtmlInput(sourcePath)) {
       const trimmed = sourcePath.trim();
       const htmlTarget = /^(?:https?|file):\/\//i.test(trimmed)
         ? trimmed
@@ -484,6 +516,7 @@ export const studioHandlers = {
         ...extra,
         ...(body.importCompatibility ? { importCompatibility: body.importCompatibility } : {}),
         ...(htmlImportSummary ? { htmlImport: htmlImportSummary } : {}),
+        ...(designProjection ? { designProjection } : {}),
         openInstances: instanceSummary(),
       };
     };
@@ -790,7 +823,12 @@ export const studioHandlers = {
 
   // ---- 阶段上下文(创作主入口) ----
   async studio_stage(args = {}) {
-    return callServerJson(await resolveServerUrl(args), '/api/design/context', 'POST', args, { readOnly: true });
+    const { pageId, ...params } = args;
+    // Legacy pageId is only an alias for an explicit target. Neither it nor
+    // an omitted stage can fall through to an archived editorial payload.
+    const target = params.target ?? (pageId ? {pageId} : undefined);
+    return callServerJson(await resolveServerUrl(args), '/api/design/context', 'POST',
+      { stage: 'planning', ...params, ...(target ? {target} : {}) }, { readOnly: true });
   },
 
   // ---- 设计质量:度量/像素对比/锚点/内容脚手架/修复计划/探索/看图评审 一处管理 ----
@@ -835,7 +873,8 @@ export const studioHandlers = {
       });
     }
     if (action === 'explore') {
-      const wantStatesOnly = !args.candidates && Array.isArray(args.states) && args.states.length > 0;
+      const wantStatesOnly = !args.candidates && Array.isArray(args.states) && args.states.length > 0
+      && (args.exploreMode==='states' || args.exploreMode===undefined && !args.states.some(s=>s.relations?.length));
       let resolvedBaseRev = args.baseRevision;
       if (wantStatesOnly && resolvedBaseRev === undefined) {
         const ctx = await callServerJson(baseUrl, '/api/context', 'GET', null, { readOnly: true });
@@ -845,11 +884,12 @@ export const studioHandlers = {
         ? { candidates: args.candidates, baseRevision: args.baseRevision, states: args.states || [], preserve: args.preserve || {} }
         : wantStatesOnly
           ? { candidates: [{ id: 'current', label: '当前设计多态预演', commands: [] }], baseRevision: resolvedBaseRev, states: args.states, preserve: args.preserve || {} }
-          : {};
+          : { ...(args.baseRevision!==undefined?{baseRevision:args.baseRevision}:{}), states:args.states||[],preserve:args.preserve||{} };
       return callServerJson(baseUrl, '/api/design/explore', 'POST', {
         pageId: args.pageId || null,
         axes: args.axes || null,
         limit: args.limit || null,
+        ...(args.exploreMode?{exploreMode:args.exploreMode}:{}),
         ...candidatesPayload,
         ...(args.async !== undefined ? { async: args.async, requestKey: args.requestKey, baseRevision: resolvedBaseRev } : {}),
       });
@@ -1060,7 +1100,7 @@ export const studioHandlers = {
   async studio_design_content_plan(args = {}) { return studioHandlers.studio_design({ ...args, action: 'content_plan' }); },
   async studio_design_fix_plan(args = {}) { return studioHandlers.studio_design({ ...args, action: 'fix_plan' }); },
   async studio_design_anchors(args = {}) { return studioHandlers.studio_design({ ...args, action: 'anchors', anchorAction: args.action || 'list', action: 'anchors' }); },
-  async studio_design_explore(args = {}) { return studioHandlers.studio_design({ ...args, action: 'explore' }); },
+  async studio_design_explore(args = {}) { return studioHandlers.studio_design({ exploreMode:'parameters', ...args, action: 'explore' }); },
   async studio_review_design(args = {}) { return studioHandlers.studio_design({ ...args, action: 'review' }); },
   async studio_run_scenario(args = {}) { return studioHandlers.studio_scenario(args); },
   async studio_run_acceptance_scenarios(args = {}) { return studioHandlers.studio_scenario({ ...args, acceptance: true }); },

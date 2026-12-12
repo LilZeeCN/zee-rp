@@ -37,7 +37,7 @@ async function main() {
         '  query       按语义查询画布节点 (--port <port> | --project <dir> [--input <request.json>])',
         '  apply       执行结构化画布编辑命令 (--port <port> | --project <dir> --input <request.json>)',
         '  describe    按需发现AI/RP1创作接口 (--topic workflow|rp1|command|node|design|craft [--name label --fields text,fontSize --surface canvas --operation edit])',
-        '  design-context  读取设计参考 (--port <port> [--intent editorial|task|learning] [--page home])',
+        '  design-context  读取任务与画布上下文 (--port <port> [--stage planning] [--page home])',
         '  prepare-media   按 JSON 配方生成素材 (--port <port> --input <request.json>)',
         '  review          截图或提交看图意见 (--port <port> --input <request.json>)',
         '  screenshot  按版本截取画板或节点 PNG (--port <port> [--revision <n>] [--page <id>] [--node <id>] [--out <file.png>])',
@@ -108,8 +108,18 @@ async function main() {
       if (args.key || args.idempotencyKey) input.idempotencyKey = args.key || args.idempotencyKey;
       if (args.previewHash) input.previewHash = args.previewHash;
     }
+    if (sub === 'design-context') {
+      input.stage = args.stage || input.stage || 'planning';
+      if (args.intent) input.intent = args.intent;
+      if (args.reference) input.referencePackId = args.reference;
+      if (args['reference-page']) input.referencePageId = args['reference-page'];
+      if (args.page || input.pageId) {
+        input.target = { ...(input.target || {}), pageId: args.page || input.pageId };
+        delete input.pageId;
+      }
+    }
     const result = await studioHandlers[handler]({ ...input, url: args.url, port: args.port ? Number(args.port) : undefined,
-      projectDir: args.project, ...(sub === 'design-context' ? { intent: args.intent || input.intent || 'editorial', ...(args.stage ? {stage:args.stage} : {}), ...(!args.stage && !input.stage ? {pageId:args.page || input.pageId || 'home'} : args.page ? {referencePageId:args.page} : {}), includeImages: false } : {}) });
+      projectDir: args.project });
     const { mcpImages, ...textResult } = result;
     console.log(JSON.stringify(textResult, null, 2));
     return;

@@ -450,7 +450,7 @@ const LIB_SCRIPTS = [
       },
       {
         "name": "jobs",
-        "description": "管理当前 MCP 服务的后台异步任务（generate_prototype / revise_prototype 的 async:true 任务与 gui_roundtrip）：action=\"list\" 列出任务；action=\"get\" 读取状态、进度与结果；action=\"cancel\" 取消排队或运行中的任务。",
+        "description": "管理异步生成、修订和 GUI 往返任务。list 列表；get 读取状态、进度及结果；cancel 取消。",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -942,6 +942,11 @@ const LIB_SCRIPTS = [
     "evidence": "channel-a"
   },
   {
+    "script": "rp-layout-read.mjs",
+    "summary": "Studio 原生图层有序读取：几何、MyStyle、文字和验证过签名的内嵌 PNG/JPEG",
+    "evidence": "internal"
+  },
+  {
     "script": "native-scene.mjs",
     "summary": "RP/1 矩形场景直接写入 RP 9 原生编组、形状、文字和内嵌图片，无 GUI 或缓存依赖",
     "evidence": "internal"
@@ -994,6 +999,11 @@ const LIB_SCRIPTS = [
   {
     "script": "py.mjs",
     "summary": "按平台选择 Python 解释器执行脚本的 npm test 包装器",
+    "evidence": "internal"
+  },
+  {
+    "script": "html-native-design.mjs",
+    "summary": "隔离测量原创 HTML/CSS，映射可编辑 SVG、原生槽位、数据和声明式交互",
     "evidence": "internal"
   },
   {

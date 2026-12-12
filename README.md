@@ -42,21 +42,16 @@ Studio 是一块 AI 和人都能编辑的自由画布。让 Agent 搭好第一�
 **RP/1** 把页面、布局、组件、变量和交互写在一起。AI 改动有明确目标，设计也能保留结构、版本和继续迭代的起点。
 
 ```text
-rp/1 target=9 name="下一次相遇" domain=mobile theme=mobile-hifi
-
-page #home name="发现" device=iphone-17-pro
-  phone-shell #shell title="去自然里，遇见飞羽。" gap=16
-    card #bird [fillxhug] title="今天，认识一只翠鸟" body="从水边的一抹蓝绿，开始你的观鸟手记。" actionText="记下这次遇见" goto="notes"
-
-page #notes name="手记" device=iphone-17-pro
-  phone-shell #shell title="我的第一篇手记" gap=16
-    input #note [fillx44] value="今天在水边遇见了它。"
-    button #back [fillx44] "返回发现" goto="home"
+rp/1 target=9 name="原型" domain=web
+page #home
+  button #continue "继续" goto="details"
+page #details
+  label #status "已进入详情"
 ```
 
 从一个页面到完整流程，`revise_prototype` 继续改稿；已有原生修改也能在支持范围内合并回源码。
 
-[RP/1 Schema](references/rp-language.schema.json)　↗　[完整示例](examples/authoring/mobile-cards.rp1)
+[RP/1 Schema](references/rp-language.schema.json)
 
 <br>
 
@@ -70,7 +65,10 @@ page #notes name="手记" device=iphone-17-pro
 | **Axure** | 打开原生 `.rp`，或反编译已有 `.rp` 进 Studio，再 `studio_export(format:"rp1")` 导出源码 |
 | **二进制工程链** | `diff-rp`（GUID 对齐对比）、`repair-rp`（损坏抢救）、`downgrade-rp`（RP11→RP9 降级）、`build-library`（`.rplib` 编译）、[在线工作台](https://lilzeecn.github.io/zee-rp/)（[离线单文件版](tools/rp-inspector/index.html)）、[格式不变量测试](test/rp-format-invariants-check.mjs) 与 `native-check --compile` |
 | **浏览器** | 运行拖拽/滑动/定时切态预览；免装 Axure 即可用 `verify_prototype(engine:"studio-html")` 在 Chromium 验证离线行为 |
+| **原创设计** | [先冻结自由 HTML 构图，再映射为可编辑 Axure](docs/html-native-design.md) 是新设计默认入口；数据、状态按需绑定真原生能力。已有工程保持原生局部编辑。 |
 | **网页 / 截图** | 直接传本地 `.html` 或 `http(s)://` URL 给 `studio_open_project` / `generate_prototype`，一步提取排版与表单进画布 |
+
+单独打开原生 `.rp` 时，Studio 按原生绘制顺序还原支持的控件、分组、坐标、样式以及内嵌 PNG/JPEG。原件不覆盖。复杂矢量、母版、中继器或无法读取的行为会在 `importCompatibility.nativeLayout` 中列出，不能当作无损往返；有原始 RP/1 或 Studio 工程包时优先继续使用源码。
 
 离线验证会报告预览来源。原生文件修改后，使用当前 `.rp` 导入预览，不使用旧源码来证明改稿通过。离线预览不等于 Axure 官方预览，部分图片、原生控件或行为可能无法还原。
 
@@ -139,10 +137,15 @@ npm.cmd ci
 内置合成工程包含 `Heading 1–6`、`Paragraph`、`Form Hint`、`Form Disabled`。在 Axure 的元件样式中即可选用。需要沿用某份工程的样式或 Word 规格文档配置时，通过 `AXURE_BLANK_TEMPLATE_RP9` 或 `AXURE_BLANK_TEMPLATE_RP11` 指定模板。
 
 ```sh
-node scripts/proto.mjs generate --spec examples/authoring/mobile-cards.rp1 --out-dir output/mobile-cards --out-rp output/mobile-cards.rp --backend native
+cat > my-source.rp1 <<'RP1'
+rp/1 target=9 name="First prototype" domain=web
+page #home
+  label #status "Prototype"
+RP1
+node scripts/proto.mjs generate --spec my-source.rp1 --out-dir output/first --out-rp output/first.rp --backend native
 ```
 
-用 Axure RP9 打开 `output/mobile-cards.rp` 继续编辑。
+用 Axure RP9 打开 `output/first.rp` 继续编辑。
 
 ### 发现并复用 Axure 元件库
 
@@ -203,7 +206,15 @@ zee-rp clone-library-widget /path/to/components.rplib /path/to/project.rp /path/
 <details>
 <summary><b>给 Agent 的入口与运行边界</b></summary>
 
-Agent 从 `studio_describe({"topic":"workflow"})` 开始。导入已有 RP/1 可为 `studio_open_project` 指定 `sourcePath`；完整原生生成使用 `generate_prototype`。局部创作和完整编译的支持范围分别记录。
+Agent 从 `studio_describe({"topic":"workflow"})` 开始。把任务原文传给 `studio_stage`。沿用当前画板的平台；“学习”“工具”等类别也不自动分配构图、配色或案例。新工程的 `domain` 决定画板大小。
+
+同一流式容器内，可给区块标记 `role`：`context`、`primary-fact`、`visual-evidence`、`primary-action`、`supporting`。写入后，`studio_design(action:"explore")` 可比较先看结论、先看证据或并列证据等真正不同的阅读结构；内容、动作和 ID 仍可编辑。如果没有可安全移动的区块，会明确报告。只调字号、颜色和间距请用 `exploreMode:"parameters"`。
+
+有交互时，传 `exploreMode:"structure"` 和 `states`，同时检查初始态和真实操作后的状态。每个状态可以用 `relations` 断言可见元件的重叠、间距或起点差，单位 CSS 像素。例如 `{"a":"trackA","b":"trackB","measure":"overlap-x","min":56,"max":56}`。工具会展示候选和失败原因，不用结构分代替用户的设计判断。
+
+导入已有 RP/1 可为 `studio_open_project` 指定 `sourcePath`；完整原生生成使用 `generate_prototype`。同步完整生成默认附编译预览（可用 `includeImage:false` 关闭），仍不等同于 Axure 官方图或审美验收。简单 `composition` 可沿用项目主题，显式 `look` 优先；重复主题图会标记。
+
+同一单位下比较两次测量时，可在 `pages[].composition.comparison` 写一份数据（2–8 组、指定越大或越小更好，也可不判断好坏）。`generate_prototype` 会生成共用零点的成对实测图和零轴两侧的正负差值图；柱、标签和面板切换在原生 .rp 中分别可编辑。数据改了请重新编译，单独拖动 Axure 柱子不会改写另一视图。[输入结构](scripts/rplang/comparison-contract.json)
 
 原生生成当前以 RP9 为目标，RP9 / RP11 文件工具按版本处理。宿主证据主要来自 macOS + Axure RP9；部分效果采用嵌入位图，字体和预览可能受宿主影响。任意小数缩放清晰度、单画板海量节点仍有边界。
 

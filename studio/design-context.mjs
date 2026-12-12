@@ -24,10 +24,13 @@ export function verifyBenchmarkFiles(root = benchmarkRoot) {
   }
 }
 
-function getLegacyDesignContext({ intent = 'editorial', pageId = 'home', includeImages = true, platform = 'mobile', guideId = null } = {}) {
-  if (!['editorial', 'task', 'learning'].includes(intent)) throw Object.assign(new Error('intent 请选择 editorial、task 或 learning'), { code: 'E_DESIGN_INTENT' });
+function getLegacyDesignContext({ intent = 'unspecified', pageId = 'home', includeImages = false, platform = 'mobile', guideId = null, benchmarkId = null } = {}) {
+  if (!['editorial', 'task', 'learning', 'unspecified'].includes(intent)) throw Object.assign(new Error('intent 请选择 editorial、task 或 learning'), { code: 'E_DESIGN_INTENT' });
   const designGuidance = getDesignGuidance({ intent, platform, guideId });
-  const suitable = intent === 'editorial';
+  if (benchmarkId !== null && benchmarkId !== 'qiyu-field-notes-v1') {
+    throw Object.assign(new Error('不认识此归档标杆 ID。'), { code: 'E_REFERENCE_PACK' });
+  }
+  const suitable = benchmarkId === 'qiyu-field-notes-v1';
   if (suitable && !['home', 'species', 'record', 'saved'].includes(pageId)) throw Object.assign(new Error(`标杆页面不存在：${pageId}`), { code: 'E_REFERENCE_PAGE' });
   const page = pageId;
   const metadata = suitable ? JSON.parse(readFileSync(join(benchmarkRoot, 'benchmark.json'), 'utf8')) : null;
@@ -37,9 +40,8 @@ function getLegacyDesignContext({ intent = 'editorial', pageId = 'home', include
     reference: suitable ? { ...metadata, root: benchmarkRoot, sourcePath: join(benchmarkRoot, 'source.json'),
       mediaRecipes: join(benchmarkRoot, 'media-recipes.json'), selectedPage: page,
       pageSource: JSON.parse(readFileSync(join(benchmarkRoot, 'source.json'))).pages.find(p => p.id === page) } : null,
-    guidance: suitable ? '学习摄影叙事与状态组织，不直接复制色板、构图或固定坐标。'
-      : intent === 'task' ? '当前没有已获用户认可的工具型标杆；designGuidance 提供原创任务配方，先保证信息、状态与操作，再选择视觉方向。'
-        : '当前没有已获用户认可的学习型标杆；designGuidance 提供原创学习配方，优先回忆、阅读、反馈与进度，再探索不同视觉语言。',
+    guidance: suitable ? '调用者明确点名查阅旧例；不是任务分类或默认设计方向。'
+      : '按当前事实与关系确定画面。任务分类不指定构图、字体或色板。',
     authoring: {
       events: { canonical: { on: { click: [{ type: 'show', target: 'answer' }] } }, aliases: ['onClick'], note: '隐藏容器默认隐藏后代；显示容器恢复各后代自己的显隐。' },
       scenario: { steps: [{ expect: { visible: { answer: false } } }, { action: 'click', target: 'reveal', expect: { visible: { answer: true } } }],
@@ -48,7 +50,7 @@ function getLegacyDesignContext({ intent = 'editorial', pageId = 'home', include
         example: { type: 'addNode', parentId: '页面根节点 ID', node: { id: 'region', type: 'box', layout: 'column', w: 340, h: 'hug', gap: 16, children: [{ id: 'heading', type: 'label', text: '具体内容', w: 'fill', h: 'hug' }] } } },
       iteration: '先检查真实初始态与交互态，再比较候选；原生结构成功不等于浏览器业务通过。',
     },
-    workflow: ['明确任务和内容', '选择参考及设计理由', '准备媒体', '原子命令自由构图', '查看版本截图', '记录问题并改稿', '验证业务与原生输出'],
+    workflow: ['明确任务和内容', '确定构图及设计理由', '准备媒体', '原子命令自由构图', '查看版本截图', '记录问题并改稿', '验证业务与原生输出'],
     ...(suitable && includeImages ? { mcpImages: [{ mimeType: 'image/png', data: readFileSync(join(benchmarkRoot, 'previews', `${page}.png`)).toString('base64') }] } : {}),
   };
 }

@@ -36,9 +36,15 @@ jobs:
         timeout-minutes: 10
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - run: npm run test:studio-native-import && npm run test:studio-default-design
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - run: npm run test:studio-parity
       - run: python -B test/rp1-source-contract-check.py
       - run: npm run test:mcp-generate
+      - run: npm run test:html-native-design
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - run: npm run test:native-edit-workflow
       - run: npm run test:project-tabs
       - run: npm run test:layers

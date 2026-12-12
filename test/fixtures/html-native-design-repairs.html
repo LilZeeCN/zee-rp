@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>百针修补铺 · 派工台</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3ebe0;color:#2d2030;font:400 16px "PingFang SC",sans-serif}
+header{position:absolute;left:48px;top:28px;width:984px;height:52px;border-bottom:1px solid #a39896}
+header p{margin:11px 0;line-height:28px;font-weight:600}
+.issue{position:absolute;top:0;right:0;width:180px;text-align:right;letter-spacing:2px}
+aside{position:absolute;left:48px;top:104px;width:345px;height:508px;background:#312338;color:#fff3d8;border-radius:6px}
+small,.sideTitle,.asideBody,.asideFoot{position:absolute;left:30px;margin:0;line-height:1.32}
+small{top:30px;font-size:13px;letter-spacing:3px}.sideTitle{top:70px;font-size:38px;line-height:1.2}
+.asideBody{top:345px;font-size:18px}.asideFoot{top:414px;font-size:15px;color:#dfc7ce}
+svg{position:absolute;left:36px;top:155px;width:270px;height:158px}
+main{position:absolute;left:436px;top:108px;width:596px;height:504px}
+h1,p{margin:0}
+h1{position:absolute;top:16px;font-size:43px;line-height:1.23}
+.intro{position:absolute;top:84px;width:530px;line-height:1.5;color:#635464}
+button{position:absolute;top:136px;height:44px;border:1px solid #824447;border-radius:4px;font:600 16px "PingFang SC",sans-serif}
+#filter{background:#824447;color:#fff;left:0;width:154px}
+#clear{background:#f3ebe0;color:#633437;left:168px;width:125px}
+#status{position:absolute;top:149px;left:322px;width:272px;color:#633437;font:600 15px "PingFang SC",sans-serif}
+#columns{position:absolute;top:217px;left:0;width:588px;height:35px;background:#e6d7cc;border-radius:4px}
+#columns span{position:absolute;top:6px;font-size:14px;line-height:24px;color:#57454d;font-weight:600}
+#columns span:nth-child(1){left:16px}#columns span:nth-child(2){left:294px}#columns span:nth-child(3){left:462px}
+#repairs{position:absolute;top:262px;left:0;width:588px;height:184px}
+#foot{position:absolute;top:475px;left:0;color:#675966;font-size:14px;line-height:22px}
+</style>
+<header id="head" data-rp-name="修补铺登记栏">
+ <p id="brand">百 针 修 补 铺 / HUNDRED STITCHES</p>
+ <p class="issue" id="session">周六场　·　07 / 18</p>
+</header>
+<aside id="repair-guide" data-rp-name="本轮派工说明">
+ <small id="side-index">工作台 / 04</small>
+ <h2 id="side-title" class="sideTitle">先缝能缝的</h2>
+ <svg id="stitch-art" data-rp-name="针脚说明图" data-rp-native viewBox="0 0 270 158" preserveAspectRatio="none">
+  <path id="fabric" data-rp-name="两片待缝织物" fill="#5d4058" d="M12 28 L95 13 L167 43 L254 37 L254 137 L169 142 L83 116 L12 132 Z"/>
+  <path id="stitch" data-rp-name="可编辑主针脚" fill="none" stroke="#edaa75" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M23 81 C57 33 62 129 95 69 S135 130 163 77 S209 126 240 76"/>
+  <path id="needle" data-rp-name="针线走向" fill="none" stroke="#fbecd0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M112 126 L212 38 Q221 30 226 34 Q229 38 219 45 Z"/>
+ </svg>
+ <p id="side-body" class="asideBody">材料到齐才能领件。<br>缺材料的放回待补区。</p>
+ <p id="side-foot" class="asideFoot">交回登记台前，请在衣物与纸签<br>两处都标上修补编号。</p>
+</aside>
+<main id="queue-board" data-rp-name="修补派工队列">
+ <h1 id="headline" data-rp-name="队列标题">今晚的修补单</h1>
+ <p id="cue" class="intro">先看哪些已有材料，再按工作内容领件。更换筛选不会改变原始记录。</p>
+ <button id="filter" data-rp-name="只看材料到齐按钮">只看能开工</button>
+ <button id="clear" data-rp-name="恢复全部按钮">显示全部</button>
+ <p id="status" data-rp-name="筛选状态标签">全部 · 3 件</p>
+ <div id="columns" data-rp-name="中继器列说明"><span id="col1">修补项目</span><span id="col2">所需材料</span><span id="col3">领件状态</span></div>
+ <div id="repairs" data-rp-slot data-rp-name="真实修补单数据中继器"></div>
+ <p id="foot">材料柜和领件绣签：靠窗口那张长桌。</p>
+</main>
+<script type="application/json" id="rp-native-contract">{
+  "slots":{"repairs":{
+    "id":"repairs","type":"repeater","dataset":"tickets","key":"id","rowHeight":48,"rowGap":8,
+    "template":{"id":"repair-row","name":"可编辑修补单行","type":"box","layout":"stack","w":588,"h":48,"fill":"#ffffff","radius":4,
+      "children":[
+        {"id":"repair-title","name":"修补项目","type":"label","x":16,"y":10,"w":260,"h":28,"fontSize":17,"fontWeight":600,"color":"#2d2030","text":{"item":"title"}},
+        {"id":"repair-material","name":"所需材料","type":"label","x":294,"y":10,"w":151,"h":28,"fontSize":15,"color":"#57454d","text":{"item":"material"}},
+        {"id":"repair-ready","name":"领件状态","type":"label","x":462,"y":10,"w":115,"h":28,"fontSize":15,"color":"#52373f","text":{"item":"state"}}
+      ]}
+  }},
+  "on":{"filter":{"click":{"cases":[
+    {"label":"尚未筛选：只留可开工","when":{"op":"==","left":{"variable":"filterMode"},"right":"all"},
+      "actions":[
+        {"type":"data-filter","target":{"ref":"repairs"},"name":"ready","where":{"op":"==","left":{"item":"state"},"right":"已到齐"}},
+        {"type":"set-variable","variable":"filterMode","value":"ready"},
+        {"type":"set-text","target":"status","text":"可开工 · 2 件"}]},
+    {"label":"已在可开工视图：保留筛选","else":true,
+      "actions":[{"type":"set-text","target":"status","text":"可开工 · 2 件"}]}
+  ]}}},
+  "click":{"clear":[
+    {"type":"data-clear-filter","target":{"ref":"repairs"},"name":"ready"},
+    {"type":"set-variable","variable":"filterMode","value":"all"},
+    {"type":"set-text","target":"status","text":"全部 · 3 件"}
+  ]}
+}</script>
+</html>

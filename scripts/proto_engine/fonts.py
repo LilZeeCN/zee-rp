@@ -7,6 +7,7 @@ import hashlib
 from functools import lru_cache
 import math
 import os
+import sys
 import re
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
@@ -20,6 +21,12 @@ FONT_PATHS = (
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
     ]
+    + ([r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\arial.ttf"] if sys.platform == "win32" else [])
+    + [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
 )
 _FONT_CACHE = {}
 FALLBACK_FONT_PATHS = [
@@ -31,6 +38,8 @@ FALLBACK_FONT_PATHS = [
     "/System/Library/Fonts/STHeiti Medium.ttc",
     "/System/Library/Fonts/Hiragino Sans GB.ttc",
     "/System/Library/Fonts/Helvetica.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
 _FALLBACK_FONT_CACHE = {}
 _NOTDEF_SIG_CACHE = {}
@@ -55,6 +64,12 @@ def load_font(size_px, weight=400):
             try:
                 if fp.endswith("PingFang.ttc"):
                     idx = 11 if w_int >= 600 else (7 if w_int >= 500 else 3)
+                elif fp.endswith("NotoSansCJK-Regular.ttc"):
+                    bold_path = fp.replace("Regular.ttc", "Bold.ttc")
+                    f = ImageFont.truetype(bold_path if w_int >= 600 and os.path.isfile(bold_path) else fp,
+                                          size_px, index=2)
+                    _FONT_CACHE[key] = f
+                    return f
                 else:
                     idx = 0
                 f = ImageFont.truetype(fp, size_px, index=idx)
@@ -67,7 +82,10 @@ def load_font(size_px, weight=400):
                     return f
                 except Exception:
                     pass
-    f = ImageFont.load_default()
+    try:
+        f = ImageFont.load_default(size=size_px)
+    except TypeError:
+        f = ImageFont.load_default()
     _FONT_CACHE[key] = f
     return f
 
@@ -111,9 +129,11 @@ def is_glyph_renderable_in_pingfang(ch):
     f = load_font(14, 400)
     try:
         bb = f.getbbox(ch)
-        ok = (bb[3] - bb[1]) > 0 and (bb[2] - bb[0]) > 0
+        raw = _glyph_bitmap_sig(f, ch)
+        notdef = _glyph_bitmap_sig(f, "\u0378")
+        ok = (bb[3] - bb[1]) > 0 and (bb[2] - bb[0]) > 0 and raw is not None and raw != notdef
     except Exception:
-        ok = True
+        ok = False
     _GLYPH_PINGFANG_CACHE[ch] = ok
     return ok
 

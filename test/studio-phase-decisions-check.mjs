@@ -125,7 +125,7 @@ test('fresh MCP needs only open/context/apply and restores recorded design choic
   const client=new Client({name:'stage-public-caller',version:'1'}),transport=new StdioClientTransport({command:process.execPath,args:[join(root,'bin/mcp.mjs')],stderr:'pipe'});
   const call=async(name,args)=>{const r=await client.callTool({name,arguments:args});return r.structuredContent||JSON.parse(r.content.find(c=>c.type==='text').text)};
   try{await client.connect(transport);const opened=await call('studio_open_project',{projectDir:dir,port:4518});assert(opened.ok,JSON.stringify(opened));
-    const ctx=await call('studio_stage',{projectDir:dir,stage:'skeleton',intent:'learning',platform:'mobile',target:{pageId:'home'},brief:'Recall before revealing the meaning'});assert(ctx.ready);assert.equal(ctx.referencePack.id,'deep-recall-mobile');
+    const ctx=await call('studio_stage',{projectDir:dir,stage:'skeleton',intent:'learning',platform:'mobile',target:{pageId:'home'},brief:'Recall before revealing the meaning'});assert(ctx.ready);assert.equal(ctx.referencePack,null);assert.equal(ctx.guidance.id,'task-first');
     const write=await call('studio_command',{projectDir:dir,baseRevision:ctx.binding.revision,idempotencyKey:'first-draft',commands:[{type:'addNode',pageId:'home',parentId:'home_screen',node:{id:'word',type:'label',text:'linger',w:300,h:80,fontSize:48}},record('direction',{scope:{kind:'page',pageId:'home'},subject:'direction',choice:'One large word',basedOnRevision:ctx.binding.revision})]});assert(write.ok,JSON.stringify(write));
     const next=await call('studio_stage',{projectDir:dir,stage:'refine',intent:'learning',target:{pageId:'home'}});assert.equal(next.decisions.effective[0].id,'direction');
   }finally{await client.close();}

@@ -244,7 +244,7 @@ export function buildNodeElementHtml(n, pageId, childrenHtml = '', parent = null
     const padCss = (n.padX || n.padY) ? `padding:${Math.round((n.padY || 0) / 2)}px ${Math.round((n.padX || 0) / 2)}px;` : '';
     // Keep styled spans in the same inline line box as plain text.
     const flow = wrap ? 'white-space:pre-wrap;overflow-wrap:break-word;word-break:break-word' : 'white-space:pre';
-    const align = verticalAlign === 'middle' ? 'align-content:safe center' : 'align-content:start';
+    const align = verticalAlign === 'middle' ? 'align-content:safe center' : verticalAlign === 'bottom' ? 'align-content:safe end' : 'align-content:start';
     const typoAttrs = `data-line-count="${n.lineCount ?? n.lines?.length ?? 1}" data-first-baseline="${n.firstBaselineOffset ?? ''}" data-last-baseline="${n.lastBaselineOffset ?? ''}" data-resolved-font="${escapeHtml(n.fontFamily || 'PingFang SC')}"`;
     return `<div ${commonAttrs} ${typoAttrs} style="${style(`display:block;${flow};${align};${padCss}`)}">${renderTextContentHtml(n)}${childrenHtml}</div>`;
   }

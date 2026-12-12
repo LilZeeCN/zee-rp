@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .core import _estimate_visual_px, fail, fields, ident, ptr
 from .visual_relations import attach_visual_relation, compile_visual_relation
+from .paired_comparison import build_paired_comparison
 
 PALETTES = {
     "paper": dict(paper="#F8F5ED", ink="#20281B", muted="#50584A", accent="#354B2B",
@@ -18,6 +19,52 @@ PALETTES = {
 COMPOSITION_CONTRACT = json.loads(Path(__file__).with_name("composition-contract.json").read_text(encoding="utf-8"))
 ROLES = {role: set(properties) for role, properties in COMPOSITION_CONTRACT["roles"].items()}
 EDITOR_LAYOUT_ID = "CompositionLayout"
+
+
+def _page_palette(spec, plan, mood):
+    """Use actual project roles; an explicit page look owns its preset.
+    The generic generator and its theme variants then render those roles,
+    not a hidden frame behind a different full-page palette.
+    """
+    colors = dict(PALETTES[mood])
+    tokens = {}
+    if "look" not in plan and spec.get("theme"):
+        # Import only when invoked, after the RP/1 compiler has initialized.
+        from proto_engine.tokens import THEMES
+        tokens.update(THEMES.get(spec["theme"], {}))
+    if isinstance(spec.get("palette"), dict):
+        tokens.update(spec["palette"])
+    if isinstance(spec.get("tokens"), dict) and isinstance(spec["tokens"].get("colors"), dict):
+        tokens.update(spec["tokens"]["colors"])
+
+    def rgb(hex_value):
+        if not isinstance(hex_value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", hex_value):
+            return None
+        return tuple(int(hex_value[i:i+2], 16)/255 for i in (1,3,5))
+
+    def luminance(channels):
+        def linear(x):
+            return x/12.92 if x <= 0.04045 else ((x+0.055)/1.055)**2.4
+        return sum(linear(c)*w for c,w in zip(channels, (0.2126,0.7152,0.0722)))
+
+    for role, keys in {
+        "paper":("bg",), "ink":("ink",), "muted":("ink-2","muted"), "accent":("accent","brand"),
+        "surface":("surface",), "emphasis":("brand-soft","surface-2"), "rule":("line",),
+        "button":("brand",), "warning":("danger","warning"),
+    }.items():
+        value = next((tokens[k] for k in keys if rgb(tokens.get(k))), None)
+        if value:
+            colors[role] = value
+
+    if "brand" in tokens and rgb(tokens.get("brand")):
+        bg = luminance(rgb(colors["button"]))
+        colors["on"] = "#FFFFFF" if 1.05/(bg+.05) >= (bg+.05)/.05 else "#000000"
+    for role in ("muted","accent","warning"):
+        if tokens and rgb(colors[role]) and rgb(colors["paper"]):
+            a,b=sorted([luminance(rgb(colors[role])),luminance(rgb(colors["paper"]))])
+            if (b+.05)/(a+.05) < 4.5:
+                colors[role] = colors["ink"]
+    return colors
 
 
 def _text(value, path, empty=False):
@@ -666,7 +713,7 @@ def expand_composition_pages(spec):
         if any(k in page for k in ("root", "layout", "children", "master", "masters", "slot", "device", "shell")) or "device" in spec:
             fail("E_COMPOSITION", p, "Composition owns the visible page. Use an explicit canvas, not a second root, master or device frame.")
         plan = page.pop("composition")
-        fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation", "visual"}, p)
+        fields(plan, {"look", "brand", "title", "blocks", "layout", "navigation", "visual", "comparison"}, p)
         layout = plan.get("layout", "default")
         if layout not in COMPOSITION_CONTRACT["layouts"]:
             fail("E_COMPOSITION", ptr(p, "layout"), "Unknown page layout role")
@@ -733,7 +780,7 @@ def expand_composition_pages(spec):
             key = block["id"]
             if block["role"] == "action" and "description" in block and ({key+"_choice", key+"_description"} & roles.keys()):
                 fail("E_COMPOSITION", bp, "Action description id conflicts with another block")
-        c = PALETTES[mood]
+        c = _page_palette(spec, plan, mood)
         wide = w >= 760
         margin = min(88, max(48, 8 * (w // 96))) if wide else 24
         total = w - 2 * margin
@@ -746,7 +793,8 @@ def expand_composition_pages(spec):
         side = min(350, int(total * .36)) if split and decision else min(400, int(total * .42)) if split else 0
         main = total - side - gap if split else total if layout == "catalog" else min(total, 680)
         is_catalog = layout == "catalog"
-        full_header = layout in ("task", "decision") and split
+        comparison = "comparison" in plan
+        full_header = comparison or layout in ("task", "decision") and split
         heading_w = total if full_header else main
         hero = [
             _label("CompositionBrand", "品牌栏", brand, heading_w, 14, c["accent"], 700),
@@ -770,12 +818,22 @@ def expand_composition_pages(spec):
             else:
                 hero.insert(1, control)
         visual_path = ptr(p, "visual")
+        if comparison and "visual" in plan:
+            fail("E_COMPARISON", ptr(p,"comparison"), "Choose one leading visual, comparison or numeric-input scene")
         if "visual" in plan:
             scene, visual_source, visual_cases = compile_visual_relation(plan["visual"], entries, heading_w, visual_path)
             hero.append(scene)
         make = lambda e, width, **style: _block(e[0], width, c, e[1], roles, feedback_variants,
                                               decision_contexts=decision_contexts, decision_handoffs=decision_handoffs, **style)
-        workflow = _workflow_content(layout, entries, make, hero, c, main, total, split)
+        if comparison:
+            if layout != "default":
+                fail("E_COMPARISON",ptr(p,"layout"),"A comparison owns the leading layout. Keep layout at default.")
+            chart = build_paired_comparison(plan["comparison"], total, c, ptr(p,"comparison"),
+                                            set(roles) | ({nav_key} if "navigation" in plan else set()))
+            content = [_box("CompositionHeadline","页眉",total,hero,gap=8),chart]
+            if entries:
+                content.append(_box("CompositionContext","补充资料",total,[make(e,min(total,680)) for e in entries],gap=10))
+        workflow = content if comparison else _workflow_content(layout, entries, make, hero, c, main, total, split)
         if workflow is not None:
             content = workflow
         elif split and decision:

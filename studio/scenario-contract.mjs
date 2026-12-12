@@ -23,3 +23,13 @@ export const BROWSER_SCENARIO_STEP_SCHEMA = {
     key === 'action' ? { type: 'string', enum: ['click', 'input', 'expect', 'assert'] } :
     key === 'expect' ? SCENARIO_STEP_SCHEMA.properties.expect : SCENARIO_STEP_SCHEMA.properties[key]])),
 };
+
+export const RENDER_RELATION_SCHEMA = {
+  type:'object', additionalProperties:false, required:['a','b','measure'],
+  properties:{
+    a:{type:'string',minLength:1,maxLength:200}, b:{type:'string',minLength:1,maxLength:200},
+    measure:{enum:['overlap-x','overlap-y','gap-x','gap-y','start-delta-x','start-delta-y']},
+    min:{type:'number'}, max:{type:'number'}, label:{type:'string',maxLength:240},
+  },
+  anyOf:[{required:['min']},{required:['max']}],
+};

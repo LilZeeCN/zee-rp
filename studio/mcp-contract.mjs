@@ -1,4 +1,5 @@
-import { SCENARIO_STEP_SCHEMA, BROWSER_SCENARIO_STEP_SCHEMA } from './scenario-contract.mjs';
+import { DESIGN_INPUT_SCHEMA } from '../scripts/html-native-design.mjs';
+import { SCENARIO_STEP_SCHEMA, BROWSER_SCENARIO_STEP_SCHEMA, RENDER_RELATION_SCHEMA } from './scenario-contract.mjs';
 import { VALID_COMMAND_TYPES } from './commands/taxonomy.mjs';
 import { OPERATION_PROPERTIES } from './operation-contract.mjs';
 
@@ -6,7 +7,7 @@ const connectionProperties = { url: { type: 'string' }, port: { type: 'integer' 
 export const studioTools = [
   {
     name: 'studio_open_project',
-    description: '打开或初始化自由画布工程（支持 RP/1/.rp/HTML）。',
+    description: '打开既有工程（sourcePath），或用 design 在新目录初始化原创可编辑稿。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -14,6 +15,7 @@ export const studioTools = [
         projectDir: { type: 'string', minLength: 1 },
         cwd: { type: 'string' },
         sourcePath: { type: 'string' },
+        design: DESIGN_INPUT_SCHEMA,
         fitCanvas: { enum: ['auto', 'content', 'viewport'] },
         rp1: { type: 'string' },
         name: { type: 'string' },
@@ -26,12 +28,12 @@ export const studioTools = [
   },
   {
     name: 'studio_describe', readOnly: true,
-    description: '按需查 workflow/rp1/command/node/design/craft 契约。',
-    inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['workflow', 'rp1', 'command', 'node', 'design', 'craft'] }, name: { type: 'string' }, names: { type: 'array', items: { type: 'string' } }, partial: { type: 'boolean' }, fields: { type: 'array', items: { type: 'string' } }, operation: { enum: ['create', 'edit'] }, surface: { enum: ['canvas', 'runtime', 'native', 'full-rp1'] }, intent: { type: 'string', enum: ['editorial', 'task', 'learning'] }, platform: { type: 'string', enum: ['mobile', 'web'] }, guideId: { type: 'string' } }, additionalProperties: false },
+    description: '按需查原生与 HTML 设计接口契约。',
+    inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['workflow', 'html-design', 'rp1', 'command', 'node', 'design', 'craft'] }, draft: {type:'object'}, name: { type: 'string' }, names: { type: 'array', items: { type: 'string' } }, partial: { type: 'boolean' }, fields: { type: 'array', items: { type: 'string' } }, operation: { enum: ['create', 'edit'] }, surface: { enum: ['canvas', 'runtime', 'native', 'full-rp1'] }, intent: { type: 'string', enum: ['editorial', 'task', 'learning'] }, platform: { type: 'string', enum: ['mobile', 'web'] }, guideId: { type: 'string' } }, additionalProperties: false },
   },
   {
     name: 'studio_command',
-    description: '画布写入口（commands 或 rp1+sourceMode+pageId）。',
+    description: '画布命令或 RP/1 片段事务。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -60,7 +62,7 @@ export const studioTools = [
   },
   {
     name: 'studio_inspect', readOnly: true,
-    description: '只读画布 nodes / context / contracts / full。',
+    description: '只读查画布和元件。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -83,7 +85,7 @@ export const studioTools = [
   },
   {
     name: 'studio_screenshot', readOnly: true,
-    description: '截取指定 revision 画板或节点 PNG（支持 panelStates）。',
+    description: '截取指定版本的画板或节点。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -102,7 +104,7 @@ export const studioTools = [
   },
   {
     name: 'studio_export',
-    description: '导出 rp（可选 verify:true）/ rp1 / code / bundle。',
+    description: '导出原生、代码或便携工程。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -136,7 +138,7 @@ export const studioTools = [
   },
   {
     name: 'studio_history',
-    description: '画布历史：undo / redo / list / create / preview / restore。',
+    description: '画布撤销、版本与恢复。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -161,7 +163,7 @@ export const studioTools = [
   },
   {
     name: 'studio_stage', readOnly: true,
-    description: '按 stage 准备画布上下文与可编辑目标。',
+    description: '读取任务、约束和创作阶段。',
     inputSchema: { type: 'object', properties: { ...connectionProperties,
       intent: { type: 'string', enum: ['editorial', 'task', 'learning'] }, platform: { type: 'string', enum: ['mobile', 'web'] },
       pageId: { type: 'string' },
@@ -175,7 +177,7 @@ export const studioTools = [
   },
   {
     name: 'studio_design',
-    description: '设计质量层：metrics / pixel_contrast / anchors / content_plan / fix_plan / explore / review。',
+    description: '画布审图、不同构图与可执行修复。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -203,9 +205,11 @@ export const studioTools = [
         } } },
         states: { type: 'array', maxItems: 6, items: { type: 'object', additionalProperties: false, required: ['id', 'steps'], properties: {
           id: { type: 'string' }, label: { type: 'string' }, steps: { type: 'array', minItems: 1, items: BROWSER_SCENARIO_STEP_SCHEMA },
+          relations: {type:'array',maxItems:12,items:RENDER_RELATION_SCHEMA},
         } } },
         preserve: { type: 'object', properties: { content: { type: 'boolean' }, interactions: { type: 'boolean' } } },
         axes: { type: 'object' },
+        exploreMode: { enum:['structure','parameters','states'] },
         reviewId: { type: 'string' },
         verbose: { type: 'boolean' },
         compareWithReviewId: { type: 'string' },
@@ -217,7 +221,7 @@ export const studioTools = [
   },
   {
     name: 'studio_scenario',
-    description: '隔离运行态交互剧本验证。默认语义执行，不做遮挡/hitTest校验；hitTest:true 走真实浏览器指针与运行态裁切审计。',
+    description: '验证交互剧本；hitTest:true 加真实指针。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -252,7 +256,7 @@ export const studioTools = [
   },
   {
     name: 'studio_merge',
-    description: '三方合并（kind="merge"）或原生 .rp 修改回填（kind="sync_native"）。',
+    description: '三方合并或原生改稿回填。',
     inputSchema: {
       type: 'object',
       properties: {

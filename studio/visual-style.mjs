@@ -150,7 +150,8 @@ export function textLayout(node) {
   const textAlign = align === 'start' ? 'left' : align === 'end' ? 'right' : align;
   const multiLine = (node.lineCount ?? node._textMetrics?.lineCount ?? 1) > 1;
   const wrap = node.type === 'paragraph' || (!control && (node.wrap === true || multiLine));
-  return { textAlign, verticalAlign: wrap ? 'top' : 'middle', wrap };
+  const verticalAlign = ['top','middle','bottom'].includes(node.textVerticalAlign) ? node.textVerticalAlign : (wrap ? 'top' : 'middle');
+  return { textAlign, verticalAlign, wrap };
 }
 
 export function textSpanCss(span, fontStack = 'sans-serif') {

@@ -78,6 +78,8 @@ try {
     validateInput(schema, { target: {name:'StatusBanner'},
       richRuns: [{ list: true, wrapping: 1, trimming: 2, lineSpacing: 72, runs: [{ text: 'Docs', link: { url: 'https://example.com', window: 'new' } }] }] });
     assert.throws(() => validateInput(schema, { target:{name:'W'}, richRuns: [{ runs: [{text:'x'}], unknown: true }] }));
+    validateInput(schema,{edits:[{target:'W',richRuns:{paragraphs:[{runs:[{text:'Editable'}]}]}}]});
+    assert.throws(()=>validateInput(schema,{edits:[{target:'W',richRuns:{paragraphs:[{runs:[{text:'Editable'}],unknown:true}]}}]}));
   });
   check('MCP rp_command global-variable named arguments include the default value', () => {
     const desc = JSON.parse(callCommandTool('rp_command', { action: 'describe', command: 'create-global-variable' }).content[0].text);

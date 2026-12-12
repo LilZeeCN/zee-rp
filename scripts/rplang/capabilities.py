@@ -75,13 +75,7 @@ ADDRESSING_RULES = {
     },
 }
 
-RECIPE_ROUTER = [
-    {"need": "带加减乘除与状态机的交互计算器", "call": {"tool": "prototype_recipe", "arguments": {"recipe": "native-calculator", "includeSource": True}}},
-    {"need": "列表与详情联动（中继器与绑定）", "call": {"tool": "prototype_recipe", "arguments": {"recipe": "list-detail", "includeSource": True}}},
-    {"need": "多步表单校验与交互反馈", "call": {"tool": "prototype_recipe", "arguments": {"recipe": "step-form", "includeSource": True}}},
-    {"need": "查看全部可运行模板清单", "call": {"tool": "prototype_recipe", "arguments": {}}},
-    {"need": "高自由度视觉画布项目（Studio）", "call": {"tool": "studio_describe", "arguments": {"topic": "workflow"}}},
-]
+RECIPE_ROUTER = []  # Archives are by exact ID, never a create-from-template recommendation.
 
 TOOL_ROUTER = [
     {"intent": "查函数签名/语法/寻址/视觉属性能力", "call": {"tool": "diagnose_prototype", "arguments": {"mode": "capabilities", "topic": "summary"}}},

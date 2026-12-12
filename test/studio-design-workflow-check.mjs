@@ -12,8 +12,9 @@ import { prepareMedia } from '../studio/media.mjs';
 import { sha256, importToStudioDocument } from '../studio/document.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-test('reference selection keeps the accepted visual evidence scoped to editorial work', () => {
-  const editorial = getDesignContext();
+test('the legacy showcase requires an explicit archived benchmark and image request', () => {
+  const editorial = getDesignContext({ benchmarkId: 'qiyu-field-notes-v1', includeImages: true });
+  assert.equal(getDesignContext({intent: 'editorial'}).reference, null);
   assert.equal(editorial.reference.id, 'qiyu-field-notes-v1');
   assert.ok(editorial.reference.pageSource);
   assert.equal(Buffer.from(editorial.mcpImages[0].data, 'base64').subarray(1, 4).toString(), 'PNG');
@@ -85,8 +86,11 @@ test('fresh MCP transport delivers images, atomic media history and revision-bou
     }
     await call('studio_open_project', { projectDir: studio.projectDir });
     const context = await call('studio_stage');
-    assert.equal(context.raw.content.filter(c => c.type === 'image').length, 1);
-    assert.ok(!context.raw.content[0].text.includes('mcpImages'));
+    assert.equal(context.raw.content.filter(c => c.type === 'image').length, 0);
+    assert.equal(context.value.referencePack, null);
+    const explicit = await call('studio_stage',{ referencePackId:'deep-recall-mobile', platform:'mobile', includeImages:true });
+    assert.equal(explicit.raw.content.filter(c => c.type === 'image').length, 1);
+    assert.ok(!explicit.raw.content[0].text.includes('mcpImages'));
     const media = (await call('studio_media', { sourcePath: join(benchmarkRoot, 'assets/original/kingfisher.jpg'), crops: [{ w: 320, h: 240, fadeFrom: 190, fadeToToken: 'bg' }] })).value.results[0];
     let rev = studio.store.appliedRevision;
     const patch = (await call('studio_command', { baseRevision: rev, idempotencyKey: 'attach-media', pageId: 'home', commands: [media.registerCommand,

@@ -287,7 +287,7 @@ function measureTextClip(el, rect, style) {
 }
 
 // Reads only the real renderer/runtime. Expected values are never injected.
-export async function runInteractionSteps(page, doc, steps, { layer, url = null, startPageId = null } = {}) {
+export async function runInteractionSteps(page, doc, steps, { layer, url = null, startPageId = null, includeGeometry = false } = {}) {
   if (!Array.isArray(steps) || !steps.length) return { passed: false, status: 'unsupported', code: 'E_SCENARIO_ACTIONS_REQUIRED', reason: '场景尚未提供可重放的用户操作，不能将静态渲染或结构检查记为通过' };
   const native = layer === 'axure-preview';
   for (const step of steps) {
@@ -337,6 +337,7 @@ export async function runInteractionSteps(page, doc, steps, { layer, url = null,
           scopedId,
           text: el.matches('input,textarea,select') ? el.value : el.innerText,
           visible,
+          ...(${includeGeometry} && visible ? { rect:{x:rect.x-(boardRect?.x??0),y:rect.y-(boardRect?.y??0),w:rect.width,h:rect.height} } : {}),
         });
         if (!visible) continue;
         if (['label', 'paragraph', 'button', 'badge'].includes(nodeType) && (el.innerText || '').trim()) {

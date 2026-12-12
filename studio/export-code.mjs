@@ -520,7 +520,7 @@ function renderStaticInitialNodeHtml(n) {
     if (n.letterSpacing) styleParts.push(`letter-spacing:${n.letterSpacing}px`);
     if (n.padX || n.padY) styleParts.push(`padding:${Math.round((n.padY || 0) / 2)}px ${Math.round((n.padX || 0) / 2)}px`);
     if (['label', 'paragraph', 'button', 'badge'].includes(n.type)) {
-      styleParts.push(`white-space:${n.wrap ? 'pre-wrap' : 'pre'}`, `align-content:${n.verticalAlign === 'middle' ? 'safe center' : 'start'}`);
+      styleParts.push(`white-space:${n.wrap ? 'pre-wrap' : 'pre'}`, `align-content:${n.verticalAlign === 'middle' ? 'safe center' : n.verticalAlign === 'bottom' ? 'safe end' : 'start'}`);
     }
   }
   const tag = n.type === 'button' && (n.hasSupportedInteraction || !n.unsupportedInteractions?.length) ? 'button' : 'div';
@@ -2236,7 +2236,7 @@ function buildAppJs(bundlePayload) {
           if (n.padX || n.padY) el.style.padding = Math.round((n.padY || 0) / 2) + 'px ' + Math.round((n.padX || 0) / 2) + 'px';
           if (['label', 'paragraph', 'button', 'badge'].includes(n.type)) {
             el.style.whiteSpace = n.wrap ? 'pre-wrap' : 'pre';
-            el.style.alignContent = n.verticalAlign === 'middle' ? 'safe center' : 'start';
+            el.style.alignContent = n.verticalAlign === 'middle' ? 'safe center' : n.verticalAlign === 'bottom' ? 'safe end' : 'start';
           }
           if (displayText === n.text && n.spans?.length) {
             for (const span of n.spans) {

@@ -13,6 +13,7 @@ from rp_language import (
 )
 
 from rplang.composition import COMPOSITION_CONTRACT
+from rplang.paired_comparison import COMPARISON_CONTRACT
 from rplang.core import (
     COLOR_TOKENS, COLOR_TOKEN_ALIASES, FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS,
     SPACING_TOKENS, RADIUS_TOKENS,
@@ -554,8 +555,9 @@ def language_schema():
         for role, props in COMPOSITION_CONTRACT["roles"].items()
     ]
     defs["compositionVisual"] = json.loads(Path(__file__).with_name("rplang").joinpath("visual-relations-contract.json").read_text(encoding="utf-8"))
+    defs["compositionComparison"] = COMPARISON_CONTRACT
     defs["composition"] = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
-        "visual": ref("compositionVisual"),
+        "visual": ref("compositionVisual"), "comparison": ref("compositionComparison"),
         "title": nonempty, "layout": {"enum": COMPOSITION_CONTRACT["layouts"]},
         "navigation": obj({"id": ident, "label": nonempty, "goto": ident}, ["id", "label", "goto"]),
         "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])

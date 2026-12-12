@@ -15,7 +15,7 @@ const typedFields=new Set(nodeVariants.filter(shape=>shape.properties?.type?.con
 // already typed node. `use` remains an explicit Studio component alias.
 export const NODE_SYNTAX_ONLY_PROPERTIES=new Set(sourceFields.filter(key=>!typedFields.has(key)&&key!=='use'));
 const studioFields = [
-  'fontFamily', 'textAlign', 'textPaddingY', 'minW', 'maxW', 'minH', 'maxH',
+  'fontFamily', 'textAlign', 'textVerticalAlign', 'textPaddingY', 'minW', 'maxW', 'minH', 'maxH',
   'visible', 'hidden', 'locked', 'role', 'hitW', 'hitH', 'hitArea', 'for', 'emptyFor', 'boundTo',
   'css', 'customFilter', 'threeDTransform', 'rotation', 'interactive', 'component', 'props',
   'overrides', 'slots', 'variantKey', 'activeState', 'rows', 'source', 'data',

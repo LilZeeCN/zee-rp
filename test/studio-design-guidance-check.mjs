@@ -9,47 +9,39 @@ import { benchmarkRoot, getDesignContext, verifyBenchmarkFiles } from '../studio
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 
-test('all legacy intents have complete task/platform guidance without inventing accepted references', () => {
-  const selected = [];
-  for (const platform of ['mobile', 'web']) for (const intent of ['editorial', 'task', 'learning']) {
-    const result = getDesignContext({ intent, platform, includeImages: false });
+test('blank and broad task categories get no implied design family', () => {
+  for (const platform of ['mobile', 'web']) for (const intent of [undefined,'editorial','task','learning']) {
+    const result = getDesignContext({ intent, platform, includeImages: true });
     const { guide, provenance, brief, reviewQuestions } = result.designGuidance;
-    selected.push(guide.id);
     assert.equal(result.platform, platform);
+    assert.equal(guide.id, 'task-first');
     assert.ok(guide.platforms.includes(platform));
-    assert.ok(guide.intents.includes(intent));
-    for (const field of ['bestFor', 'composition', 'typography', 'palette', 'spacing', 'materials', 'states', 'avoid', 'explore', 'rp1']) assert.ok(guide[field], field);
-    assert.equal(provenance.type, 'authored-guidance');
+    assert.equal(guide.palette, undefined);
+    assert.equal(guide.typography, undefined);
+    assert.deepEqual(result.designGuidance.availableGuides, []);
+    assert.equal(result.reference, null);
+    assert.equal(result.mcpImages, undefined);
     assert.equal(provenance.userAccepted, false);
     assert.ok(brief.content.includes('不编造'));
     assert.ok(brief.states.includes('期望'));
     assert.ok(reviewQuestions.length >= 4);
-    if (intent !== 'editorial') {
-      assert.equal(result.reference, null);
-      assert.ok(bytes(result) <= 8192, `${platform}/${intent}: ${bytes(result)} bytes`);
-    }
+    assert.ok(bytes(result) <= 8192);
   }
-  assert.equal(new Set(selected).size, 5);
 });
 
-test('guide discovery and explicit choice provide six distinct families and structural explorations', () => {
-  const ids = new Set();
-  for (const platform of ['mobile', 'web']) {
-    const discovered = getDesignGuidance({ platform });
-    for (const entry of discovered.availableGuides) {
-      ids.add(entry.id);
-      const { guide } = getDesignGuidance({ platform, guideId: entry.id });
-      assert.equal(guide.id, entry.id);
-      assert.equal(guide.explore.length, 3);
-      assert.equal(new Set(guide.explore.map(direction => direction.structure)).size, 3);
-      assert.equal(new Set(guide.explore.map(direction => direction.visual)).size, 3);
-      assert.ok(guide.composition.readingOrder.length >= 3);
-      assert.ok(!Object.hasOwn(guide, 'root'));
-      assert.ok(!Object.hasOwn(guide, 'commands'));
-      for (const color of Object.values(guide.palette)) assert.match(color, /^#[0-9A-F]{6}$/);
-    }
+test('known archival guide IDs can be intentionally read without offering a gallery', () => {
+  const known={mobile:['field-story','learning-route','recall-focus','record-form','task-instrument'],
+    web:['data-workspace','field-story','learning-route','record-form']};
+  for (const [platform, ids] of Object.entries(known)) for (const id of ids) {
+    const result=getDesignGuidance({platform,guideId:id}), {guide}=result;
+    assert.equal(guide.id,id);
+    assert.deepEqual(result.availableGuides, []);
+    assert.equal(guide.explore.length, 3);
+    assert.equal(new Set(guide.explore.map(direction => direction.structure)).size, 3);
+    assert.ok(!Object.hasOwn(guide, 'root'));
+    assert.ok(!Object.hasOwn(guide, 'commands'));
+    for (const color of Object.values(guide.palette)) assert.match(color, /^#[0-9A-F]{6}$/);
   }
-  assert.deepEqual([...ids].sort(), ['data-workspace', 'field-story', 'learning-route', 'recall-focus', 'record-form', 'task-instrument']);
 });
 
 test('explicit cross-intent choices stay explicit while unsupported platforms fail with usable alternatives', () => {
@@ -58,38 +50,38 @@ test('explicit cross-intent choices stay explicit while unsupported platforms fa
   assert.equal(result.matchesIntent, false);
   assert.throws(() => getDesignContext({ platform: 'tablet' }), { code: 'E_DESIGN_PLATFORM' });
   assert.throws(() => getDesignContext({ intent: 'unknown' }), { code: 'E_DESIGN_INTENT' });
-  assert.throws(() => getDesignContext({ platform: 'web', guideId: 'missing' }), error => error.code === 'E_DESIGN_GUIDE' && error.message.includes('data-workspace') && error.candidates.includes('record-form'));
+  assert.throws(() => getDesignContext({ platform: 'web', guideId: 'missing' }), error => error.code === 'E_DESIGN_GUIDE' && !/field-story|data-workspace|recall-focus/.test(error.message));
   assert.throws(() => getDesignContext({ platform: 'web', guideId: 'recall-focus' }), error => error.code === 'E_DESIGN_GUIDE_PLATFORM' && error.allowedPlatforms.includes('mobile'));
 });
 
 test('returned recipes and catalog entries do not share mutable state between calls', () => {
-  const first = getDesignGuidance({ intent: 'learning' });
+  const first = getDesignGuidance({ intent: 'learning', guideId:'recall-focus' });
   first.guide.palette.brand = 'changed';
   first.guide.composition.readingOrder.length = 0;
   first.guide.explore[0].structure = 'changed';
-  first.availableGuides[0].intents.length = 0;
-  const second = getDesignGuidance({ intent: 'learning' });
+  first.availableGuides.push({ id:'leak' });
+  const second = getDesignGuidance({ intent: 'learning', guideId:'recall-focus' });
   assert.equal(second.guide.palette.brand, '#3D4AC8');
   assert.ok(second.guide.composition.readingOrder.length);
   assert.notEqual(second.guide.explore[0].structure, 'changed');
-  assert.ok(second.availableGuides[0].intents.length);
+  assert.deepEqual(second.availableGuides, []);
 });
 
 test('editorial references preserve complete metadata, exact page sources and opt-in image behavior', () => {
   const source = JSON.parse(readFileSync(join(benchmarkRoot, 'source.json')));
   const metadata = JSON.parse(readFileSync(join(benchmarkRoot, 'benchmark.json')));
   for (const pageId of ['home', 'species', 'record', 'saved']) {
-    const plain = getDesignContext({ pageId, includeImages: false });
+    const plain = getDesignContext({ benchmarkId: metadata.id, pageId, includeImages: false });
     assert.equal(plain.reference.id, metadata.id);
     for (const [key, value] of Object.entries(metadata)) assert.deepEqual(plain.reference[key], value);
     assert.deepEqual(plain.reference.pageSource, source.pages.find(page => page.id === pageId));
     assert.equal(plain.reference.selectedPage, pageId);
     assert.equal(plain.mcpImages, undefined);
-    const withImage = getDesignContext({ pageId });
+    const withImage = getDesignContext({ benchmarkId: metadata.id, pageId, includeImages: true });
     assert.deepEqual(Buffer.from(withImage.mcpImages[0].data, 'base64'), readFileSync(join(benchmarkRoot, 'previews', `${pageId}.png`)));
     assert.deepEqual(withImage.reference, plain.reference);
   }
-  assert.throws(() => getDesignContext({ pageId: 'missing' }), { code: 'E_REFERENCE_PAGE' });
+  assert.throws(() => getDesignContext({ benchmarkId: metadata.id, pageId: 'missing' }), { code: 'E_REFERENCE_PAGE' });
   assert.equal(getDesignContext({ intent: 'learning', pageId: 'lesson' }).ok, true);
 });
 

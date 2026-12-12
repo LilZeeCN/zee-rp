@@ -105,8 +105,8 @@ export const verifyStepItemsSchema = {
 };
 
 export const mcpInstructions = [
-  'Create an editable Axure .rp from RP/1 with generate_prototype. Use prototype_recipe for runnable examples, includeImage:true for direct visual review, and diagnose_prototype to repair source errors. For a free canvas project use studio_describe(topic="workflow") before writing.',
-  'For a new design, decide what the reader needs to understand before choosing a layout or theme. Where a real state should change the visual expression, use pages[].composition.visual in the normal generate_prototype spec and keep the original facts, controls and events editable; do not turn them into a screenshot. Use ordinary composition when it is clearer.',
+  'For a new visual prototype, first freely design ordinary HTML/CSS/SVG. Submit it once with generate_prototype({output,design:{html or source,viewport}}) to freeze original bytes and measured geometry. Do not start from a gallery screen or plan the composition around Axure primitives. Honor explicit user native requirements with design.requiredNative; this does not prescribe the visual composition.',
+  'Only after the freeze, use the returned capability card and studio_describe(html-design,draft,name) to map genuinely required data and behavior to actual native widgets. Call the same tool with {output,design:{draft,mapping}}; use an explicit empty mapping only when there is no required native behavior. Keep the layout, verify the real interactions. Existing projects are edited in place; unsupported native requirements are errors, not drawings.',
   'Use revise_prototype to edit an existing RP/1 project with its .rp; preserve the shared baseline for native edits.',
   'Use export_prototype for official Axure HTML from an existing .rp, and verify_prototype to run real clicks, drags, swipes, fills, waits and geometry/state assertions in headless Chrome. Use gui_roundtrip when evidence must include editor open/save/reopen. Report structure, HTML export and browser behavior as separate results.',
 ].join(' ');
@@ -189,18 +189,18 @@ export const recipes = [
 
 export function recipeSource(id) {
   const recipe = recipes.find(r => r.id === id);
-  if (!recipe) throw Object.assign(new Error(`未知范例 ${id}；可用：${recipes.map(r => r.id).join('、')}`), { code: 'E_RECIPE' });
+  if (!recipe) throw Object.assign(new Error(`未知归档范例 ID：${id}`), { code: 'E_RECIPE' });
   return join(RECIPE_DIR, recipe.file);
 }
 
 export const AUTHORING_CHEATSHEET = {
-  header: 'rp/1 title="应用名称" domain="mobile" device="iphone-16-pro" theme="mobile-hifi"',
+  header: 'rp/1 title="应用名称"',
   zeroCalcSizing: '纵向容器/卡片/多行文本/动态面板/中继器一律推荐 [fillxhug]（或省略尺寸自动推导），编译器自动测量包裹高度与面板最高状态，无需手算像素高度。',
   topLevelTabBar: '顶层声明 tab-bar: 即可自动注入所有 phone-shell 页面并自动激活当前页与绑定跨页跳转（单页不显示可设 tabBar=false）。',
   highLevelMacros: [
-    'stat-row #stats [fillxhug] gap=10 items=[{"label":"今日目标","value":"=var.done","sub":"已完成","color":"$brand"},{"label":"掌握率","value":"86%","sub":"+12%","color":"$success"}]',
-    'list-item #item1 [fillxhug] tag="高频" tagTone="brand" title="间隔重复法" subtitle="艾宾浩斯记忆曲线" rightBadge="进行中" rightTone="success" goto="detail"',
-    'card #hero [fillxhug] tag="今日重点" title="核心概念复盘" subtitle="预计 10 分钟" body="完成 3 张高频卡片自测" rightBadge="必做" actionText="开始复习" goto="review"',
+    'stat-row #stats [fillxhug] gap=10 items=[{"label":"数值","value":"=var.done","sub":"已完成","color":"$brand"},{"label":"比例","value":"86%","sub":"+12%","color":"$success"}]',
+    'list-item #item1 [fillxhug] tag="高频" tagTone="brand" title="项目标题" subtitle="项目说明" rightBadge="进行中" rightTone="success" goto="detail"',
+    'card #hero [fillxhug] tag="今日重点" title="标题" subtitle="副标题" body="正文" rightBadge="必做" actionText="确认" goto="review"',
     'panel #view_panel [fillxhug] tabs=["清单视图","看板视图"]: 后跟 :state list 与 :state board，自动生成顶部分段切换栏与状态切换交互',
   ],
   eventShorthands: [
@@ -246,11 +246,11 @@ export function recipeCatalog({ recipe, capability, includeSource = false } = {}
   if (choice?.state === 'not-eligible')
     return { status: 'completed', nativeAuthoring: publicNativeAuthoringProfile(choice), recipes: [] };
   const selectedRecipe = recipe ?? choice?.recipe;
-  const selection = selectedRecipe ? recipes.filter(r => r.id === selectedRecipe) : recipes;
-  if (!selection.length) recipeSource(selectedRecipe);
+  const selection = selectedRecipe ? recipes.filter(r => r.id === selectedRecipe) : [];
+  if (selectedRecipe && !selection.length) recipeSource(selectedRecipe);
   return { status: 'completed',
-    ...(choice ? { nativeAuthoring: publicNativeAuthoringProfile(choice) }
-      : !recipe ? { nativeAuthoringOptions: nativeAuthoringProfiles.map(publicNativeAuthoringProfile) } : {}),
+    ...(choice ? { nativeAuthoring: publicNativeAuthoringProfile(choice) } : {}),
+    ...(selectedRecipe ? {} : { note: '默认不列成品。仅凭确切 recipe 名读取旧例，或按确切 capability 查一个原生能力。' }),
     recipes: selection.map(r => ({ ...r, source: recipeSource(r.id),
     ...(includeSource ? { sourceText: readFileSync(recipeSource(r.id), 'utf8') } : {}),
     ...(r.nativeInteractions ? {
@@ -263,8 +263,8 @@ export function recipeCatalog({ recipe, capability, includeSource = false } = {}
       verify: nativeReferenceVerification(r.id, `${r.id}.rp`) } : {}),
     generate: { tool: 'generate_prototype', arguments: { recipe: r.id, output: `${r.id}.rp` } },
   })), cheatsheet: AUTHORING_CHEATSHEET, tokens: AUTHORING_TOKENS, gotchas: AUTHORING_GOTCHAS,
-  workflow: ['选范例或提交 RP/1 源码（善用 [fillxhug]、stat-row、list-item、card 简写与顶层 tab-bar）',
-    '复杂交互可通过 program 编写条件、循环及可复用过程，先查看 native-calculator 范例',
+  workflow: ['按实际任务提交 RP/1 源码；自由构图可使用显式 root，或者按需使用布局与交互原语',
+    '复杂交互可通过 program 编写条件、循环及可复用过程',
     '调用 generate_prototype 一次生成并直接查看 contactSheet / statesSheet 拼图',
     '使用 revise_prototype 按逻辑 ID 改属性或增删改节点（支持直接传 .rp1 片段）',
     '需要官方 HTML 时，把生成结果的 output 作为 export_prototype.rp；用真实浏览器验收交互'], guide: existsSync(join(ROOT, 'references/rp-language.md')) ? join(ROOT, 'references/rp-language.md') : join(ROOT, 'references/rp-language.schema.json') };
@@ -301,10 +301,6 @@ export function runtimeInfo(toolList) {
       capabilitiesCall: { tool: 'diagnose_prototype', arguments: { mode: 'capabilities', topic: 'summary' } },
       expressionProbeCall: { tool: 'diagnose_prototype', arguments: { expressions: ["left('hello', 2)", 'round(2.5)'] } },
       recipeRouter: {
-        calculator: { tool: 'prototype_recipe', arguments: { recipe: 'native-calculator', includeSource: true } },
-        listDetail: { tool: 'prototype_recipe', arguments: { recipe: 'list-detail', includeSource: true } },
-        stepForm: { tool: 'prototype_recipe', arguments: { recipe: 'step-form', includeSource: true } },
-        nativeAuthoring: { tool: 'prototype_recipe', arguments: { capability: 'shared-repeater-views', includeSource: true } },
         studioCanvas: { tool: 'studio_describe', arguments: { topic: 'workflow' } },
       },
       hardBoundaries: [
@@ -694,7 +690,7 @@ export function authoringTools({ generate, sync, listTools }) {
         const { previewPrototype } = await import('./preview-runtime.mjs');
         return previewPrototype({ ...input, source: resolveInWork(input.source), output: resolveInWork(input.output) }, runWorkflow);
       }, readOnly: false },
-    { name: 'prototype_recipe', description: '按业务需求选择经过官方 Axure 播放器验证的原生做法，或查看 RP/1 范例（只读）。',
+    { name: 'prototype_recipe', description: '按明确的原生能力查询做法（只读）；按确切 recipe ID 兼容读取旧样稿。无参仅返回语法信息。',
       inputSchema: { type: 'object', properties: { recipe: { type: 'string' },
         capability: { type: 'string' },
         includeSource: { type: 'boolean' } }, additionalProperties: false },

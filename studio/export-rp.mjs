@@ -1,5 +1,6 @@
+import { copyDesignProvenance } from '../scripts/html-native-design.mjs';
 import { spawn } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,7 @@ import { rasterizeStudioPaint } from './css-raster.mjs';
 import { resolveColorValue, resolveDocumentScene } from './scene-resolver.mjs';
 import { repeaterDatasetName, repeaterInlineRows } from './repeater-view.mjs';
 import {nodePropertyCapability,STUDIO_SOURCE_ONLY_MACROS} from './node-capabilities.mjs';
-import { normalizeVectorNodeSpec, buildRp9ControlPointsForSubpaths } from './vector-paths.mjs';
+import { normalizeVectorNodeSpec, buildRp9ControlPointsForSubpaths, bakeVectorTransform } from './vector-paths.mjs';
 import { buildInteractiveRp, compilePrototype } from '../scripts/proto.mjs';
 import { pythonInvocation, spawnPythonSync } from '../scripts/python.mjs';
 import { setWidgetRichText } from '../scripts/set-widget-richtext.mjs';
@@ -444,7 +445,7 @@ function patchAndVerifyRpTypography(absOutRp, scene, sourceMap, rpInitial) {
   const collectAlignment = (node, scope) => {
     const scopedId = `${scope}/${node.id}`;
     if (['label', 'paragraph', 'button', 'badge'].includes(node.type)) {
-      const verticalAlignment = textLayout(node).verticalAlign === 'middle' ? 1 : 0;
+      const verticalAlignment = { top:0,middle:1,bottom:2 }[textLayout(node).verticalAlign];
       for (const { record, id } of symbolById.get(scopedId)?.native || []) {
         addTarget(record, id, { verticalAlignment });
       }
@@ -824,7 +825,8 @@ function patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, rpInitia
   };
 }
 
-function patchAndVerifyRpVectors(absOutRp, scene, rpInitial) {
+function patchAndVerifyRpVectors(absOutRp, scene, rpInitial, sourceMap = []) {
+  const nativeByScope=new Map(sourceMap.map(symbol=>[symbol.id,symbol.native||[]]));
   const targetsByRecord = new Map();
 
   for (const pgScene of scene.pages) {
@@ -842,7 +844,9 @@ function patchAndVerifyRpVectors(absOutRp, scene, rpInitial) {
       const esc = String(resNode.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const primaryRe = new RegExp(`^(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
       const bgRe = new RegExp(`^bg-(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
+      const bound = nativeByScope.get(resNode.scopedId) ?? [];
       const vecWidget =
+        allWidgets.find(w => bound.some(loc=>loc.record===(w.record??rpPage.record)&&loc.id===w.id)) ||
         allWidgets.find(w => !bgRe.test(w.name) && (w.name === resNode.id || primaryRe.test(w.name) || w.name?.endsWith(`-${resNode.id}`))) ||
         null;
       if (!vecWidget) continue;
@@ -886,7 +890,10 @@ function patchAndVerifyRpVectors(absOutRp, scene, rpInitial) {
       const widget = graph.objects.get(Number(widgetId));
       if (!widget?.body) continue;
       const { w, h } = resNode.booleanRect || resNode;
-      const cpSubpaths = buildRp9ControlPointsForSubpaths(resNode.subpaths, w, h, {
+      const vb=resNode.viewBox;
+      const sx=vb?.w>0 ? w/vb.w : 1, sy=vb?.h>0 ? h/vb.h : 1;
+      const points=vb ? bakeVectorTransform(resNode.subpaths,[sx,0,0,sy,-vb.x*sx,-vb.y*sy]) : resNode.subpaths;
+      const cpSubpaths = buildRp9ControlPointsForSubpaths(points, w, h, {
         fillRule: resNode.fillRule || 'nonzero',
       });
       const encodedSubpaths = list(
@@ -1229,6 +1236,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
 
   const out = {
     id: node.id,
+    ...(node.name&&node.name!==node.id ? { name:node.name } : {}),
     // Studio already expanded these macros. Send their resolved editable tree,
     // otherwise the native compiler would reject/expand it a second time.
     type: ['instance', 'card', 'spacer', 'divider', 'stat-row', 'list-item', 'path'].includes(node.type) || STUDIO_SOURCE_ONLY_MACROS.has(node.type) ? 'box' : node.type,
@@ -1623,6 +1631,13 @@ function assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets) {
 
 export function buildStudioRp1Spec(doc, { projectDir = null } = {}) {
   const { snapshotDoc, scene, exportPages, inlineDatasets } = prepareStudioExportPages(doc, { projectDir });
+  const lineage=snapshotDoc.sourceMeta?.designLineage;
+  if(lineage?.draftSha256&&projectDir){
+    if((lineage.requiredNative??[]).some(wanted=>!scene.pages.some(p=>(!wanted.page||p.id===wanted.page)
+      &&p.nodes.some(n=>n.type===wanted.type&&(!wanted.target||n.id===wanted.target)))))
+      throw Object.assign(Error('A required native widget was removed; export did not overwrite an existing file.'),{code:'E_DESIGN_REQUIRED_NATIVE'});
+    copyDesignProvenance(projectDir,null,lineage.draftSha256);
+  }
   const { compatEntries, cleanPalette, exportSpec } = assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets);
   return { snapshotDoc, scene, exportPages, compatEntries, cleanPalette, exportSpec };
 }
@@ -1694,21 +1709,47 @@ sys.stdout.write(spec_to_dsl(spec))
   };
 }
 
+export const unsupportedNativeDesignEntries=entries=>entries.filter(e=>e.classification==='unsupported' &&
+  /^(?:repeater\.|event\b|interaction|on\b|native\b|input\.multiline)/.test(e.feature??''));
+
 export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPath, outReportPath = null } = {}) {
   if (!outRpPath) {
     throw Object.assign(new Error('outRpPath is required'), { code: 'E_EXPORT_PATH_REQUIRED' });
   }
   const absOutRp = resolve(outRpPath);
   assertNotProtected(absOutRp);
+  const importOrigin = doc.sourceMeta?.nativeImport && doc.sourceMeta.originalSourcePath;
+  if (importOrigin) {
+    const originalStat = statSync(importOrigin, { throwIfNoEntry:false });
+    for (const output of [absOutRp, ...(outReportPath ? [resolve(outReportPath)] : [])]) {
+      const target = statSync(output, { throwIfNoEntry:false });
+      if (output === resolve(importOrigin) || originalStat && target
+          && originalStat.dev === target.dev && originalStat.ino === target.ino)
+        throw Object.assign(new Error('原始 .rp 不可被重建覆盖。请另存新的 .rp，原始文件保留完整原生功能。'),
+          { code:'E_EXPORT_IMPORT_ORIGINAL' });
+    }
+  }
   mkdirSync(dirname(absOutRp), { recursive: true });
 
   // Lock snapshot of document at current revision
   const { snapshotDoc, scene, exportPages, inlineDatasets } = prepareStudioExportPages(doc, { projectDir });
+  const lineage=snapshotDoc.sourceMeta?.designLineage;
+  if(lineage?.draftSha256&&projectDir){
+    if((lineage.requiredNative??[]).some(wanted=>!scene.pages.some(p=>(!wanted.page||p.id===wanted.page)
+      &&p.nodes.some(n=>n.type===wanted.type&&(!wanted.target||n.id===wanted.target)))))
+      throw Object.assign(Error('A required native widget was removed; export did not overwrite an existing file.'),{code:'E_DESIGN_REQUIRED_NATIVE'});
+    copyDesignProvenance(projectDir,null,lineage.draftSha256);
+  }
 
   const workDir = mkdtempSync(join(tmpdir(), 'zee-studio-export-'));
   try {
     const effectAssets = await rasterizeStudioPaint(exportPages, { workDir, projectDir, colors: snapshotDoc.tokens?.colors || snapshotDoc.palette || {} });
     const { compatEntries, cleanPalette, exportSpec } = assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets);
+    if(snapshotDoc.sourceMeta?.authoringRoute==='html-native-design'){
+      const findings=unsupportedNativeDesignEntries(compatEntries);
+      if(findings.length)throw Object.assign(Error('混合设计不能保真导出所声明的原生功能；请调整声明或选择完整 RP/1。'),
+        {code:'E_DESIGN_NATIVE_COMPATIBILITY',diagnostics:findings});
+    }
     const crossPageTextState = preserveCrossPageText(exportSpec);
 
     // Copy project assets into workDir/assets so proto.py compile can package them
@@ -1771,6 +1812,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     mkdirSync(sourceDir, { recursive: true });
     cpSync(workAssetsDir, join(sourceDir, 'assets'), { recursive: true });
     copyFileSync(specPath, sourcePath);
+    if(lineage?.draftSha256&&projectDir)copyDesignProvenance(projectDir,sourceDir,lineage.draftSha256);
     const studioSourceBytes=JSON.stringify(snapshotDoc,null,2)+'\n';
     writeFileSync(studioSourcePath,studioSourceBytes);
     let nativeIdentity;
@@ -1783,7 +1825,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     // the final independent parse below for post-patch structure and counts.
     const typographyAlignment = patchAndVerifyRpTypography(absOutRp, scene, buildRes.sourceMap, nativeIdentity);
     const richTextAlignment = patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, nativeIdentity, cleanPalette);
-    const vectorAlignment = patchAndVerifyRpVectors(absOutRp, scene, nativeIdentity);
+    const vectorAlignment = patchAndVerifyRpVectors(absOutRp, scene, nativeIdentity, buildRes.sourceMap);
     // Typography & vector patching are part of generation, not a later native user edit.
     const finalBytes = readFileSync(absOutRp), baselinePath = `${absOutRp}.baseline.json`;
     const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
@@ -1859,6 +1901,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
       exportedRevision: snapshotDoc.revision,
       contentHash: snapshotDoc.contentHash,
       studioOrigin:baseline.studioOrigin,
+      ...(snapshotDoc.sourceMeta?.nativeImport ? { inputNativeReconstruction:snapshotDoc.sourceMeta.nativeImport } : {}),
       exporterVersion: EXPORTER_VERSION,
       exportedAt: new Date().toISOString(),
       outRpPath: absOutRp,

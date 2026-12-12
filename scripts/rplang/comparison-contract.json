@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "description": "One table of paired, nonnegative measurements with two editable views: common-zero pairs and signed change.",
+  "properties": {
+    "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,23}$"},
+    "metric": {"type": "string", "minLength": 1, "maxLength": 28},
+    "unit": {"type": "string", "minLength": 1, "maxLength": 8},
+    "baselineLabel": {"type": "string", "minLength": 1, "maxLength": 12},
+    "alternativeLabel": {"type": "string", "minLength": 1, "maxLength": 12},
+    "prefer": {"enum": ["lower", "higher", "neither"]},
+    "locale": {"enum": ["zh-CN", "en"], "description": "Chart copy; defaults to Chinese for CJK measure/series labels and English otherwise."},
+    "initialView": {"enum": ["paired", "difference"]},
+    "rows": {
+      "type": "array", "minItems": 2, "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,23}$"},
+          "label": {"type": "string", "minLength": 1, "maxLength": 22},
+          "baseline": {"type": "number", "minimum": 0, "maximum": 1000000},
+          "alternative": {"type": "number", "minimum": 0, "maximum": 1000000}
+        },
+        "required": ["id", "label", "baseline", "alternative"], "additionalProperties": false
+      }
+    }
+  },
+  "required": ["id", "metric", "unit", "baselineLabel", "alternativeLabel", "prefer", "rows"],
+  "additionalProperties": false
+}

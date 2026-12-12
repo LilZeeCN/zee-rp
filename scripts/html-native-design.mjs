@@ -1,0 +1,725 @@
+// Fixed-viewport CSS/SVG is measured once. This adapter has no layout presets.
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
+import { extractInBrowserDom, normalizeHtmlSnapshot } from './html-import.mjs';
+import { launchChrome } from '../studio/cdp.mjs';
+import { normalizeVectorNodeSpec } from '../studio/vector-paths.mjs';
+
+const HTML_BYTES=2*1024*1024;
+const NATIVE_BYTES=128*1024;
+const validId=s=>typeof s==='string' && /^[A-Za-z_][A-Za-z0-9_-]{0,55}$/.test(s) && !['__proto__','prototype','constructor','root'].includes(s);
+const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const allKeys=(v,allowed)=>object(v)&&Object.keys(v).every(k=>allowed.includes(k));
+const fail=(code,message)=>{throw Object.assign(Error(message),{code});};
+const need=(test,message,code='E_DESIGN_CONTRACT')=>{if(!test) fail(code,message);};
+const goodName=(name,id)=>name===undefined ? id : (
+  need(typeof name==='string' && name.trim() && name.length<=80 && !/[\u0000-\u001f\u007f]/.test(name),'Name must be 1–80 printable characters: '+id,'E_DESIGN_NAME'),name.trim()
+);
+const safeKeys = ['id','name','html','source','viewport'];
+const dataType = v=>v===null || ['number','string','boolean'].includes(typeof v);
+const round=n=>Math.round(n*1000)/1000;
+
+// The exact per-page / native declaration is returned on demand by studio_describe.
+export const DESIGN_INPUT_SCHEMA = {type:'object'};
+
+export const DESIGN_AUTHORING = {
+  defaultFor:'新建或重新设计：先根据用户任务自由写普通 HTML/CSS/SVG，不读成品模板或先设计 Axure 控件。',
+  editExisting:'既有项目用 studio_command / revise_prototype 局部修改，不重投影覆盖。',
+  author:'优先把真实内容、状态与构图做好。第一步只提交静态 HTML；不要求原生占位、类型标记、组件库或视觉模板。',
+  call:'generate_prototype({output,design:{html 或 source,viewport:{width,height}}})；多页用 design.pages。得到冻结稿后再处理映射。',
+  studio:'studio_open_project({projectDir,design}) 采用同一两步流程，第二步才建立新画布。',
+};
+const SLOT_TYPES=Object.freeze(['repeater','dynamic-panel','input','checkbox','radio','combobox','listbox','table']);
+const NATIVE_CARD=Object.freeze({
+  repeater:'同一行结构承载可操作的真实数据；视觉相似不是证据。',
+  'dynamic-panel':'一个位置切换具名原生状态；不是每个切换按钮都需要面板。',
+  input:'普通 HTML 单行输入可投影为原生输入；多行原生行为需要另查完整 RP/1。',
+  checkbox:'独立二值选择；确认初值和点击后的状态。',
+  radio:'同组互斥选择。',combobox:'有限选项的下拉选择。',
+  listbox:'原生列表框走完整 RP/1；当前混合入口不把下拉框换成列表框。',
+  table:'原生表格走完整 RP/1；保留普通 HTML 表的构图不等于具备表格对象。',
+  master:'需要真实 Axure 母版时走完整 RP/1；不能用 HTML 复用外观冒充。',
+  'adaptive-view':'需要真实自适应视图时使用完整 RP/1；冻结画板按既定视口测量。',
+  vectors:'把支持的 SVG 轮廓保留为可编辑控制点，不把它当成功能控件。',
+  actions:'按事实声明点击、可读条件和状态变化；不翻译任意网页 JS。',
+});
+export function describeNativeHtmlDesign({name,draft,cwd}={}) {
+  if(draft===undefined){
+    need(!name,'Freeze the ordinary HTML first, then request an exact native mapping contract','E_DESIGN_FREEZE_REQUIRED');
+    return {...DESIGN_AUTHORING,stage:'author-html'};
+  }
+  const {draft:sealed}=readFrozenDesign(draft,cwd);
+  if(name!==undefined)need(Object.hasOwn(NATIVE_CARD,name),'Unknown native mapping capability: '+name);
+  const details={
+    repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[已测的直接子行ID（数据顺序）],fields:{第一行文本ID:数据列}}。mapping.native.datasets 提供真实行。同型、等节距、可核对原稿文案才提升；行版式从第一行测量结果推导。不需改写 HTML。',
+    'dynamic-panel':'mapping.pages[pageId].slots[anchorId] 是同 ID 的原生 dynamic-panel。states 第一项只给 {id,name}：直接保留原稿区域作为初态；其余状态可声明可编辑 root。',
+    vectors:'mapping.pages[pageId].vectors=[普通 HTML SVG ID]。单层实色 path 和等比 viewBox；未显式提升的 SVG 保留单图；不能保真的标记矢量会拒绝。',
+    actions:'mapping.pages[pageId].click={按钮ID:[动作对象]}；也可 on={节点ID:{click:{cases:[{label,when,actions},…]}}}、pageOn。使用 data-filter/data-clear-filter → {target:{ref:中继器ID}}；用 names={ID:业务名} 只改交接名称。',
+  };
+  return {stage:'map-native',draft:sealed,capabilities:name?{[name]:NATIVE_CARD[name]}:NATIVE_CARD,
+    ...(name?{guidance:details[name]??'Use mapping.pages[pageId].slots[anchorId], with a real RP/1 node, same ID; the measured box owns its geometry.'}:{}),
+    input:'generate_prototype({output,design:{draft,mapping:{native:{datasets,variables},pages:{[pageId]:{names,repeaters,slots,vectors,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
+    limits:'无法保留用户明确的原生语义就停止，诊断或建议完整 RP/1；不执行网页脚本。选择后发真实点击验证，不把映射当作审美或官方 Axure 证明。'};
+}
+
+function pageInput(input,cwd) {
+  need(allKeys(input,safeKeys),'Design page only accepts id/name/html/source/viewport');
+  need((typeof input.html==='string')!==(typeof input.source==='string'),'Each design page requires exactly one html or source');
+  let html=input.html;
+  if (typeof input.source==='string') {
+    const source=input.source.trim();
+    need(source && !/^(?:https?|file|data):/i.test(source) && /\.html?$/i.test(source),'Design source must be a local .html file','E_DESIGN_SOURCE');
+    const lexical=isAbsolute(source)?source:resolve(resolveWorkDir(cwd),source);
+    assertNotProtected(lexical);
+    const file=realpathSync(lexical);
+    assertNotProtected(file);
+    const stat=statSync(file);
+    need(stat.isFile()&&stat.size<=HTML_BYTES,'Design HTML must be a regular file up to 2 MiB','E_DESIGN_SIZE');
+    try {html=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(readFileSync(file));}
+    catch {fail('E_DESIGN_ENCODING','HTML source must be valid UTF-8');}
+  }
+  need(typeof html==='string' && html.trim() && Buffer.byteLength(html)<=HTML_BYTES,'Design HTML must contain 1 byte–2 MiB','E_DESIGN_SIZE');
+  const viewport=input.viewport??{width:1280,height:900};
+  need(allKeys(viewport,['width','height'])&&Number.isInteger(viewport.width)&&Number.isInteger(viewport.height)
+    && viewport.width>=320&&viewport.width<=3840&&viewport.height>=320&&viewport.height<=2160,'Design viewport must be 320×320 to 3840×2160','E_DESIGN_CANVAS');
+  return {html,vp:{width:viewport.width,height:viewport.height}};
+}
+
+const CSP=[
+  "default-src 'none'","script-src 'none'","style-src 'unsafe-inline'",
+  "img-src data:","font-src data:","base-uri 'none'","form-action 'none'","frame-ancestors 'none'",
+].join('; ');
+// Browser rectangles and actual CSS paint are measured, not independently hand-drawn.
+// Capture just an explicitly opted-in SVG island; ordinary CSS stays on the normal DOM path.
+function readIslandManifest(vectors=[],late=false){
+  const states=[];
+  const slots=[];
+  for (const el of document.querySelectorAll('[data-rp-slot]')) {
+    const cs=getComputedStyle(el), rect=el.getBoundingClientRect();
+    if (el.tagName!=='DIV'||!el.id||el.childElementCount||el.textContent.trim()||
+        cs.visibility!=='visible'||rect.width<4||rect.height<4)
+      throw Error('Native slots need an empty, visible div with an ID: '+el.id);
+    for(let parent=el;parent&&parent!==document.documentElement;parent=parent.parentElement){
+      const c=getComputedStyle(parent),frame=parent.getBoundingClientRect();
+      if(c.transform!=='none'||c.rotate!=='none'||c.scale!=='none'||c.translate!=='none'||
+         c.clipPath!=='none'||c.maskImage!=='none'||Number(c.opacity)!==1)
+        throw Error('Native slots cannot inherit a transform, mask or translucency: '+el.id);
+      if(parent!==el&&parent!==document.body&&(['hidden','clip','scroll','auto'].includes(c.overflowX)&&(rect.left<frame.left||rect.right>frame.right)||
+        ['hidden','clip','scroll','auto'].includes(c.overflowY)&&(rect.top<frame.top||rect.bottom>frame.bottom)))
+        throw Error('A native slot must not be clipped by a parent: '+el.id);
+    }
+    slots.push(el.id);
+  }
+  const nodeName=el=>el.getAttribute('data-rp-name')||undefined;
+  let totalPaths=0;
+  const symbols=[...document.querySelectorAll('svg')].filter(svg=>svg.hasAttribute('data-rp-native')||vectors.includes(svg.id));
+  for(const id of vectors)if(!symbols.some(svg=>svg.id===id))throw Error('Unknown measured SVG: '+id);
+  if(symbols.length>12) throw Error('At most 12 deliberate SVG islands');
+  for(const svg of symbols){
+    const b=svg.getBoundingClientRect(), matrix=svg.getScreenCTM(), vb=svg.viewBox.baseVal, css=getComputedStyle(svg);
+    if(!matrix||!svg.hasAttribute('viewBox')||(!late&&svg.getAttribute('preserveAspectRatio')!=='none'))
+      throw Error('Use an explicit linear viewBox with preserveAspectRatio="none": '+svg.id);
+    const fx=b.width/vb.width,fy=b.height/vb.height;
+    if(!Number.isFinite(fx)||Math.abs(fx-fy)>.01 || fx<=0 || Math.abs(matrix.b)+Math.abs(matrix.c)>.01 ||
+       Math.abs(matrix.a-fx)+Math.abs(matrix.d-fy)>.01 || Math.abs(matrix.e-(b.left-vb.x*fx))+Math.abs(matrix.f-(b.top-vb.y*fy))>.05)
+      throw Error('This probe does not project skew, rotation, or nonuniform SVG scales: '+svg.id);
+    const none=['filter','maskImage','clipPath'].every(name=>css[name]==='none');
+    if(!none||css.mixBlendMode!=='normal'||css.opacity!=='1'||css.visibility!=='visible')
+      throw Error('SVG island effects are not natively projectable: '+svg.id);
+    const marks=[];
+    for(const el of svg.children){
+      if(['title','desc'].includes(el.localName))continue;
+      if(el.localName!=='path')throw Error('Island supports direct path children only: '+el.localName);
+      if(++totalPaths>220 || (el.getAttribute('d')?.length||0)>6400)
+        throw Error('Native SVG exceeds the path budget');
+      const a=getComputedStyle(el), r=el.getBBox(), sw=parseFloat(a.strokeWidth);
+      const color=s=>{
+        if(s==='none')return null;
+        const m=String(s).match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+        if(!m||m.slice(1).some(x=>Number(x)>255))throw Error('Not a solid sRGB paint: '+s);
+        return '#'+m.slice(1).map(x=>Number(x).toString(16).padStart(2,'0')).join('').toUpperCase();
+      };
+      const fill=color(a.fill), stroke=color(a.stroke);
+      if(a.display==='none'||a.transform!=='none'||a.vectorEffect!=='none'||a.filter!=='none'||a.clipPath!=='none'||a.maskImage!=='none'||
+         a.strokeDasharray!=='none'||a.opacity!=='1'||a.strokeOpacity!=='1'||a.fillOpacity!=='1'||a.mixBlendMode!=='normal'||
+         ['markerStart','markerMid','markerEnd'].some(name=>a[name]!=='none') ||
+         (stroke && (!['round'].includes(a.strokeLinecap)||a.strokeLinejoin!=='round'||!Number.isFinite(sw)||sw<=0)))
+        throw Error('Native island lacks exact projection for this effect: '+el.id);
+      const pp=stroke?sw/2+1/fx:1/fx;
+      if(r.x-pp<vb.x || r.y-pp<vb.y || r.x+r.width+pp>vb.x+vb.width || r.y+r.height+pp>vb.y+vb.height)
+        throw Error('Artwork could be clipped; respect the island boundary: '+el.id);
+      marks.push({ id:el.id||(late?svg.id+'_p'+(marks.length+1):''),name:nodeName(el),d:el.getAttribute('d'),fill,stroke,strokeWidth:stroke?sw*fx:0,
+        fillRule:a.fillRule,visible:a.visibility==='visible',viewBox:{x:r.x-pp,y:r.y-pp,w:r.width+pp*2,h:r.height+pp*2},
+        x:(r.x-pp-vb.x)*fx,y:(r.y-pp-vb.y)*fy,w:(r.width+pp*2)*fx,h:(r.height+pp*2)*fy });
+    }
+    states.push({id:svg.id,marks});
+  }
+  const copy=[];
+  for(const el of document.querySelectorAll('[data-rp-native-copy]')){
+    if(el.querySelector('a,button,input,select,textarea,svg,img'))throw Error('A measured copy region must be static: '+el.id);
+    const box=el.getBoundingClientRect();
+    const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+    const fragments=[];
+    while(walker.nextNode()){
+      const node=walker.currentNode,text=node.nodeValue.trim().replace(/\s+/g,' ');
+      if(!text)continue;
+      const cs=getComputedStyle(node.parentElement);
+      const rg=document.createRange();rg.selectNodeContents(node);
+      const rects=rg.getClientRects();
+      if(rects.length!==1||cs.visibility!=='visible')throw Error('Only single positioned lines inside a measured copy island: '+el.id);
+      const r=rects[0];
+      const m=cs.color.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+      if(!m)throw Error('Only solid copy paint: '+el.id);
+      const color='#'+m.slice(1).map(n=>Number(n).toString(16).padStart(2,'0')).join('').toUpperCase();
+      const family=cs.fontFamily.split(',')[0].replace(/["']/g,'').trim();
+      fragments.push({text,x:r.x-box.x,y:r.y-box.y,w:r.width,h:r.height,color,fontSize:Number.parseFloat(cs.fontSize),
+        fontFamily:/^[\p{L}\p{N}_. -]{1,100}$/u.test(family)?family:undefined,fontWeight:Number(cs.fontWeight),
+        letterSpacing:Number.parseFloat(cs.letterSpacing)||0});
+    }
+    copy.push({id:el.id,name:nodeName(el),fragments});
+  }
+  const contract=document.getElementById('rp-native-contract');
+  if (contract && contract.getAttribute('type')!=='application/json')
+    throw Error('rp-native-contract must be application/json');
+  return {islands:states,copy,slots,contract:contract?.textContent??null,
+    ignoredScripts:[...document.scripts].filter(el=>el.getAttribute('type')!=='application/json').length};
+}
+
+
+async function captureDesign(html,vp,{late=false,vectors=[]}={}) {
+  // Fulfill one synthetic document inside CDP; never serve user files.
+  // A deny-only loopback proxy is a second boundary for browser-level
+  // preconnect, speculative requests, or anything outside this tab's Fetch.
+  const proxy=createServer((_req,res)=>res.writeHead(403).end());
+  proxy.on('connect',(_req,socket)=>socket.destroy());
+  proxy.on('upgrade',(_req,socket)=>socket.destroy());
+  let chrome;
+  try {
+    proxy.listen(0,'127.0.0.1');
+    await once(proxy,'listening');
+    const address='https://zee-design.invalid/document';
+    const isolatedDocumentProxy='http://127.0.0.1:'+proxy.address().port;
+    try { chrome=await launchChrome({headless:true,...vp,dpr:1,isolatedDocumentProxy}); }
+    catch (cause) { fail('E_DESIGN_CHROMIUM','Editable HTML design requires Chromium/Chrome (or CHROME_BIN). '+cause.message); }
+    const page=await chrome.openPage('about:blank');
+    await page.send('Network.enable');
+    await page.send('Network.setCacheDisabled',{cacheDisabled:true});
+    await page.send('Network.setBypassServiceWorker',{bypass:true});
+    const responseHeaders=Object.entries({
+      'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':CSP,
+      'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-DNS-Prefetch-Control':'off',
+    }).map(([name,value])=>({name,value}));
+    const body=Buffer.from(html,'utf8').toString('base64');
+    let allowed=false,blocked=0;
+    page.on('Fetch.requestPaused',({requestId,request,resourceType})=>{
+      const main=!allowed&&request.url===address&&request.method==='GET'&&resourceType==='Document';
+      const inline=request.url.startsWith('data:')&&['Image','Font'].includes(resourceType);
+      if(main){
+        allowed=true;
+        void page.send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders,body}).catch(()=>{});
+      }else if(inline){
+        void page.send('Fetch.continueRequest',{requestId}).catch(()=>{});
+      }else{
+        blocked++;
+        void page.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'}).catch(()=>{});
+      }
+    });
+    await page.send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
+    await page.navigate(address,12000);
+    await page.evaluate('(async()=>{await document.fonts.ready;return true})()', {timeoutMs:10000});
+    const captured=await page.evaluate(`(async () => ({
+      snapshot:await (${extractInBrowserDom.toString()})(true,${late},${JSON.stringify(vectors)}),
+      details:(${readIslandManifest.toString()})(${JSON.stringify(vectors)},${late})
+    }))()`,{timeoutMs:15000});
+    need(captured?.snapshot?.root && captured.snapshot.url===address,'The design page was not measured at its original location','E_DESIGN_BROWSER');
+    return {...captured,blocked};
+  } catch(cause) {
+    if(cause.code) throw cause;
+    fail('E_DESIGN_BROWSER',cause.message);
+  } finally {
+    try { await chrome?.close(); } finally { proxy.close();proxy.closeAllConnections?.(); }
+  }
+}
+
+function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId) {
+  const code='E_DESIGN_REPEATER_BINDING';
+  const check=(ok,message)=>need(ok,message,code);
+  check(anchor?.type==='box'&&Array.isArray(anchor.children),'Select a measured parent for the repeated data');
+  check(allKeys(rule,['id','name','reason','dataset','key','rows','fields'])&&validId(rule.id)&&!nodes.has(rule.id)
+    &&typeof rule.reason==='string'&&rule.reason.trim()&&rule.reason.length<=300
+    &&validId(rule.dataset)&&validId(rule.key)&&Array.isArray(rule.rows)&&rule.rows.length>=2
+    &&new Set(rule.rows).size===rule.rows.length&&object(rule.fields)&&Object.keys(rule.fields).length>0,
+    'A Repeater needs an explicit semantic reason, dataset/key, contiguous measured rows and text-to-column bindings');
+  const ds=Object.hasOwn(projectNative.datasets??{},rule.dataset)?projectNative.datasets[rule.dataset]:null;
+  const rows=Array.isArray(ds)?ds:ds?.rows;
+  check(Array.isArray(rows)&&rows.length===rule.rows.length&&rows.every(row=>typeof row[rule.key]==='string'&&row[rule.key])
+    &&new Set(rows.map(row=>row[rule.key])).size===rows.length,
+    'Dataset must match the original visible rows in order and have unique text keys');
+  const start=anchor.children.findIndex(node=>node.id===rule.rows[0]);
+  const members=start<0?[]:anchor.children.slice(start,start+rule.rows.length);
+  check(members.length===rule.rows.length&&members.every((node,i)=>node.id===rule.rows[i]),
+    'Repeater rows must be explicit consecutive siblings in the authored layout');
+  const first=members[0],pitch=members[1].y-first.y,h=first.h+(members.length-1)*pitch;
+  check(pitch>=first.h&&first.x>=0&&first.y>=0&&first.x+first.w<=anchor.w&&first.y+h<=anchor.h&&
+    members.every((n,i)=>n.x===first.x&&n.w===first.w&&n.h===first.h&&n.y===first.y+i*pitch),
+    'The measured rows must be nonoverlapping, same size and evenly spaced within the container');
+  check(anchor.children.filter(n=>!members.includes(n)).every(n=>n.x+n.w<=first.x||n.x>=first.x+first.w
+    ||n.y+n.h<=first.y||n.y>=first.y+h),
+    'A native Repeater cannot occlude an authored sibling; leave surrounding content outside its measured region');
+  const template=structuredClone(first);
+  const fields=new Map(Object.entries(rule.fields));
+  const found=new Set(),leafMetrics=[];
+  // Design measurement carries original styles and local coordinates; our
+  // equivalence check only ignores the explicitly bound field text and IDs.
+  const lens=(n,ignoreText)=>Object.fromEntries(Object.entries(n).filter(([k])=>!['id','name','x','y','children'].includes(k)
+    &&!(k==='text'&&ignoreText)));
+  const canon=v=>Array.isArray(v)?v.map(canon):object(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;
+  const allowed=new Set(['box','label','paragraph','button','divider']);
+  const visit=(base,others,x=0,y=0,root=false)=>{
+    const binding=fields.get(base.id),bound=fields.has(base.id);
+    check(allowed.has(base.type)&&!base.on&&!base.src,'Element cannot be lifted without changing its native role: '+base.id);
+    if(bound){
+      check(validId(binding)&&['label','paragraph','button'].includes(base.type)&&!base.children?.length&&!base.spans,
+        'Bind a single editable text leaf, not an arbitrary rich group: '+base.id);
+      found.add(base.id);
+      leafMetrics.push({id:base.id,column:binding,x,y,w:base.w,h:base.h});
+    }
+    const sig=JSON.stringify(canon(lens(base,bound)));
+    for(const [i,n] of others.entries()){
+      check(n&&(root||n.x===base.x&&n.y===base.y)&&JSON.stringify(canon(lens(n,bound)))===sig
+        && (n.children?.length??0)===(base.children?.length??0),
+        'Measured repeater rows differ in paint, geometry or static copy at '+base.id);
+      if(bound)check(Object.hasOwn(rows[i],binding)&&String(rows[i][binding])===n.text,
+        'Dataset value disagrees with frozen row '+(i+1)+' at '+base.id);
+    }
+    if(bound)base.text={item:binding};
+    for(const [i,child] of (base.children??[]).entries())
+      visit(child,others.map(n=>n.children[i]),x+(child.x??0),y+(child.y??0));
+  };
+  visit(template,members,0,0,true);
+  check(found.size===fields.size,'At least one mapped field is not an editable leaf of the first measured row');
+  Object.assign(template,{x:0,y:0});
+  const node={id:rule.id,name:goodName(rule.name,rule.id),type:'repeater',dataset:rule.dataset,key:rule.key,
+    x:first.x,y:first.y,w:first.w,h,rowHeight:first.h,rowGap:pitch-first.h,template};
+  return {node,members,report:{id:node.id,type:'repeater',name:node.name,x:node.x,y:node.y,w:node.w,h:node.h,
+    dataset:rule.dataset,rowCount:rows.length,derivedFrom:{page:pageId,anchor:anchor.id,rows:rule.rows,
+      rowHeight:node.rowHeight,rowGap:node.rowGap,leafMetrics,reason:rule.reason}}};
+}
+
+function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
+  const result=ordinary.spec.pages[0];
+  result.id=page.id;
+  result.name=goodName(page.name??ordinary.summary.title??page.id,page.id);
+  result.domain=ordinary.spec.domain;
+  const nodes=new Map(), scopes=new Map();
+  const index=(node,prefix=page.id)=>{
+    need(!nodes.has(node.id),'Duplicate editable id: '+node.id,'E_DESIGN_ID');
+    if(node.id!=='root') need(validId(node.id),'Invalid editable id: '+node.id,'E_DESIGN_ID');
+    if(node.name!==undefined)node.name=goodName(node.name,node.id);
+    nodes.set(node.id,node);scopes.set(node.id,prefix+'/'+node.id);
+    for(const ch of node.children||[])index(ch,prefix);
+    for(const st of node.states||[])if(st.root)index(st.root,prefix+'/'+node.id+'/'+st.id);
+    if (node.template) index(node.template,prefix+'/'+node.id+'/item');
+  };
+  const deindex=n=>{nodes.delete(n.id);for(const ch of n.children||[])deindex(ch);};
+  index(result.root);
+  const projected=[],restoredCopy=[];
+  let pointCount=0;
+  for(const {id,marks} of manifest.islands){
+    const node=nodes.get(id);
+    need(validId(id)&&node?.type==='box'&&marks.length>0,'Missing marked SVG: '+id,'E_DESIGN_VECTOR');
+    Object.assign(node,{fill:'#00000000',children:[]});
+    for(const mark of marks){
+      need(validId(mark.id)&&!nodes.has(mark.id)&&typeof mark.d==='string','Each marked SVG path needs a unique editable ID: '+mark.id,'E_DESIGN_VECTOR');
+      const {id,d,fill,stroke,strokeWidth,viewBox,fillRule,visible,x,y,w,h}=mark;
+      const child={id,type:'path',d,viewBox,fill:fill||'#00000000',stroke:stroke||'#00000000',strokeWidth:round(strokeWidth),
+        ...(mark.name?{name:goodName(mark.name,id)}:{}),
+        fillRule,strokeLinecap:'round',strokeLinejoin:'round',visible};
+      const shape=normalizeVectorNodeSpec(child);
+      const points=shape.subpaths.reduce((n,p)=>n+p.points.length,0);
+      // Browser getBBox bounds the painted curve, not its Bézier handles.
+      // Native controls are confined to their widget: include the invisible
+      // handle hull without changing the authored SVG screen coordinates.
+      const sx=w/viewBox.w,sy=h/viewBox.h;
+      let left=viewBox.x,top=viewBox.y,right=left+viewBox.w,bottom=top+viewBox.h;
+      for(const ring of shape.subpaths)for(const point of ring.points)
+        for(const anchor of [point,point.in,point.out].filter(Boolean)){
+          need(Number.isFinite(anchor.x)&&Number.isFinite(anchor.y),'Non-finite vector coordinate: '+id,'E_DESIGN_VECTOR');
+          left=Math.min(left,anchor.x);right=Math.max(right,anchor.x);
+          top=Math.min(top,anchor.y);bottom=Math.max(bottom,anchor.y);
+        }
+      const boxW=Math.max(4,(right-left)*sx),boxH=Math.max(4,(bottom-top)*sy);
+      need(boxW<=3840&&boxH<=4800,'Vector control hull is too large for an editable widget: '+id,'E_DESIGN_VECTOR');
+      Object.assign(child,{x:round(x+(left-viewBox.x)*sx),y:round(y+(top-viewBox.y)*sy),w:round(boxW),h:round(boxH),
+        viewBox:{x:left,y:top,w:boxW/sx,h:boxH/sy}});
+      pointCount+=points;
+      need(points>1&&pointCount<=4000&&!shape.nativeCompatibility.fallbackReasons.length,'This path cannot be projected exactly within the vector budget: '+id,'E_DESIGN_VECTOR');
+      node.children.push(child);index(child);projected.push({id,island:node.id,points});
+    }
+  }
+  for(const {id,fragments} of manifest.copy){
+    const node=nodes.get(id);
+    need(validId(id)&&id.length<=46&&node&&['box','label','paragraph'].includes(node.type)&&fragments.length>0&&fragments.length<=24,
+      'Positioned copy must be a known noninteractive HTML region: '+id);
+    for(const ch of node.children||[])deindex(ch);
+    const preserved=Object.fromEntries(Object.entries(node).filter(([k])=>['id','name','x','y','w','h','fill','stroke','strokeWidth','borderSides','shadow','radius'].includes(k)));
+    for (const key of Object.keys(node)) delete node[key];
+    Object.assign(node,preserved,{type:'box',layout:'stack',children:[]});
+    for(const [i,f] of fragments.entries()){
+      const childId=id+'_line_'+(i+1);
+      need(!nodes.has(childId)&&f.text.length<=400,'Invalid positioned copy line: '+childId);
+      const h=Math.max(f.h+2,f.fontSize+5);
+      const leaf={id:childId,type:'label',text:f.text,x:round(f.x),y:round(f.y),
+        w:round(Math.max(12,f.w+5)),h:round(h),lineHeight:round(h),fontSize:f.fontSize,color:f.color,
+        fontWeight:f.fontWeight,fontFamily:f.fontFamily,letterSpacing:f.letterSpacing,wrap:false};
+      node.children.push(leaf);index(leaf);restoredCopy.push(childId);
+    }
+  }
+  let contract=mapping===null?{}:structuredClone(mapping);
+  if(mapping===null&&manifest.contract!==null){
+    need(Buffer.byteLength(manifest.contract)<=NATIVE_BYTES,'Native page contract exceeds 128 KiB');
+    try {contract=JSON.parse(manifest.contract);}catch {fail('E_DESIGN_CONTRACT','rp-native-contract is not valid JSON');}
+  }
+  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors']), 'Unknown native page contract key');
+  for(const [key,table] of Object.entries(contract)) if(key!=='vectors')need(object(table),'Native contract '+key+' must be an object');
+  const slots=contract.slots??{};
+  const nativeSlots=[];
+  need(mapping!==null || Object.keys(slots).length===manifest.slots.length&&manifest.slots.every(id=>Object.hasOwn(slots,id)),
+    'Every marked native slot must have exactly one definition');
+  const externalFields=new Set(['src','url','href','asset','html','code','css','customFilter','backgroundImage','className']);
+  const knownSlotTypes=SLOT_TYPES;
+  function checkSemantic(value,depth=0) {
+    need(depth<=28,'Native contract too deeply nested');
+    if(value===null||typeof value!=='object')return;
+    for(const [key,v] of Object.entries(value)){
+      need(!['__proto__','prototype','constructor'].includes(key),'Invalid native key: '+key);
+      need(!externalFields.has(key),'External or executable field is not allowed in native design: '+key);
+      if(key==='type') need(v!=='open-link'&&v!=='navigate-url'&&v!=='image','External actions/assets belong outside the static design contract');
+      if(typeof v==='string'&&['fill','stroke','color','fontFamily','shadow','gradient','fills','shadows'].includes(key))
+        need(!/[;{}\\]/.test(v)&&!/(?:url|image-set|cross-fade|element)\s*\(/i.test(v),'External or executable paint is not allowed: '+key);
+      checkSemantic(v,depth+1);
+    }
+  }
+  checkSemantic(contract);
+  for(const [id,requested] of Object.entries(slots)){
+    const def=structuredClone(requested);
+    const placeholder=nodes.get(id);
+    need(mapping===null||def?.type!=='repeater','Use measured repeater row promotion, not a hand-written slot, for a frozen design');
+    need(validId(id)&&object(def)&&def.id===id&&knownSlotTypes.includes(def.type)&&placeholder&&(mapping!==null||placeholder.type==='box'),
+      'Native slot needs a supported native node with the exact ID: '+id);
+    if(def.type==='repeater'){
+      const dataset=Object.hasOwn(projectNative.datasets??{},def.dataset??'')?projectNative.datasets[def.dataset]:null;
+      const rows=Array.isArray(dataset)?dataset:dataset?.rows;
+      need(rows&&validId(def.key)&&object(def.template)&&Number.isFinite(def.rowHeight)&&def.rowHeight>0
+        && rows.every(r=>typeof r[def.key]==='string'&&r[def.key].length>0)&&new Set(rows.map(r=>r[def.key])).size===rows.length,
+        'Repeater requires declared data with unique text keys, rowHeight and one editable template: '+id);
+      const gap=def.rowGap??8;
+      need(Number.isFinite(gap)&&gap>=0&&(def.pageSize===undefined||Number.isInteger(def.pageSize)&&def.pageSize>0),
+        'Repeater rowGap must be nonnegative and pageSize must be a positive integer: '+id);
+      const capacity=Math.max(0,Math.floor((placeholder.h+gap)/(def.rowHeight+gap)));
+      need((def.pageSize??rows.length)<=capacity,
+        'Repeater rows do not fit the visible slot; increase its height or declare a fitting pageSize: '+id,'E_DESIGN_SLOT_SIZE');
+    }
+    const {x,y,w,h,name}=placeholder;
+    if(mapping!==null&&def.type==='dynamic-panel'){
+      const initial=def.states?.[0];
+      need(allKeys(initial,['id','name'])&&validId(initial.id)&&Array.isArray(def.states)&&def.states.length>1
+        &&(def.activeState===undefined||def.activeState===initial.id),
+        'A promoted panel takes its first state directly from the original HTML region; declare only first id/name.',
+        'E_DESIGN_PANEL_INITIAL');
+      const rootId=id.slice(0,42)+'_initial_'+hash(id+':'+initial.id).slice(0,5);
+      initial.root={...structuredClone(placeholder),id:rootId,x:0,y:0,w,h};
+      initial.name=goodName(initial.name,initial.id);
+    }else if(mapping!==null){
+      need(def.type===placeholder.type,'A generic painted region cannot be relabeled as a different native form/table type. Use the corresponding HTML control or the full native workflow.','E_DESIGN_SLOT_TYPE');
+    }
+    for(const child of placeholder.children??[])deindex(child);
+    need(!['x','y','w','h'].some(k=>Object.hasOwn(def,k)),'Native slot dimensions come from HTML: '+id);
+    for(const key of Object.keys(placeholder))delete placeholder[key];
+    Object.assign(placeholder,structuredClone(def),{x,y,w,h});
+    if(name&&!placeholder.name)placeholder.name=name;
+    nodes.delete(id);index(placeholder);
+    nativeSlots.push({id,type:def.type,name:placeholder.name||id,x,y,w,h,...(def.dataset?{dataset:def.dataset,
+      rowCount:(projectNative.datasets[def.dataset].rows??projectNative.datasets[def.dataset]).length}:{})});
+  }
+  for(const [id,name] of Object.entries(contract.names??{})){
+    need(validId(id)&&nodes.has(id),'Unknown measured node to name: '+id);
+    nodes.get(id).name=goodName(name,id);
+  }
+  for(const [anchorId,rule] of Object.entries(contract.repeaters??{})){
+    const anchor=nodes.get(anchorId);
+    const promoted=liftMeasuredRepeater(anchor,rule,projectNative,nodes,page.id);
+    for(const member of promoted.members)deindex(member);
+    const idx=anchor.children.indexOf(promoted.members[0]);
+    anchor.children.splice(idx,promoted.members.length,promoted.node);
+    index(promoted.node);
+    nativeSlots.push(promoted.report);
+  }
+  if(mapping!==null){
+    const authoredBounds=measureRecord(ordinary).data;
+    for(const slot of nativeSlots){
+      const bounds=authoredBounds.find(record=>record.id===slot.id);
+      if(bounds)slot.expectedBounds={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};
+    }
+  }
+  for (const [id,list] of Object.entries(contract.click??{})){
+    need(validId(id) && nodes.get(id)?.type==='button' && Array.isArray(list)&&list.length>0,
+      'click map requires a native button and nonempty action array: '+id);
+    const node=nodes.get(id);
+    need(!node.on?.click,'Duplicate click declaration: '+id);
+    node.on={...node.on,click:structuredClone(list)};
+  }
+  for (const [id,events] of Object.entries(contract.on??{})){
+    need(validId(id)&&nodes.has(id)&&object(events)&&Object.keys(events).length>0,'Event source not in the editable scene: '+id);
+    const node=nodes.get(id);
+    need(!Object.keys(events).some(event=>Object.hasOwn(node.on??{},event)),'Duplicate event declaration: '+id);
+    node.on={...node.on,...structuredClone(events)};
+  }
+  if (contract.pageOn)result.on=structuredClone(contract.pageOn);
+  const declaredEvents=[];
+  const checkActionList=(list,depth=0)=>{
+    need(Array.isArray(list)&&list.length&&depth<=16,'An event must use explicit, bounded JSON action objects');
+    for(const item of list){
+      need(object(item),'Native design does not accept executable code or inline action shorthand');
+      if(item.actions)checkActionList(item.actions,depth+1);
+      if(item.cases)checkActionList(item.cases,depth+1);
+      for(const branch of [item.then,item.else]){
+        if(Array.isArray(branch))checkActionList(branch,depth+1);
+        else if(object(branch))checkActionList([branch],depth+1);
+        else need(typeof branch!=='string','Action branches must use explicit JSON');
+      }
+    }
+  };
+  for(const node of [...nodes.values(),{id:page.id,on:result.on,pageLevel:true}]){
+    for(const [event,actions] of Object.entries(node.on??{})){
+      const list=Array.isArray(actions)?actions:actions?.cases;
+      checkActionList(list);
+      declaredEvents.push({id:node.id,name:node.name??node.id,event,...(node.pageLevel?{pageLevel:true}:{scope:scopes.get(node.id)})});
+    }
+  }
+  return {page:result,report:{id:page.id,pageName:result.name,...ordinary.summary,projected,restoredCopy,nativeSlots,declaredEvents,
+    scriptsIgnored:manifest.ignoredScripts,editability:'native shapes, text and supported explicit native widgets; bitmap assets stay separate'}};
+}
+
+function parseDesignInput(design,cwd) {
+  need(allKeys(design,[...safeKeys,'pages','native']),'Use design:{html or source,viewport} or design:{pages:[...]}');
+  const {pages:nested,native:projectNative={},...single}=design;
+  need(nested===undefined || (Array.isArray(nested)&&nested.length>=1&&nested.length<=6
+    && Object.keys(single).every(k=>k==='name')),'Use up to six pages or a single HTML source, not both');
+  const descriptors=(nested??[single]).map((raw,i)=>{
+    const input=pageInput(raw,cwd);
+    const id=raw.id??(nested?null:'page_1');
+    need(validId(id),'Stable page ID required: '+(id??i),'E_DESIGN_ID');
+    return {...input,id,name:raw.name};
+  });
+  need(new Set(descriptors.map(p=>p.id)).size===descriptors.length,'Design page IDs must be unique','E_DESIGN_ID');
+  return {name:single.name,descriptors,projectNative};
+}
+
+function validateNativeContract(projectNative){
+  need(allKeys(projectNative,['datasets','variables'])&&Buffer.byteLength(JSON.stringify(projectNative))<=NATIVE_BYTES,
+    'Project native contract permits up to 128 KiB of inline datasets and variables');
+  if (projectNative.datasets!==undefined){
+    need(object(projectNative.datasets),'Native datasets must be an object');
+    for(const [key,value] of Object.entries(projectNative.datasets)){
+      const rows=Array.isArray(value)?value:value?.rows;
+      need(validId(key) && (Array.isArray(value)||allKeys(value,['rows','columns','key'])) && Array.isArray(rows)&&rows.length<=300
+        && rows.every(row=>object(row)&&Object.keys(row).length<=40&&Object.entries(row).every(([k,v])=>validId(k)&&dataType(v))),
+        'Dataset requires inline scalar rows, up to 300 × 40: '+key);
+    }
+  }
+  if (projectNative.variables!==undefined){
+    need(object(projectNative.variables)&&Object.entries(projectNative.variables).every(([key,entry])=>validId(key)&&
+      (dataType(entry)||allKeys(entry,['type','value','default'])&&Object.values(entry).every(dataType))),
+      'Native variables must be named RP/1 scalar declarations');
+  }
+}
+
+export function isDesignFreeze(design) {
+  return object(design)&&design.mode!=='inline-compat'&&design.draft===undefined;
+}
+
+const hash=value=>createHash('sha256').update(value).digest('hex');
+const frozenKinds=['repeater','dynamic-panel','input','checkbox','radio','combobox','listbox','table','master','adaptive-view'];
+const freezeSchemaVersion=1;
+
+function measureRecord(ordinary){
+  const data=[],tree=ordinary.spec.pages[0].root;
+  const walk=(node,parentId,x,y)=>{
+    x+=node.x??0;y+=node.y??0;
+    data.push({id:node.id,parentId,x,y,w:node.w,h:node.h,type:node.type,
+      ...(node.text?{text:String(node.text).slice(0,120)}:{})});
+    for(const child of node.children??[])walk(child,node.id,x,y);
+  };
+  walk(tree,null,0,0);
+  return {geometry:hash(JSON.stringify(data.map(({type,text,...geometry})=>geometry))),data};
+}
+
+function requiredNative(input){
+  need(Array.isArray(input)&&input.length<=16,'requiredNative must be an array of named native requirements');
+  return input.map(x=>typeof x==='string'?{type:x}:x).map(x=>{
+    need(allKeys(x,['type','page','target'])&&frozenKinds.includes(x.type)
+      &&(x.page===undefined||validId(x.page))&&(x.target===undefined||validId(x.target)),
+      'requiredNative names a real native capability and optional stable page / target IDs');
+    return {...x};
+  });
+}
+
+function unopened(captured){
+  need(captured.details.contract===null&&!captured.details.slots.length&&!captured.details.copy.length,
+    'First freeze ordinary HTML. Put your native decisions into the separate mapping, not markup. Old annotated designs may explicitly use mode:inline-compat.',
+    'E_DESIGN_EARLY_BINDING');
+}
+
+export async function freezeNativeDesign(design,{cwd,draftPrefix}={}){
+  need(isDesignFreeze(design),'A fresh design draft requires ordinary HTML');
+  const {requiredNative:hard=[],...input}=design;
+  need(input.native===undefined,'Author ordinary HTML first; attach native datasets after freeze','E_DESIGN_EARLY_BINDING');
+  const parsed=parseDesignInput(input,cwd);
+  const required=requiredNative(hard);
+  need(required.every(x=>!x.page||parsed.descriptors.some(p=>p.id===x.page)),'Required native page is not in the draft');
+  const pages=[];
+  for(const {id,html,vp,name} of parsed.descriptors){
+    const captured=await captureDesign(html,vp,{late:true});
+    unopened(captured);
+    need(!captured.details.islands.length,'Submit ordinary SVG first; select editable SVG islands after freeze','E_DESIGN_EARLY_BINDING');
+    const measured=measureRecord(normalizeHtmlSnapshot(captured.snapshot,{vp,fitCanvas:'viewport',effectiveDomain:vp.width<=520?'mobile':'web',editableDesign:true}));
+    pages.push({id,name:name??captured.snapshot.title??id,html,viewport:vp,sourceSha256:hash(html),geometrySha256:measured.geometry,
+      // Context is bounded; the full locator list remains in the immutable file.
+      measured:measured.data,warnings:captured.snapshot.warnings});
+  }
+  const value=JSON.stringify({version:freezeSchemaVersion,kind:'zee-rp-html-draft',name:parsed.name,requiredNative:required,pages});
+  need(Buffer.byteLength(value)<16*1024*1024,'The frozen HTML package exceeds 16 MiB','E_DESIGN_SIZE');
+  const sha256=hash(value);
+  const path=draftPrefix+'.design-'+sha256.slice(0,16)+'.json';
+  assertWritable(path);
+  mkdirSync(dirname(path),{recursive:true});
+  try{writeFileSync(path,value,{flag:'wx'});}catch(error){
+    if(error.code!=='EEXIST'||hash(readFileSync(path))!==sha256)throw error;
+  }
+  const draft={path,sha256};
+  const ready=describeNativeHtmlDesign({draft,cwd});
+  return {ok:true,status:'awaiting-mapping',stage:'map-native',route:'html-native-design',draft,requiredNative:required,
+    pages:pages.map(({id,name,viewport,sourceSha256,geometrySha256,measured,warnings})=>({id,name,viewport,sourceSha256,geometrySha256,
+      measured:measured.slice(0,65),...(measured.length>65?{fullLocatorListInDraft:true}:{}),warnings})),
+    next:{discover:{tool:'studio_describe',arguments:{topic:'html-design',draft}}, mappingContract:ready},
+    supportingNote:'No .rp has been constructed. Original HTML and its anchor positions are frozen; bind intent, not visual resemblance.'};
+}
+
+export function readFrozenDesign(draft,cwd){
+  need(allKeys(draft,['path','sha256'])&&typeof draft.path==='string'&&/^[a-f0-9]{64}$/.test(draft.sha256??''),
+    'Supply draft:{path,sha256} from the freeze response','E_DESIGN_DRAFT');
+  const path=resolve(resolveWorkDir(cwd),draft.path);
+  assertNotProtected(path);
+  const stat=statSync(path);
+  need(stat.isFile()&&stat.size<16*1024*1024,'Frozen design exceeds the readable size limit','E_DESIGN_DRAFT');
+  const bytes=readFileSync(path);
+  need(hash(bytes)===draft.sha256,'Frozen design changed. Freeze a new revision instead of compiling stale mappings.','E_DESIGN_DRAFT_STALE');
+  const value=JSON.parse(bytes.toString('utf8'));
+  need(value.version===freezeSchemaVersion&&value.kind==='zee-rp-html-draft'&&Array.isArray(value.pages),'Unrecognized frozen design','E_DESIGN_DRAFT');
+  return {draft:{path,sha256:draft.sha256},value};
+}
+
+export function saveDesignProvenance(directory,payload){
+  if(!payload)return;
+  const sourceDir=resolve(directory,'authored-html');
+  mkdirSync(sourceDir,{recursive:true});
+  for(const page of payload.frozen.pages)
+    writeFileSync(resolve(sourceDir,page.id+'.html.txt'),page.html,{encoding:'utf8',flag:'wx'});
+  const pages=payload.frozen.pages.map(({id,name,viewport,sourceSha256,geometrySha256})=>({id,name,viewport,sourceSha256,geometrySha256,
+    source:'authored-html/'+id+'.html.txt'}));
+  const map=JSON.stringify(payload.mapping,null,2)+'\n';
+  const source={version:1,draftSha256:payload.draft.sha256,mappingSha256:hash(map),requiredNative:payload.frozen.requiredNative,pages};
+  writeFileSync(resolve(directory,'frozen-design.json'),JSON.stringify(source,null,2)+'\n',{flag:'wx'});
+  writeFileSync(resolve(directory,'native-mapping.json'),map,{flag:'wx'});
+}
+
+export function copyDesignProvenance(from,to,expected){
+  if(!expected)return;
+  const bounded=(name,limit)=>{
+    const path=resolve(from,name);
+    assertNotProtected(path);
+    const stat=lstatSync(path,{throwIfNoEntry:false});
+    need(stat?.isFile()&&stat.size<=limit,'Missing or untrusted design companion: '+name,'E_DESIGN_PROVENANCE');
+    return readFileSync(path);
+  };
+  const header=bounded('frozen-design.json',64*1024);
+  const manifest=JSON.parse(header.toString('utf8'));
+  need(manifest.version===1&&manifest.draftSha256===expected&&Array.isArray(manifest.pages)&&manifest.pages.length<=6,
+    'Design companion does not match its source lineage','E_DESIGN_PROVENANCE');
+  const map=bounded('native-mapping.json',NATIVE_BYTES*2);
+  need(hash(map)===manifest.mappingSha256,'Native mapping companion changed','E_DESIGN_PROVENANCE');
+  const files=[['frozen-design.json',header],['native-mapping.json',map]];
+  const seen=new Set();
+  for(const {id,source,sourceSha256} of manifest.pages){
+    need(validId(id)&&source==='authored-html/'+id+'.html.txt'&&!seen.has(id),'Invalid design companion path','E_DESIGN_PROVENANCE');
+    seen.add(id);
+    const bytes=bounded(source,HTML_BYTES);
+    need(hash(bytes)===sourceSha256,'Frozen HTML companion changed: '+id,'E_DESIGN_PROVENANCE');
+    files.push([source,bytes]);
+  }
+  if(!to||resolve(from)===resolve(to))return;
+  for(const [relative,bytes] of files){
+    const path=resolve(to,relative);
+    assertWritable(path);
+    mkdirSync(dirname(path),{recursive:true});
+    try{writeFileSync(path,bytes,{flag:'wx'});}catch(error){
+      if(error.code!=='EEXIST'||!lstatSync(path).isFile()||hash(readFileSync(path))!==hash(bytes))throw error;
+    }
+  }
+}
+
+export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={}) {
+  let parsed,mapping=null,source=null;
+  if(design?.draft!==undefined){
+    need(allKeys(design,['draft','mapping'])&&allKeys(design.mapping,['native','pages'])
+      &&Buffer.byteLength(JSON.stringify(design.mapping))<=NATIVE_BYTES,'Post-HTML conversion needs the frozen draft and an explicit mapping object');
+    const {draft,value}=readFrozenDesign(design.draft,cwd);
+    parsed=parseDesignInput({name:value.name,pages:value.pages.map(({id,name,html,viewport})=>({id,name,html,viewport})),
+      native:design.mapping.native},cwd);
+    mapping=design.mapping.pages??{};
+    need(object(mapping)&&Object.keys(mapping).every(id=>parsed.descriptors.some(p=>p.id===id)),
+      'A mapping page must exist in the frozen HTML');
+    source={draft,frozen:value,mapping:structuredClone(design.mapping)};
+  }else{
+    need(design?.mode==='inline-compat','Freeze the HTML before requesting native conversion','E_DESIGN_FREEZE_REQUIRED');
+    const {mode,...input}=design;
+    parsed=parseDesignInput(input,cwd);
+  }
+  const {descriptors,projectNative}=parsed;
+  validateNativeContract(projectNative);
+  const reports=[];
+  let spec;
+  for (const {id,name:pageName,html,vp} of descriptors){
+    const pageMap=mapping===null?null:(mapping[id]??{});
+    const vectors=pageMap?.vectors??[];
+    need(Array.isArray(vectors)&&vectors.length<=12&&vectors.every(validId)&&new Set(vectors).size===vectors.length,
+      'Choose unique measured SVG IDs for post-HTML promotion');
+    const captured=await captureDesign(html,vp,{vectors,late:source!==null});
+    if(source)unopened(captured);
+    const effectiveDomain=domain??(vp.width<=520?'mobile':'web');
+    const ordinary=normalizeHtmlSnapshot(captured.snapshot,{vp,domain,assetsDir,fitCanvas:'viewport',
+      name:parsed.name??name,effectiveDomain,editableDesign:true});
+    if(source){
+      const sealed=source.frozen.pages.find(page=>page.id===id);
+      need(sealed.sourceSha256===hash(html)&&sealed.geometrySha256===measureRecord(ordinary).geometry,
+        'Measured layout differs from the frozen original; re-freeze instead of silently binding elsewhere: '+id,'E_DESIGN_LAYOUT_DRIFT');
+    }
+    const item=applyDesign(ordinary,captured.details,{id,name:pageName},projectNative,pageMap);
+    if(!spec)spec={...ordinary.spec,...projectNative,authoringRoute:'html-native-design',pages:[]};
+    need(!spec.pages.some(p=>p.name===item.page.name),'Native Axure page names must be distinct: '+item.page.name,'E_DESIGN_NAME');
+    spec.pages.push(item.page);
+    reports.push({...item.report,viewport:vp,requestsBlocked:captured.blocked});
+  }
+  const hard=source?.frozen.requiredNative??[];
+  for(const wanted of hard)need(reports.some(p=>(!wanted.page||p.id===wanted.page)&&
+    p.nativeSlots.some(w=>w.type===wanted.type&&(!wanted.target||w.id===wanted.target))),
+    'Required native '+wanted.type+' is not in the mapping. Use a real supported binding or the full native route.', 'E_DESIGN_REQUIRED_NATIVE');
+  if(source)spec.designLineage={draftSha256:source.draft.sha256,requiredNative:hard};
+  return {spec,provenance:source,report:{route:'html-native-design',stage:source?'mapped':'inline-compat',requiredNative:hard,
+    ...(source?{draftSha256:source.draft.sha256}:{}),pages:reports,compatibility:'browser-measured fixed viewport; user-visible behavior is the declaration, not HTML scripts'}};
+}

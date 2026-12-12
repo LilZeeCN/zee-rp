@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh"><meta charset="UTF-8"><title>风痕档案 · 一道补胶</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:#272131;color:#fff0db}body{font:15px/1.55 "Noto Sans CJK SC",sans-serif}
+main{width:390px;margin:auto;padding:23px 24px 20px}
+.mast{display:flex;justify-content:space-between;color:#f1aa91;font:700 13px/1.6 "Liberation Mono",monospace;border-bottom:1px solid #877588;padding-bottom:10px}
+.label{margin:13px 0 0;font-size:13px;color:#e0bdb2}
+h1{font:700 34px/1.28 "Noto Serif CJK SC",serif;margin:3px 0 7px}
+.lead{margin:0;font-size:14px;color:#e4c8c4}.figure{margin-top:8px;padding:0 0 5px}
+.figure svg{display:block;width:342px;height:302px}.plate-source{font:13px/1.4 "Noto Sans CJK SC",sans-serif;color:#e4c8c4;text-align:center;margin:0}
+.mode{border-top:1px solid #877588;margin-top:13px;padding:13px 0 0}
+.mode h2{font-size:18px;margin:0 0 3px;color:#f5c982}.mode p{margin:0;color:#ffecec;font-size:14px}
+.action{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+button{height:43px;font:700 14px "Noto Sans CJK SC",sans-serif;cursor:pointer;border:1px solid #ffaf95;background:#ffaf95;color:#272131}
+#daylight{background:#272131;color:#ffe9d0;border-color:#c89b9c}
+footer{color:#d6b8bf;font-size:12px;margin-top:14px}
+.hidden{visibility:hidden}
+</style>
+<main>
+ <div class="mast" id="record-mast" data-rp-native-copy><span>WIND EDGE ARCHIVE</span><span>09 / 1958</span></div>
+ <p class="label">虫胶唱片 / 侧光观察记录</p>
+ <h1 id="record-title">一道补胶，留在八点钟。</h1>
+ <p class="lead">用同一个刻度看两种照明。磨损明显，修补却未必在自然光下露面。</p>
+ <div class="figure">
+   <svg id="disc-art" data-rp-native viewBox="0 0 342 302" preserveAspectRatio="none" stroke-linecap="round" stroke-linejoin="round">
+     <title>唱片及修补位置示意</title>
+     <path id="disc" d="M171 20 C242 20 299 77 299 148 C299 219 242 276 171 276 C100 276 43 219 43 148 C43 77 100 20 171 20 Z" fill="#413350" stroke="#d7a79f" stroke-width="2"/>
+     <path id="groove-outer" d="M171 36 C234 36 283 85 283 148 C283 211 234 260 171 260 C108 260 59 211 59 148 C59 85 108 36 171 36 Z" fill="none" stroke="#897287" stroke-width="1.2"/>
+     <path id="groove-middle" d="M171 52 C225 52 267 94 267 148 C267 202 225 244 171 244 C117 244 75 202 75 148 C75 94 117 52 171 52 Z" fill="none" stroke="#897287" stroke-width="1.2"/>
+     <path id="groove-inner" d="M171 67 C217 67 252 102 252 148 C252 194 217 229 171 229 C125 229 90 194 90 148 C90 102 125 67 171 67 Z" fill="none" stroke="#897287" stroke-width="1.2"/>
+     <path id="paper" d="M171 95 C202 95 224 117 224 148 C224 179 202 201 171 201 C140 201 118 179 118 148 C118 117 140 95 171 95 Z M171 141 C166 141 164 144 164 148 C164 153 166 155 171 155 C176 155 178 153 178 148 C178 144 176 141 171 141 Z" fill-rule="evenodd" fill="#eb957b"/>
+     <path id="day-scrape" d="M218 72 C233 84 249 85 256 100 M235 74 L251 78" fill="none" stroke="#f3c397" stroke-width="3"/>
+     <path id="uv-seam" class="hidden" d="M58 190 C66 220 79 229 104 244 M67 194 L86 205 L92 218 L113 231" fill="none" stroke="#cdf691" stroke-width="5"/>
+     <path id="uv-guide" class="hidden" d="M22 230 H37 L63 213 M35 251 H63 L80 232" fill="none" stroke="#cdf691" stroke-width="2"/>
+     <path id="axes" d="M171 12 V20 M171 276 V284 M35 148 H43 M299 148 H307" fill="none" stroke="#ffbfa0" stroke-width="2"/>
+   </svg>
+   <p class="plate-source">同一唱片・上方是 12 点方向</p>
+ </div>
+ <section class="mode">
+   <h2 id="illumination-mode">自然光 / 表面磨痕</h2>
+   <p id="reading">先看右上方的浅色划痕。补胶不在这里。</p>
+   <div class="action"><button id="ultraviolet" type="button">紫外照明</button><button id="daylight" type="button">自然光</button></div>
+ </section>
+ <footer>档案示意・不是实物拍摄。样品年代：1958 年。</footer>
+</main>
+<script type="application/json" id="rp-native-contract">
+{"click":{"ultraviolet":[{"type":"show","target":"uv-seam"},{"type":"show","target":"uv-guide"},{"type":"hide","target":"day-scrape"},{"type":"set-text","target":"illumination-mode","text":"紫外光 / 八点钟补胶"},{"type":"set-text","target":"reading","text":"左下方出现荧光补胶弧。圆心与唱片位置保持不动。"}],"daylight":[{"type":"hide","target":"uv-seam"},{"type":"hide","target":"uv-guide"},{"type":"show","target":"day-scrape"},{"type":"set-text","target":"illumination-mode","text":"自然光 / 表面磨痕"},{"type":"set-text","target":"reading","text":"先看右上方的浅色划痕。补胶不在这里。"}]}}
+</script>
+<script>
+const script = document.getElementById('rp-native-contract');
+for (const [id, actions] of Object.entries(JSON.parse(script.textContent).click)) {
+  document.getElementById(id).addEventListener('click', () => {
+    for (const a of actions) {
+      const target = document.getElementById(a.target);
+      if (a.type === 'set-text') target.textContent = a.text;
+      else target.style.visibility = a.type === 'show' ? 'visible' : 'hidden';
+    }
+  });
+}
+</script>
+</html>

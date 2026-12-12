@@ -77,7 +77,7 @@ function rgbToHex(cssColor) {
   return `#${hex}`;
 }
 
-async function extractInBrowserDom() {
+async function extractInBrowserDom(design = false, late = false, vectors = []) {
     const SKIP = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'HEAD', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'OPTION', 'SOURCE', 'TRACK']);
     const INLINE_TEXT_ONLY = new Set(['SPAN', 'STRONG', 'EM', 'B', 'I', 'U', 'SMALL', 'CODE', 'MARK', 'ABBR', 'TIME', 'SUP', 'SUB']);
     const sx = window.scrollX || 0;
@@ -138,6 +138,25 @@ async function extractInBrowserDom() {
     };
 
     let count = 0;
+    let truncated = false;
+    const warnings = [];
+    const seen = new Set();
+    const warn = (el, feature) => {
+      if (warnings.length < 100) warnings.push({ node: el.id || el.localName, feature });
+    };
+    if (design) {
+      for (const el of document.querySelectorAll('[id]')) {
+        if (seen.has(el.id)) throw Error('Duplicate HTML id: '+el.id);
+        seen.add(el.id);
+      }
+      if (document.querySelectorAll('*').length > 1600) throw Error('HTML exceeds the 1600-element design limit');
+      if ([...document.images].some(img => !/^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(img.currentSrc || img.src)))
+        throw Error('Design images must be embedded PNG/JPEG/WebP/GIF data');
+      if (document.querySelector('iframe,object,embed,video,audio,canvas,meta[http-equiv="refresh" i]'))
+        throw Error('Live embedded content and automatic navigation are not allowed in editable design');
+      if ([...document.images].some(img=>!img.complete || !img.naturalWidth))
+        throw Error('An embedded design image could not be decoded');
+    }
     const MAX_NODES = 420;
     const labelTextForControl = el => {
       if (el.labels && el.labels.length > 0) return (el.labels[0].textContent || '').trim();
@@ -150,7 +169,15 @@ async function extractInBrowserDom() {
 
     const onlyInlineChildren = el => {
       if (el.children.length === 0) return true;
-      return Array.from(el.children).every(ch => INLINE_TEXT_ONLY.has((ch.tagName || '').toUpperCase()) && ch.children.length === 0);
+      if(late && Array.from(el.children).some(ch=>ch.id) &&
+         !Array.from(el.childNodes).some(ch=>ch.nodeType===Node.TEXT_NODE&&ch.textContent.trim()))
+        return false; // Keep explicitly named HTML leaves individually addressable.
+      return Array.from(el.children).every(ch => {
+        const tag=(ch.tagName||'').toUpperCase();
+        if (design && tag==='BR')return true;
+        if(design && ['absolute','fixed','sticky'].includes(getComputedStyle(ch).position))return false;
+        return INLINE_TEXT_ONLY.has(tag) && ch.children.length === 0;
+      });
     };
 
     const parseRadius = cs => {
@@ -179,13 +206,30 @@ async function extractInBrowserDom() {
     };
 
     const walk = async (el, depth) => {
-      if (!el || depth > 16 || count >= MAX_NODES) return null;
+      if (!el) return null;
+      if (depth > 16 || count >= MAX_NODES) { truncated = true; return null; }
       const tag = (el.tagName || '').toUpperCase();
       if (SKIP.has(tag)) return null;
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return null;
-      const rect = el.getBoundingClientRect();
+      const actualRect=el.getBoundingClientRect();
+      // A perfectly valid absolute-positioned composition can leave body at
+      // zero CSS height. Its root canvas is the viewport, not body content.
+      const rect=design&&el===document.body
+        ? {left:Math.min(0,actualRect.left),top:Math.min(0,actualRect.top),
+          width:Math.max(window.innerWidth,actualRect.width),height:Math.max(window.innerHeight,actualRect.height)}
+        : actualRect;
       if (rect.width < 2 || rect.height < 2) return null;
+      if (design) {
+        const isMedia = tag === 'IMG';
+        if (cs.transform !== 'none' || cs.rotate !== 'none' || cs.scale !== 'none' || cs.translate !== 'none') warn(el, 'CSS transform projected as bounding box');
+        if (cs.backgroundImage !== 'none' && !cs.backgroundImage.includes('gradient')) warn(el, 'CSS background image omitted; use an explicit <img>');
+        if (cs.clipPath !== 'none' || cs.maskImage !== 'none' || cs.filter !== 'none' || cs.backdropFilter !== 'none' || cs.mixBlendMode !== 'normal') warn(el, 'CSS clip/mask/filter/blend not guaranteed in Axure');
+        if (['::before','::after'].some(p=>!['normal','none'].includes(getComputedStyle(el,p).content))) warn(el, 'CSS pseudo-element ignored; use a named real element');
+        if (['scroll','auto','hidden'].some(o=>o===cs.overflowX||o===cs.overflowY) && (el.scrollWidth>rect.width+2||el.scrollHeight>rect.height+2)) warn(el, 'nested CSS scrolling/clipping may differ');
+        if ((isMedia || tag === 'SVG' && !el.hasAttribute('data-rp-native') && !vectors.includes(el.id)) && (rect.width > 3840 || rect.height > 2160)) throw Error('A media asset exceeds the drawable budget: '+el.id);
+        if (isMedia && cs.objectFit !== 'fill') warn(el, 'image object-fit projected as its measured image box');
+      }
 
       count++;
       const absX = Math.round(rect.left + sx);
@@ -193,9 +237,14 @@ async function extractInBrowserDom() {
       const w = Math.max(2, Math.round(rect.width));
       const h = Math.max(2, Math.round(rect.height));
 
-      const bgImg = cs.backgroundImage && cs.backgroundImage !== 'none' && cs.backgroundImage.includes('gradient')
-        ? cs.backgroundImage
-        : null;
+      // A URL blocked during measurement must not survive as paint in the
+      // generated offline preview.
+      const supportedDesignGradient=design && cs.backgroundImage.includes('gradient')
+        && !/\b(?:url|image(?:-set)?|cross-fade|element)\s*\(/i.test(cs.backgroundImage);
+      const bgImg = (!design && cs.backgroundImage.includes('gradient') || supportedDesignGradient)
+        ? cs.backgroundImage : null;
+      if(design && cs.backgroundImage!=='none'&&!supportedDesignGradient&&cs.backgroundImage.includes('gradient'))
+        warn(el,'CSS gradient with external or unsupported paint omitted');
       const fill = bgImg || toHex(cs.backgroundColor);
       const radius = parseRadius(cs);
       const borders = extractBorders(cs);
@@ -208,10 +257,14 @@ async function extractInBrowserDom() {
       const rawLh = parseFloat(cs.lineHeight);
       const lineHeight = Number.isFinite(rawLh) && rawLh > 0 ? Math.round(rawLh) : undefined;
       const textAlign = ['center', 'right', 'left'].includes(cs.textAlign) ? cs.textAlign : undefined;
-      const fontFamily = (cs.fontFamily || '').split(',')[0]?.replace(/["']/g, '').trim() || undefined;
+      const requestedFamily = (cs.fontFamily || '').split(',')[0]?.replace(/["']/g, '').trim() || undefined;
+      const fontFamily=design&&requestedFamily&&!/^[\p{L}\p{N}_. -]{1,100}$/u.test(requestedFamily) ? undefined : requestedFamily;
+      if(design&&requestedFamily&&!fontFamily)warn(el,'unsafe or unsupported font family ignored');
 
       const base = {
         domId: el.id || null,
+        ...(design ? { name: el.getAttribute('data-rp-name') || undefined, keep: !!el.id,
+          order: cs.position==='static' ? 0 : (Number(cs.zIndex) || 0) * 2 + 1 } : {}),
         tag,
         absX,
         absY,
@@ -224,6 +277,7 @@ async function extractInBrowserDom() {
         ...(opacity !== undefined ? { opacity } : {}),
       };
 
+      if (design && el.hasAttribute('data-rp-slot')) return {...base, kind:'box', children:[]};
       if (tag === 'HR') {
         return { ...base, kind: 'divider', color: borders.stroke || fill || '#CBD5E1' };
       }
@@ -232,6 +286,8 @@ async function extractInBrowserDom() {
         return { ...base, kind: 'image', dataUrl, alt: el.alt || '' };
       }
       if (tag === 'SVG') {
+        if (design && (el.hasAttribute('data-rp-native') || vectors.includes(el.id))) return {...base, kind:'box',children:[]};
+        if (design) warn(el, 'unmarked SVG imported as one image, not editable curves');
         const dataUrl = await svgToDataUrl(el);
         return { ...base, kind: 'image', dataUrl, isSvg: true };
       }
@@ -323,7 +379,12 @@ async function extractInBrowserDom() {
       }
 
       if (onlyInlineChildren(el)) {
-        const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 400);
+        const rawText=(el.innerText || el.textContent || '').trim();
+        const fullText=design
+          ? rawText.split('\n').map(line=>line.trim().replace(/[\t ]+/g,' ')).join('\n')
+          : rawText.replace(/\s+/g,' ');
+        if (design && fullText.length>4000) throw Error('Editable copy longer than 4000 chars: '+(el.id||tag));
+        const txt=design ? fullText : fullText.slice(0,400);
         if (txt && !el.closest('label[for]')) {
           const range = document.createRange();
           range.selectNodeContents(el);
@@ -358,7 +419,7 @@ async function extractInBrowserDom() {
             absX: adjAbsX,
             w: extraW,
             textPaddingX: fill || borders.stroke ? Math.round((padL + padR) / 2) : 0,
-            ...(distinct.size > 1 ? { spans } : {}),
+            ...(distinct.size > 1 && !fullText.includes('\n') ? { spans } : {}),
             kind: isPara ? 'paragraph' : 'label',
             text: txt,
             ...(color ? { color } : {}),
@@ -376,7 +437,8 @@ async function extractInBrowserDom() {
         const parsed = await walk(ch, depth + 1);
         if (parsed) children.push(parsed);
       }
-      if (!children.length && !fill && !borders.stroke && !shadow) return null;
+      if (design) children.sort((a,b)=>a.order-b.order);
+      if (!children.length && !fill && !borders.stroke && !shadow && !(late&&el.id)) return null;
       return { ...base, kind: 'box', children };
     };
 
@@ -404,14 +466,14 @@ async function extractInBrowserDom() {
     }
     const rootTree = await walk(document.body, 0);
     return {
-      title: document.title || 'HTML 导入页',
+      title: document.title || (design ? null : 'HTML 导入页'),
       url: location.href,
       bodyFill: toHex(bodyCs.backgroundColor) || toHex(getComputedStyle(document.documentElement).backgroundColor) || '#FFFFFF',
       pageW: Math.max(320, Math.round(document.documentElement.scrollWidth || window.innerWidth)),
       pageH: Math.max(320, Math.round(document.documentElement.scrollHeight || window.innerHeight)),
       root: rootTree,
       contentBounds,
-      behaviors,
+      behaviors, warnings, truncated,
     };
 }
 
@@ -429,6 +491,7 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
     && cur.opacity === undefined
     && Array.isArray(cur.children)
     && cur.children.length === 1
+    && !cur.keep
     && cur !== state.rootRef
   ) {
     cur = cur.children[0];
@@ -447,12 +510,15 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
   const out = {
     id,
     type: cur.kind === 'box' ? 'box' : cur.kind,
-    x: cur === state.rootRef ? 0 : Math.max(0, relX),
-    y: cur === state.rootRef ? 0 : Math.max(0, relY),
+    x: cur === state.rootRef ? 0 : state.editableDesign ? relX : Math.max(0, relX),
+    y: cur === state.rootRef ? 0 : state.editableDesign ? relY : Math.max(0, relY),
     w: Math.max(4, Math.round(cur.w)),
     h: Math.max(4, Math.round(cur.h)),
   };
 
+  if (cur.name) out.name=cur.name;
+  if (state.editableDesign && state.usedExactIds.has(id) && cur.domId!==id)
+    throw Object.assign(Error('HTML id conflicts with a generated RP/1 id: '+id), { code:'E_DESIGN_ID' });
   if (cur.domId && !state.nodesByDomId.has(cur.domId)) state.nodesByDomId.set(cur.domId, out);
   if (out.type === 'box') out.layout = 'stack';
   if (cur.fill) {
@@ -681,8 +747,21 @@ export async function importHtmlToRp1Spec(input, {
       throw Object.assign(new Error(`无法从页面提取可见结构：${targetUrl}`), { code: 'E_HTML_EXTRACT_EMPTY' });
     }
 
+    return normalizeHtmlSnapshot(extracted, { vp, domain, assetsDir, fitCanvas, name, effectiveDomain, localHtmlPath, targetUrl });
+  } finally {
+    try { await browser?.close(); } catch {}
+    try { server?.close(); server?.closeAllConnections?.(); } catch {}
+  }
+}
+
+
+export { extractInBrowserDom };
+
+export function normalizeHtmlSnapshot(extracted, {
+  vp, domain, assetsDir, fitCanvas, name, effectiveDomain, localHtmlPath, targetUrl, editableDesign=false,
+}) {
     const state = {
-      rootRef: extracted.root,
+      rootRef: extracted.root, editableDesign, usedExactIds:new Set(),
       seq: 0,
       usedIds: new Set(['root']),
       assetsDir,
@@ -695,6 +774,22 @@ export async function importHtmlToRp1Spec(input, {
       bgHistogram: new Map(),
       textHistogram: new Map(),
     };
+    if (editableDesign) {
+      if (extracted.truncated) throw Object.assign(Error('Design exceeds the 420 drawable node / 16 level limit'),{code:'E_DESIGN_NODE_LIMIT'});
+      const seen=new Set(['root']);
+      const collect=n=>{
+        if (n.domId && n!==extracted.root) {
+          if (!/^[A-Za-z_][A-Za-z0-9_-]{0,55}$/.test(n.domId)||seen.has(n.domId))
+            throw Object.assign(Error('Editable HTML requires unique RP/1 ids: '+n.domId), {code:'E_DESIGN_ID'});
+          seen.add(n.domId);state.usedExactIds.add(n.domId);
+        }
+        for(const child of n.children||[])collect(child);
+      };
+      collect(extracted.root);
+      if (extracted.pageW > 3840 || extracted.pageH > 4800) throw Object.assign(Error('Design canvas exceeds 3840 × 4800'),{code:'E_DESIGN_CANVAS'});
+      // HTML may scroll vertically; record the authored viewport and warn about horizontal expansion.
+      if (extracted.pageW>vp.width) extracted.warnings.push({node:'root',feature:'horizontal overflow: full-width content is preserved but exceeds the requested viewport'});
+    }
     const bounds = extracted.contentBounds;
     const narrow = bounds && bounds.right - bounds.x <= vp.width * 0.75;
     const cropContent = bounds && (fitCanvas === 'content' || (fitCanvas === 'auto' && narrow));
@@ -711,7 +806,10 @@ export async function importHtmlToRp1Spec(input, {
         ? Math.max(320, Math.min(4800, Math.ceil(bounds.bottom)))
         : Math.max(rootNode.h, Math.min(4800, extracted.pageH || vp.height));
     }
-    const behaviorReport = importHtmlBehaviors(extracted.behaviors, state, localHtmlPath ? pathToFileURL(localHtmlPath).href : extracted.url);
+    const behaviorReport = editableDesign
+      ? { detected: extracted.behaviors.length, converted: 0, dropped: extracted.behaviors.length,
+        handling: 'HTML code/links are never run or translated; declare native actions.' }
+      : importHtmlBehaviors(extracted.behaviors, state, localHtmlPath ? pathToFileURL(localHtmlPath).href : extracted.url);
     rootNode.fill = rootNode.fill || extracted.bodyFill || '#FFFFFF';
 
     const topSolidColor = map => [...map.entries()].find(([c]) => /^#[0-9A-Fa-f]{6}$/.test(c))?.[0];
@@ -744,6 +842,14 @@ export async function importHtmlToRp1Spec(input, {
       ],
     };
 
+    const summary = {
+      behaviorReport, fitCanvas,
+      url: localHtmlPath ? basename(localHtmlPath) : targetUrl,
+      title: extracted.title || null, pageW, pageH, nodeCount: state.nodeCount,
+      formControlCount: state.formControlCount, imageCount: state.imageCount, svgCount: state.svgCount,
+      ...(editableDesign ? { warnings: extracted.warnings } : {}),
+    };
+    if (editableDesign) return { spec, assets: state.savedAssets, summary };
     const dslProc = spawnPythonSync(['-B', '-c', `
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -762,20 +868,6 @@ sys.stdout.write(spec_to_dsl(json.loads(sys.stdin.read())))
       spec,
       rp1Text: `# HTML 行为接管：发现 ${behaviorReport.detected}，转换 ${behaviorReport.converted}，未转换 ${behaviorReport.dropped}。\n${dslProc.stdout}`,
       assets: state.savedAssets,
-      summary: {
-        behaviorReport, fitCanvas,
-        url: localHtmlPath ? basename(localHtmlPath) : targetUrl,
-        title: extracted.title || null,
-        pageW,
-        pageH,
-        nodeCount: state.nodeCount,
-        formControlCount: state.formControlCount,
-        imageCount: state.imageCount,
-        svgCount: state.svgCount,
-      },
+      summary,
     };
-  } finally {
-    try { await browser?.close(); } catch {}
-    try { server?.close(); server?.closeAllConnections?.(); } catch {}
-  }
 }

@@ -56,7 +56,8 @@ export class JobManager {
     });
     delete args.async;
     const inputHashes = {};
-    for (const file of [args.source, args.sourcePath,
+    const designSources=Array.isArray(args.design?.pages)?args.design.pages.map(p=>p?.source):[args.design?.source];
+    for (const file of [...designSources.map(resolveInWork),resolveInWork(args.design?.draft?.path),args.source, args.sourcePath,
       typeof args.spec === 'string' && !args.spec.trimStart().startsWith('{') ? args.spec : null,
       args.baseRp, args.template, ...(type === 'revise-prototype' ? [args.rp, `${args.rp}.baseline.json`] : [])].filter(Boolean)) {
       const path = resolve(file);
@@ -94,7 +95,7 @@ export class JobManager {
           job.validation = job.result.verification ?? null;
           job.completedAt = new Date().toISOString();
           job.stdout = '';
-          this.complete(job, code, code === 0 && !['completed', 'merged', 'planned'].includes(job.result.status) ? '工作进程未返回成功状态' : '');
+          this.complete(job, code, code === 0 && !['completed', 'merged', 'planned', 'awaiting-mapping'].includes(job.result.status) ? '工作进程未返回成功状态' : '');
         } catch { this.complete(job, code ?? 1, '生成子进程未返回完整结果；请查看 stderr 和保留的构建现场。'); }
       });
       child.stdin.end(JSON.stringify({ type: job.type, arguments: job.input, inputHashes: job.inputHashes }));

@@ -29,8 +29,9 @@ import { expandSpec, pasteAxvg } from './axvg.mjs';
 import { createBlankProject } from './create-blank-project.mjs';
 import { writeNativeScene } from './native-scene.mjs';
 import { mergePages } from './merge-pages.mjs';
-import { authoringTools, captureOfficialHtmlScreenshot, isInlineRp1Text, readNativeInteractionSource, recipes, recipeSource, runWorkflow, pythonEnvironment, exportPrototype, verifyOfficialPreview, renamedCompanion, companionRenamedError } from './authoring-workflow.mjs';
+import { authoringTools, captureOfficialHtmlScreenshot, isInlineRp1Text, readNativeInteractionSource, recipeSource, runWorkflow, pythonEnvironment, exportPrototype, verifyOfficialPreview, renamedCompanion, companionRenamedError } from './authoring-workflow.mjs';
 import { importHtmlToRp1Spec, isHtmlInput } from './html-import.mjs';
+import { DESIGN_INPUT_SCHEMA } from './html-native-design.mjs';
 import { reviewImageStructure } from './image-structure.mjs';
 import { studioTools } from '../studio/mcp-contract.mjs';
 import { MCP_PROFILES, resolveMcpProfile } from './mcp-profile.mjs';
@@ -45,9 +46,11 @@ const visualRelationsSchema = JSON.parse(readFileSync(new URL('./rplang/visual-r
 // Keep the advertised tool compact. Final validation still runs through the
 // full RP/1 source contract and compiler, where scene bounds and IDs are known.
 const visualRelationsToolSchema = { type: visualRelationsSchema.type, required: visualRelationsSchema.required };
+const comparisonSchema=JSON.parse(readFileSync(new URL('./rplang/comparison-contract.json',import.meta.url),'utf8'));
 const semanticCompositionSchema = { type: 'object', required: ['title', 'blocks'],
-  properties: { visual: visualRelationsToolSchema },
-  description: 'Native layout. visual optionally binds an editable scene to a real input. Full shape: RP/1 source schema.' };
+  properties: { visual: visualRelationsToolSchema,
+    comparison: {type:comparisonSchema.type,required:comparisonSchema.required} },
+  description: 'Native layout. visual binds a scene to a numeric input; comparison encodes one table as paired readings and signed change. Full shape: RP/1 source schema.' };
 const resolveInWork = (p, explicitDir) => {
   if (typeof p !== 'string' || !p) return p;
   return isAbsolute(p) ? p : resolve(resolveWorkDir(explicitDir), p);
@@ -1885,6 +1888,14 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     let variantResults = undefined;
     if (Array.isArray(variants) && variants.length > 0) {
       variantResults = [];
+      const seenPreviews = new Map();
+      const previewKey = paths => {
+        const entries = Object.entries(paths).sort(([a],[b])=>a.localeCompare(b));
+        return entries.length && entries.every(([,p])=>p && pathExists(p))
+          ? JSON.stringify(entries.map(([k,p])=>[k,sha256Of(p)])) : null;
+      };
+      const baselinePreviewKey = previewKey(Object.fromEntries((plan.pages??[]).map(p=>[p.slug,p.previews?.preview2x??p.previews?.preview])));
+      if (baselinePreviewKey) seenPreviews.set(baselinePreviewKey,'baseline');
       for (let vIdx = 0; vIdx < Math.min(variants.length, 4); vIdx++) {
         const vItem = typeof variants[vIdx] === 'string' ? { id: variants[vIdx], theme: variants[vIdx] } : (variants[vIdx] || {});
         const vId = String(vItem.id || vItem.theme || `variant-${vIdx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -1897,13 +1908,19 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
         writeFileSync(vSrc, JSON.stringify(vSpec, null, 2) + '\n');
         const vCompiled = compilePrototype(vSrc, vDir, { strictAudit, autoHeal: Boolean(autoHeal) });
         const vPlan = pathExists(vCompiled.planPath) ? JSON.parse(readFileSync(vCompiled.planPath, 'utf8')) : { pages: [] };
+        const previews=Object.fromEntries((vPlan.pages??[]).map(p=>[p.slug,p.previews?.preview2x??p.previews?.preview]));
+        const key=vCompiled.ok ? previewKey(previews) : null;
+        const samePreviewAs=key ? seenPreviews.get(key) : null;
+        if (key && !samePreviewAs) seenPreviews.set(key,vId);
         variantResults.push({
           id: vId,
           name: vItem.name || vId,
           theme: vSpec.theme || null,
           ok: Boolean(vCompiled.ok),
           contactSheet: vCompiled.previews?.contactSheet && pathExists(vCompiled.previews.contactSheet) ? vCompiled.previews.contactSheet : null,
-          previews: Object.fromEntries((vPlan.pages ?? []).map(p => [p.slug, p.previews?.preview2x ?? p.previews?.preview])),
+          previews,
+          previewDifference: key ? samePreviewAs ? 'same-pixels' : 'different-pixels' : 'not-verified',
+          ...(samePreviewAs?{samePreviewAs}:{}),
         });
       }
     }
@@ -3792,7 +3809,7 @@ const paragraphSchema = {
 const richRunsSchema = {
   oneOf: [
     { type: 'array', items: paragraphSchema },
-    { type: 'object', properties: { paragraphs: { type: 'array', items: paragraphSchema }, defaults: { type: 'object' } }, required: ['paragraphs'], additionalProperties: false },
+    { type: 'object', properties: { paragraphs: { $ref: '#/properties/richRuns/oneOf/0' }, defaults: { type: 'object' } }, required: ['paragraphs'], additionalProperties: false },
   ],
 };
 const targetSchema = {
@@ -3863,9 +3880,10 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '生成可接手的 RP9 .rp；简单页面用 composition 写内容和规则，复杂画布用 root。',
+    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。',
     inputSchema: { type: 'object', properties: {
-      recipe: { type: 'string', enum: recipes.map(recipe => recipe.id) },
+      design: DESIGN_INPUT_SCHEMA,
+      recipe: { type: 'string', description: '已知的归档范例 ID；新创作传 spec 或 rp1' },
       rp1: { type: 'string' },
       spec: { oneOf: [
         { type: 'string' }, { type: 'object', properties: {
@@ -3908,8 +3926,35 @@ export const sessionTools = [
       includeStoryboard: { type: 'boolean' },
     }, required: ['output'], additionalProperties: false },
     handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
+      if(input.design!==undefined)return (async()=>{
+        const { generateCreativeDesign }=await import('../studio/mcp-adapter.mjs');
+        const preview=includeImage ?? (!verify && input.verifyMode!=='fast');
+        return generateCreativeDesign({...input,verify}, {
+          ...(preview||verify ? {preview:({rp,firstPage})=>verifyOfficialPreview({
+            rp,cwd:input.cwd,projectDir:input.projectDir,engine:verifyEngine??'studio-html',
+            page:firstPage.id,steps:verify?verifySteps??[]:[],
+            viewport:verifyViewport??{width:firstPage.pageW,height:firstPage.pageH+112},frame:'artboard',
+            proofDirectory:rp+'.source/proof',
+            ...(preview ? {screenshot:rp+'.source/preview.png',includeImage:true} : {}),
+            virtualClock,includeStoryboard,compact:input.compact!==false,noCache:true,
+          },{runWorkflow,exportHtml:exportPrototype})} : {}),
+        });
+      })();
       const rawHtmlCandidate = input.source ?? input.sourcePath;
       const htmlMode = isHtmlInput(rawHtmlCandidate);
+      const reviewImage = includeImage ?? (!verify && input.verifyMode !== 'fast');
+      const attachDraft = (result,images) => {
+        if (!reviewImage) return;
+        const path = result.contactSheet;
+        try {
+          if (path && lstatSync(path).size <= 1024 * 1024) {
+            images.push({ mimeType:'image/png', data:readFileSync(path).toString('base64') });
+            result.previewImage = 'attached';
+          } else result.previewImage = 'use-preview-paths';
+        } catch { result.previewImage = 'use-preview-paths'; }
+        result.visualReview = { status:'not-reviewed', source:'compiler-preview', notOfficialAxurePreview:true,
+          note:'编译预览用于查阅；audit.aestheticOk 仅表示预设规则通过，不表示审美或用户认可。' };
+      };
       const referenceProof = nativeReferenceVerification(input.recipe, input.output);
       const addNativeAcceptance = result => referenceProof && result.status === 'completed'
         ? { ...result, nativeAcceptance: { status: 'not-run', scope: 'this-artifact',
@@ -3918,19 +3963,7 @@ export const sessionTools = [
         const finish = result => {
           if (result.status !== 'completed') return result;
           const images = [];
-          if (includeImage) {
-            const path = result.contactSheet;
-            try {
-              if (path && lstatSync(path).size <= 1024 * 1024) {
-                images.push({ mimeType: 'image/png', data: readFileSync(path).toString('base64') });
-                result.previewImage = 'attached';
-              } else {
-                result.previewImage = 'use-preview-paths';
-              }
-            } catch {
-              result.previewImage = 'use-preview-paths';
-            }
-          }
+          attachDraft(result, images);
           const withProof = addNativeAcceptance(result);
           return images.length ? { ...withProof, mcpImages: images } : withProof;
         };
@@ -4003,19 +4036,7 @@ export const sessionTools = [
           }
 
           const images = [];
-          if (includeImage) {
-            const path = result.contactSheet;
-            try {
-              if (path && lstatSync(path).size <= 1024 * 1024) {
-                images.push({ mimeType: 'image/png', data: readFileSync(path).toString('base64') });
-                result.previewImage = 'attached';
-              } else {
-                result.previewImage = 'use-preview-paths';
-              }
-            } catch {
-              result.previewImage = 'use-preview-paths';
-            }
-          }
+          attachDraft(result, images);
           if (!verify) {
             return images.length ? { ...result, mcpImages: images } : result;
           }

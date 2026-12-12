@@ -97,7 +97,7 @@ export class StudioOperations{
     if(!['export-rp','explore','media','sync-native','export-code'].includes(kind))fail('E_OPERATION_KIND','不支持的操作类型');
     const requestKey=args.requestKey,input=structuredClone(args);
     for(const key of ['async','requestKey','url','port','projectDir'])delete input[key];
-    const allowed=kind==='export-rp'?['baseRevision','outRpPath','outReportPath']:kind==='media'?['baseRevision','sourcePath','crops','credit']:kind==='sync-native'?['baseRevision','rpPath','baseRpPath','baselinePath','mode','prefer','resolutions','previewHash','allowFormulaOverwrite']:kind==='export-code'?['baseRevision','outDir','resetRegistration']:['baseRevision','pageId','candidates','states','preserve','axes','limit'];
+    const allowed=kind==='export-rp'?['baseRevision','outRpPath','outReportPath']:kind==='media'?['baseRevision','sourcePath','crops','credit']:kind==='sync-native'?['baseRevision','rpPath','baseRpPath','baselinePath','mode','prefer','resolutions','previewHash','allowFormulaOverwrite']:kind==='export-code'?['baseRevision','outDir','resetRegistration']:['baseRevision','pageId','candidates','states','preserve','axes','limit','exploreMode'];
     if(Object.keys(input).some(key=>!allowed.includes(key)))fail('E_OPERATION_FIELD','长操作包含未支持字段；未创建任务');
     if(typeof requestKey!=='string'||!requestKey.trim()||requestKey.length>200)fail('E_OPERATION_KEY','async:true需要唯一requestKey，断连后用同一身份核对');
     if(!Number.isInteger(input.baseRevision))fail('E_OPERATION_REVISION','async:true需要当前baseRevision');
@@ -210,8 +210,8 @@ export async function runStudioOperation(directory,id){
     }else{
       await progress('opening-preview');const {startStudioServer}=await import('./server.mjs');({studio}=await startStudioServer({projectDir:workspace,port:0}));
       studio.operationProgress=progress;
-      const {previewCandidates}=await import('./candidate-explorations.mjs');const {exploreVariants}=await import('./explore.mjs');
-      result=request.input.candidates?await previewCandidates(studio,request.input):exploreVariants(request.doc,request.input);
+      const {exploreStudio}=await import('./candidate-explorations.mjs');
+      result=await exploreStudio(studio,request.input);
     }
     await studio?.stop();studio=null;
     delete result.mcpImages;

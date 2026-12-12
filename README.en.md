@@ -42,21 +42,16 @@ Studio is a free canvas for people and agents. Let AI build the first draft, the
 **RP/1** keeps pages, layout, components, variables and interactions together. Agents can target specific changes while the design keeps its structure, revision identity and a place to continue.
 
 ```text
-rp/1 target=9 name="Next encounter" domain=mobile theme=mobile-hifi
-
-page #home name="Discover" device=iphone-17-pro
-  phone-shell #shell title="Meet your feathered neighbors." gap=16
-    card #bird [fillxhug] title="A kingfisher by the water" body="Start your field notes with a flash of blue." actionText="Record this encounter" goto="notes"
-
-page #notes name="Journal" device=iphone-17-pro
-  phone-shell #shell title="My first field note" gap=16
-    input #note [fillx44] value="I spotted it by the water today."
-    button #back [fillx44] "Back to discovery" goto="home"
+rp/1 target=9 name="Prototype" domain=web
+page #home
+  button #continue "Continue" goto="details"
+page #details
+  label #status "Details opened"
 ```
 
 Grow a page into a complete flow, revise with `revise_prototype`, and merge supported native edits back into source.
 
-[RP/1 Schema](references/rp-language.schema.json)　↗　[Examples](examples/authoring/mobile-cards.rp1)
+[RP/1 Schema](references/rp-language.schema.json)
 
 <br>
 
@@ -70,6 +65,7 @@ Generate a native **`.rp`** and continue editing supported text, controls and la
 | **Axure** | Open native `.rp`, decompile existing `.rp` into Studio, or export back to `.rp1` via `studio_export(format:"rp1")` |
 | **Binary Toolchain** | `diff-rp` (GUID semantic diff), `repair-rp` (corrupt salvage), `downgrade-rp` (RP11→RP9), `build-library` (`.rplib`), [Live Web Workbench](https://lilzeecn.github.io/zee-rp/) ([offline standalone HTML](tools/rp-inspector/index.html)), [format invariant tests](test/rp-format-invariants-check.mjs), and `native-check --compile` |
 | **The browser** | Drag/swipe/timer previews; run cross-platform Chrome verification without Axure via `verify_prototype(engine:"studio-html")` |
+| **Original design** | [Freeze freely authored HTML/CSS/SVG, then map native Axure semantics](docs/html-native-design.md). Reuse actual measured geometry and preserve native data and behavior. Existing projects keep their native editing workflow. |
 | **HTML / URL / Image** | Pass local `.html`, `http(s)://` URLs or UI screenshots to `studio_open_project` / `generate_prototype` / `generate_from_image` |
 
 [Function registry](scripts/rplang/functions.json)　↗　[40-second workflow animation](https://github.com/LilZeeCN/zee-rp/releases/download/v0.2.1/zee-rp-zhixu-1080p60.mp4)
@@ -133,10 +129,15 @@ Run the generator directly. It builds blank projects and basic RP/1 layouts offl
 Synthesized projects include `Heading 1–6`, `Paragraph`, `Form Hint`, and `Form Disabled` in the Axure widget style list. Set `AXURE_BLANK_TEMPLATE_RP9` or `AXURE_BLANK_TEMPLATE_RP11` to inherit another project's styles or its Word specification configuration.
 
 ```sh
-node scripts/proto.mjs generate --spec examples/authoring/mobile-cards.rp1 --out-dir output/mobile-cards --out-rp output/mobile-cards.rp --backend native
+cat > my-source.rp1 <<'RP1'
+rp/1 target=9 name="First prototype" domain=web
+page #home
+  label #status "Prototype"
+RP1
+node scripts/proto.mjs generate --spec my-source.rp1 --out-dir output/first --out-rp output/first.rp --backend native
 ```
 
-Open `output/mobile-cards.rp` in Axure RP9 to edit it.
+Open `output/first.rp` in Axure RP9 to edit it.
 
 ### Discover and reuse an Axure library
 
@@ -200,6 +201,12 @@ Then give your agent a brief:
 Agents start with `studio_describe({"topic":"workflow"})`. Use `sourcePath` in `studio_open_project` to import RP/1, and `generate_prototype` for full native generation. Local authoring and full compilation have separately documented scopes.
 
 Native generation targets RP9; file tools handle RP9 / RP11 by version. Host evidence mainly covers macOS + Axure RP9. Some effects use embedded raster assets; fonts and previews depend on the host. Fractional-zoom sharpness and very large single boards remain bounded.
+
+Pass the original brief to `studio_stage`; it takes the platform from the actual artboard. Broad task categories do not select a finished reference, layout, or palette. In a flow container, mark editable regions with `context`, `primary-fact`, `visual-evidence`, `primary-action` or `supporting`. Default `studio_design(action:"explore")` compares different reading structures, not just style settings. For a parameter-only sweep choose `exploreMode:"parameters"`. Use `states` and optional per-state `relations` (CSS-pixel bounds) to check the actual initial and changed views. No structural score is a taste verdict.
+
+For matched measurements, put the facts once in `pages[].composition.comparison` (2–8 pairs in one unit; declare lower, higher, or neither as preferable). `generate_prototype` offers common-zero paired levels and a signed-change view. Bars, labels and the state-switch actions are editable in native .rp. Recompile after editing the data; changing a bar directly in Axure does not update the other view. [Input contract](scripts/rplang/comparison-contract.json)
+
+A bare `.rp` is imported in native paint order with editable geometry, groups, supported styles and eligible embedded images. `importCompatibility.nativeLayout` identifies unsupported native content. Leave the original intact; use the matching source or Studio bundle for a full source roundtrip.
 
 Structure, browser behavior and Axure save/reopen are separate checks. The offline browser reports its preview input. After a native edit it imports the current `.rp`, rather than accepting a stale project companion. The import may not reproduce every native image, control, or action and is not an official Axure preview. [Surface capabilities](scripts/surface-capabilities.json) · [Function registry](scripts/rplang/functions.json)
 

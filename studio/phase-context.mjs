@@ -1,10 +1,11 @@
+import { DESIGN_AUTHORING } from '../scripts/html-native-design.mjs';
 import { readFileSync } from 'node:fs';
 import { buildNodeIndex } from './document.mjs';
 import { resolveDocumentScene } from './scene-resolver.mjs';
 import { queryAuthoringNodes } from './authoring-query.mjs';
 import { getDesignGuidance } from './design-guidance.mjs';
 import { getDesignDecisions } from './design-decisions.mjs';
-import { listReferencePacks, getReferencePack } from './reference-packs.mjs';
+import { referenceVersionsFor, getReferencePack } from './reference-packs.mjs';
 import { COMMAND_CONTRACTS } from './command-contracts.mjs';
 import { getDesignCraft } from './design-craft.mjs';
 
@@ -67,14 +68,12 @@ function selectedTarget(doc, scene, target, stage) {
 export function getPhaseContext(args, { doc, scene = null, selections = null } = {}) {
   for (const key of Object.keys(args)) if (!['stage','intent','platform','maxBytes','brief','target','referencePackId','referencePageId','includeSource','includeImages','guideId','pageId','projectDir','url','port'].includes(key)) fail('E_DESIGN_CONTEXT_FIELD', `阶段入口不支持字段${key}`);
   if (!doc) fail('E_DESIGN_DOCUMENT', '阶段上下文需要已打开的权威工程');
-  const { stage = 'planning', intent = 'learning', platform = 'mobile', maxBytes = 12000 } = args;
+  const { stage = 'planning', intent = 'unspecified', maxBytes = 12000 } = args;
   if (!DESIGN_STAGES.includes(stage)) fail('E_DESIGN_STAGE', `stage应为${DESIGN_STAGES.join('/')}`);
   if (!Number.isInteger(maxBytes) || maxBytes < 4000 || maxBytes > 48000) fail('E_DESIGN_BUDGET', 'maxBytes需要4000–48000的文字JSON预算，图片体积单独报告');
-  if (args.pageId !== undefined) fail('E_DESIGN_REFERENCE_PAGE', '旧pageId表示栖羽参考页；阶段入口用referencePageId选参考页、target.pageId选工程页');
-  if (!['learning','task','editorial'].includes(intent)) fail('E_DESIGN_INTENT', 'intent应为learning/task/editorial');
+  if (args.pageId !== undefined) fail('E_DESIGN_REFERENCE_PAGE', '阶段入口用target.pageId选择工程页；referencePageId只配合明确的referencePackId');
+  if (!['learning','task','editorial','unspecified'].includes(intent)) fail('E_DESIGN_INTENT', 'intent应为learning/task/editorial');
   const brief = briefValue(args.brief);
-  const guidance = getDesignGuidance({ intent, platform, guideId: args.guideId });
-  const catalog = listReferencePacks();
   const currentScene=scene || resolveDocumentScene(doc);
   let sharedSelection=null;
   if(args.target?.selection!==undefined){
@@ -83,61 +82,70 @@ export function getPhaseContext(args, { doc, scene = null, selections = null } =
     sharedSelection=selections.resolve(doc,currentScene,args.target);
   }
   const target = selectedTarget(doc,currentScene,sharedSelection?.target || args.target,stage);
-  const decisions = getDesignDecisions(doc, { scope: target.scope, referenceVersions: Object.fromEntries(catalog.map(pack => [pack.id, pack.version])) });
+  const board = doc.pages.find(p=>p.id===target.selection?.page.id);
+  const boardPlatform = board?.domain || doc.domain;
+  const platform = args.platform ?? (boardPlatform==='web' ? 'web' : boardPlatform==='mobile' ? 'mobile'
+    : (board?.canvas?.w ?? 0)>=760 ? 'web' : 'mobile');
+  const routing = { intentSource: args.intent ? 'caller-provided' : 'unclassified',
+    platformSource: args.platform ? 'caller-provided' : board ? 'target-artboard' : 'document' };
+  if (args.platform && ['mobile','web'].includes(boardPlatform) && boardPlatform!==args.platform)
+    routing.note='指导平台与现有画板不同；studio_stage 不会替你改变画板尺寸。';
+  const guidance = getDesignGuidance({ intent, platform, guideId: args.guideId });
+  // Reference IDs explicitly recorded in this project still participate in
+  // versioned decisions. They are not gallery recommendations or auto-loaded.
+  const referenceVersions = referenceVersionsFor((doc.designDecisions || []).map(record => record.reference?.id));
+  const decisions = getDesignDecisions(doc, { scope: target.scope, referenceVersions });
   const rejected = new Set(decisions.rejected.map(record => record.reference?.id).filter(Boolean));
-  const preferred = decisions.effective.map(record => record.reference?.id).find(id => catalog.some(pack => pack.id === id && pack.intent === intent && pack.platform === platform));
-  const eligible = catalog.filter(pack => pack.intent === intent && pack.platform === platform && !rejected.has(pack.id));
-  const defaultId = {'learning:mobile':'deep-recall-mobile','task:web':'materials-desk-web','editorial:web':'shore-notes-web'}[`${intent}:${platform}`];
   const freshRoot = doc.pages.length === 1 ? doc.pages[0].root : null;
   const contentRoot = freshRoot?.type === 'phone-shell' && freshRoot.children?.length === 1 &&
     freshRoot.children[0].id === doc.pages[0].id + '_screen' && freshRoot.children[0].type === 'box'
     ? freshRoot.children[0] : freshRoot;
   const exploreExpression = stage === 'planning' && !!brief.task.trim() && !!contentRoot &&
-    !contentRoot.children?.length && !args.referencePackId && !args.includeSource && !args.includeImages &&
-    !preferred && !decisions.effective.some(record => record.subject === 'direction');
-  const selectedId = args.referencePackId || (stage !== 'edit' && !exploreExpression
-    ? preferred || eligible.find(pack => pack.id === defaultId)?.id || eligible[0]?.id : null);
+    !contentRoot.children?.length && !args.referencePackId &&
+    !decisions.effective.some(record => record.subject === 'direction');
+  const selectedId = args.referencePackId ?? null;
   const reference = selectedId ? getReferencePack(selectedId, { pageId: args.referencePageId, includeSource: args.includeSource === true, includeImages: args.includeImages === true }) : null;
   if (reference && reference.platform !== platform) fail('E_REFERENCE_PLATFORM', `参考包${selectedId}适用于${reference.platform}，请求为${platform}`);
   const { mcpImages, ...referenceData } = reference || {};
   const contract = stage === 'edit' ? COMMAND_CONTRACTS.setProperties : { syntax: 'rp1/sourceMode 与commands二选一',
     required: ['baseRevision', 'idempotencyKey', 'pageId'], modes: ['insert', 'update'], rule: '片段每个节点写稳定#ID；update只改显式字段，不推断删除。' };
   const selection = target.selection;
+  const designIsDefault=stage==='planning'&&!!brief.task.trim()&&!!contentRoot&&!contentRoot.children?.length&&!selection?.scopeIsExplicit;
+  const insert={tool:'studio_command',arguments:{baseRevision:doc.revision,idempotencyKey:'填写本次唯一修改ID',pageId:selection?.page.id,parentId:selection?.page.insertionParentId,sourceMode:'insert'},note:'用rp1添加有明确稳定ID的区域，保持既有内容。'};
+  if(designIsDefault)routing.authoringRoute='html-native-design';
+  else routing.authoringRoute='in-place-native';
   const payload = { ok: true, ready: !decisions.conflicts.length && (!selection || !selection.empty && selection.complete && selection.sourceScopeAvailable && !selection.nodes.some(node=>node.requiresFullSource || stage === 'edit' && !node.target?.editable)),
     binding: { documentId: doc.documentId, revision: doc.revision, contentHash: doc.contentHash, scope: target.scope, ...(sharedSelection?{selectionId:sharedSelection.selectionId}:{}) },
     stage: { current: stage, reason: '调用者明确选择的知识视角；不会自动写稿或强制重走全流程', rules: phaseRules[stage] },
-    intent, platform, brief, target: selection, decisions,
-    ...(exploreExpression ? { visualExpression: {
+    intent, platform, routing, brief, target: selection, decisions,
+    ...(designIsDefault ? {defaultNewDesign:DESIGN_AUTHORING}:{}),
+    ...(exploreExpression && !designIsDefault ? { visualExpression: {
       briefAuthority: '从原始资料确定读者必须理解的关系；保留已有文字、控件、事件和事实 ID。',
       rp1ThemeIds,
-      method: '先选合适的表达办法，再决定画面；可以借鉴不同领域如何表达同类关系，不复制页面。普通控件和排版本来更清楚时用朴素方案。',
-      deliver: '通过 generate_prototype 的普通 spec 入口生成可编辑 RP/1，支持 pages[].composition.visual（见工具契约），不拿截图替代元素。',
+      method: '提炼事实关系（对比、顺序、空间、因果等），尝试不同阅读结构；普通控件和排版本来更清楚时用朴素方案。',
+      deliver: 'Studio 可编辑区块使用 role: context / primary-fact / visual-evidence / primary-action / supporting；写入后 studio_design(action:explore) 会试不同阅读结构。完整 RP/1 可用显式 root；两组同单位实测可用 composition.comparison（同标尺实测和正负差值）；composition.visual 用于数字输入驱动。',
       inputBinding: 'visual.from 指向同页单行输入；values 是真实允许的有限数值文本。bindings 把场景内 box 的 x/y/width/height 绑定到该输入。只做实际需要的关系。',
 
-      evidence: '画面应忠实随真实状态改变，先核对实际预览和原生交互，不能把换色或通过编译当作设计提升。',
+      evidence: '把初始和操作后状态传给 explore.states；用 relations 断言画面几何关系，先验事实，再看图。参数检查不是审美判断。',
     } } : {}),
     ...(stage !== 'edit' ? {craft:getDesignCraft({stage,platform,decisions})} : {}),
     guidance: stage === 'edit' ? null : { id: guidance.guide.id, name: guidance.guide.name,
       composition: guidance.guide.composition, states: guidance.guide.states,
       ...(stage === 'refine' ? { typography: guidance.guide.typography, palette: guidance.guide.palette, spacing: guidance.guide.spacing } : {}),
       provenance: guidance.provenance },
-    referencePack: reference ? { ...referenceData, selectionReason: args.referencePackId ? '调用者显式指定' : preferred ? '匹配工程内有效决定及任务平台' : '匹配任务与平台的候选参考',
+    referencePack: reference ? { ...referenceData, selectionReason: '调用者按确切 ID 读取历史参考；不推定为本次创作方向',
       ...(rejected.has(selectedId) ? { warning: '该参考已被本工程拒绝；显式读取仅供比较，不作为默认采用依据。' } : {}) } : null,
-    availableReferencePacks: (stage === 'edit' ? [] : catalog).map(pack => ({ id: pack.id, name: pack.name, intent: pack.intent, platform: pack.platform, version: pack.version,
-      eligible: pack.intent === intent && pack.platform === platform && !rejected.has(pack.id) })),
-    authoring: { tool: 'studio_command', contract, ...(stage !== 'edit' ? {decisionContract: COMMAND_CONTRACTS.recordDesignDecision} : {}),
-      nextCall: stage === 'edit' ? {tool:'studio_command',arguments:{baseRevision:doc.revision,idempotencyKey:'填写本次唯一修改ID',...(sharedSelection?{selectionId:sharedSelection.selectionId}:{})},note:'commands取自target.nodes的suggestedEdit.command；仅替换意图修改的字段。此处只给公共参数，不重复返回完整正文。'} : {tool:'studio_command',arguments:{baseRevision:doc.revision,idempotencyKey:'填写本次唯一修改ID',pageId:selection?.page.id,parentId:selection?.page.insertionParentId,sourceMode:'insert'},note:'用rp1添加有明确稳定ID的区域；复用已有工程/页面，不根据参考图坐标回写。'},
-      next: '用binding.revision提交同一事务；局部目标沿用target.nodes.suggestedEdit，只替换意图修改的值。设计决定命令与视觉修改可在同批提交。' },
+    availableReferencePacks: [],
+    authoring: { tool: designIsDefault?'studio_describe':'studio_command', contract, ...(stage !== 'edit' ? {decisionContract: COMMAND_CONTRACTS.recordDesignDecision} : {}),
+      nextCall: stage === 'edit' ? {tool:'studio_command',arguments:{baseRevision:doc.revision,idempotencyKey:'填写本次唯一修改ID',...(sharedSelection?{selectionId:sharedSelection.selectionId}:{})},note:'commands取自target.nodes的suggestedEdit.command；仅替换意图修改的字段。此处只给公共参数，不重复返回完整正文。'} : designIsDefault ? {tool:'studio_describe',arguments:{topic:'html-design'},note:'先按原任务写普通 HTML/CSS/SVG 并冻结。新稿不重写这个工程，不先选择原生组件。'} : insert,
+      ...(designIsDefault ? { nativeInsert:insert } : {}),
+      next: designIsDefault ? DESIGN_AUTHORING.call : '用binding.revision提交同一事务；局部只替换意图修改的值。' },
     checks: stage === 'review' ? ['studio_design(action:review)看当前图片', 'studio_scenario隔离语义断言', 'studio_design(action:explore).states浏览器指针', 'studio_export(format:rp)兼容报告与原生核对'] : [],
     budget: { maxBytes, textBytes: 0, imageBytes: (mcpImages || []).reduce((total, item) => total + Buffer.byteLength(item.data, 'base64'), 0), omitted: [] } };
   if(!payload.ready){delete payload.authoring.nextCall;payload.blockers={decisionConflicts:decisions.conflicts.length,empty:selection?.empty||false,incomplete:selection? !selection.complete:false,unwritable:selection?.nodes.filter(node=>!node.target?.editable||node.requiresFullSource).map(node=>node.scopedId)||[]};}
   const omit = (section, reason) => payload.budget.omitted.push({ section, reason, retrieveWith: { stage, maxBytes: 48000, ...(args.referencePackId ? { referencePackId: args.referencePackId } : {}) } });
   if (bytes(payload) > maxBytes && payload.referencePack?.pageSource) { delete payload.referencePack.pageSource; omit('referencePack.pageSource', '完整示例源超过文字预算；源文件路径仍保留，不返回假完整片段'); }
   if (bytes(payload) > maxBytes && payload.referencePack?.design) { delete payload.referencePack.design; omit('referencePack.design', '优先保留当前目标、用户约束与写入契约'); }
-  if (bytes(payload) > maxBytes && exploreExpression && payload.availableReferencePacks.length) {
-    payload.availableReferencePacks = [];
-    omit('availableReferencePacks', '保留真实任务和可执行契约，可另取参考目录。');
-  }
   if (bytes(payload) > maxBytes && exploreExpression && payload.craft?.comparison) {
     delete payload.craft.comparison;
     omit('craft.comparison', '保留任务原文和表达能力契约，可另取比较建议。');
@@ -152,7 +160,7 @@ export function getPhaseContext(args, { doc, scene = null, selections = null } =
       targetSummary: selection ? {pageId:selection.pageId,total:selection.total,returned:selection.returned,nodeIds:selection.nodes.map(node=>node.scopedId)} : null,
       decisionSummary:{total:decisions.total,conflicts:decisions.conflicts.map(item=>({subject:item.subject,decisionIds:item.decisionIds}))},
       budget:{maxBytes,requiredTextBytes,imageBytes:0,omitted:[{section:'authoring payload',reason:'关键数据不能完整放入预算；没有生成可直接提交的截断建议'}]},
-      next:{tool:'studio_stage',arguments:{stage,intent,platform,maxBytes:48000,includeImages:false,...(args.target?{target:args.target}:{})},note:'重发原brief且保留全部硬约束；可缩小明确的目标，或用studio_inspect(full)读取完整源值。不要把摘要写回。'} };
+      next:{tool:'studio_stage',arguments:{stage,...(args.intent?{intent}:{}),...(args.platform?{platform}:{}),maxBytes:48000,includeImages:false,...(args.target?{target:args.target}:{})},note:'重发原brief且保留全部硬约束；可缩小明确的目标，或用studio_inspect(full)读取完整源值。不要把摘要写回。'} };
   }
   // Include the final byte counter itself in the reported JSON size.
   for (let i = 0; i < 4; i++) payload.budget.textBytes = bytes(payload);
