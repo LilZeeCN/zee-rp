@@ -68,6 +68,30 @@ test('failed preview comparison reports missing evidence and escapes recording n
   assert.doesNotMatch(html,/<script>/);
 });
 
+test('review rejects action steps and writable baseline assertions before publishing evidence', async t => {
+  const {opts, save}=fixture(t);
+  save(digest(opts.rp));
+  for (const checks of [
+    [{action:'click',target:'Open results'}],
+    [{action:'expect',target:'Open results',expect:{visualBaseline:'arbitrary.png',saveBaselineIfMissing:true}}],
+    [{action:'expect',expect:{hitTarget:true}}],
+  ]) {
+    await assert.rejects(compareIssuePreview({...opts,checks}), /只读取证的 expect 断言/);
+    assert.equal(existsSync(opts.output),false);
+  }
+});
+test('review without successful official export/replay cannot become verified', async t => {
+  const {opts, save}=fixture(t);
+  save(digest(opts.rp));
+  const report=await compareIssuePreview({...opts,checks:[{action:'expect',target:'Open results',expect:{hitTarget:true}}]},{
+    verify: async replay=>({status:'failed',engine:'official',total:replay.steps.length,verification:{browserLoaded:false},
+      diagnostics:[{code:'E_TEST_HOST',message:'No official host started in this test'}]}),
+  });
+  assert.equal(report.status,'needs-review');
+  assert.equal(report.sameReplayPoint,false);
+  assert.equal(report.reviewChecks[0].reproduced,false);
+  assert.equal(report.after.screenshot,null);
+});
 const before = process.env.ZEE_PREVIEW_COMPARE_BEFORE;
 const after = process.env.ZEE_PREVIEW_COMPARE_AFTER;
 test('official Axure compares matching replay points without modifying either input', {

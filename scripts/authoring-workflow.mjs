@@ -85,7 +85,7 @@ export const verifyStepItemsSchema = {
       type: 'object',
       properties: {
         text: { anyOf: [{ type: 'string' }, { type: 'object' }] }, value: { type: 'string' }, visible: { anyOf: [{ type: 'boolean' }, { type: 'object' }] },
-        enabled: { type: 'boolean' }, checked: { anyOf: [{ type: 'boolean' }, { type: 'object' }] }, panelState: { anyOf: [{ type: 'string' }, { type: 'object' }] },
+        enabled: { type: 'boolean' }, hitTarget: { type: 'boolean' }, checked: { anyOf: [{ type: 'boolean' }, { type: 'object' }] }, panelState: { anyOf: [{ type: 'string' }, { type: 'object' }] },
         variables: { type: 'object' },
         width: { type: 'number', minimum: 0 }, height: { type: 'number', minimum: 0 },
         x: { type: 'number' }, y: { type: 'number' }, left: { type: 'number' }, right: { type: 'number' },

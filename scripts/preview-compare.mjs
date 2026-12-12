@@ -60,8 +60,10 @@ function viewer(report) {
       + page + ' · 步骤 ' + side.replayedSteps + '/' + esc(side.totalSteps ?? '—') + '</p>' + image
       + (d ? '<ul class="meta">' + d + '</ul>' : '') + '</section>';
   }
-  const state = report.sameReplayPoint ? '已到达同一复现点' : '未确认到达同一复现点，请先看各自的回放状态';
+  const state = report.status === 'verified' ? '改前复现，改后通过指定断言' : report.sameReplayPoint ? '已到达同一复现点' : '未确认到达同一复现点，请先看各自的回放状态';
   const size = report.viewport;
+  const review = report.reviewChecks?.map(c =>
+    '<li>' + esc(c.target ?? JSON.stringify(c.expect)) + (c.rowIndex===undefined?'':'（第 '+(c.rowIndex+1)+' 行）') + '：改前 ' + esc(c.before) + '；改后 ' + esc(c.after) + '</li>').join('');
   return '<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
     + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src \'self\' file:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
     + '<title>zee-rp · 同一操作前后对照</title><style>'
@@ -77,11 +79,28 @@ function viewer(report) {
     + '<p>起始页：<strong>' + esc(report.startPage) + '</strong>　｜　相同记录 · ' + size.width + ' × ' + size.height
     + '</p><p class="meta">截取各自回放结束的画面。回放完成不等于问题已修复；点击图片可查原尺寸。</p>'
     + '</header><div class="grid">' + pane('改前', report.before) + pane('改后', report.after)
-    + '</div><footer>这份报告由 Axure 官方浏览器预览生成。原始工程未被改写。</footer></main></body></html>\n';
+    + '</div>' + (review ? '<h2>复检断言</h2><ul>' + review + '</ul>' : '') + '<footer>这份报告由 Axure 官方浏览器预览生成。原始工程未被改写。</footer></main></body></html>\n';
 }
 
-export async function compareIssuePreview({rp, recording, against, output, live = false} = {}, services = {}) {
+const REVIEW_EXPECT = new Set(['text','value','visible','enabled','checked','hitTarget','panelState','width','height','x','y','left','right','top','bottom','page','variables']);
+function reviewChecks(value) {
+  if (value === undefined) return null;
+  const valid = c => c && typeof c === 'object' && !Array.isArray(c) && c.action === 'expect'
+    && Object.keys(c).every(key => ['action','target','rowIndex','expect'].includes(key))
+    && (c.target === undefined || (typeof c.target === 'string' && !!c.target.trim()))
+    && (c.rowIndex === undefined || (Number.isInteger(c.rowIndex) && c.rowIndex >= 0 && c.target))
+    && c.expect && typeof c.expect === 'object' && !Array.isArray(c.expect)
+    && Object.keys(c.expect).length && Object.keys(c.expect).every(key => REVIEW_EXPECT.has(key))
+    && (c.target || Object.keys(c.expect).every(key => key === 'page' || key === 'variables'));
+  if (!Array.isArray(value) || value.length < 1 || value.length > 20 || !value.every(valid)) {
+    throw new Error('复检需要 1–20 条只读取证的 expect 断言；不得包括操作或写入视觉基线。');
+  }
+  return value;
+}
+
+export async function compareIssuePreview({rp, recording, against, output, live = false, checks} = {}, services = {}) {
   if (!rp || typeof recording !== 'string' || !against) throw new Error('需要原始工程、录制 JSON 和改稿副本。');
+  const review = reviewChecks(checks);
   const capture = readRecording(recording);
   // Validate both before touching the output location or opening a browser.
   const beforeInput = replayInput(capture, rp);
@@ -106,7 +125,8 @@ export async function compareIssuePreview({rp, recording, against, output, live 
     const screenshot = join(directory, side + '.png');
     let result;
     try {
-      const replay = {...input, viewport, frame:'viewport', failFast:true, cwd:directory,
+      const replay = {...input, viewport, frame:'viewport', failFast:!review, cwd:directory,
+        ...(review ? {steps:[...input.steps,...review], compact:false, stepDetail:'full', noCache:true} : {}),
         proofDirectory:join(directory, side + '-proof'), screenshot};
       result = live
         ? await verify({...replay, retainPreview:handle => leases.push(handle)})
@@ -115,22 +135,39 @@ export async function compareIssuePreview({rp, recording, against, output, live 
       result = {status:'failed', total:input.steps.length,
         diagnostics:[{code:e.code ?? 'E_COMPARE_REPLAY', message:e.message}]};
     }
-    return {...stage(result, screenshot), file:basename(input.rp)};
+    return { result, summary: {...stage(result, screenshot), file:basename(input.rp)} };
   }
   const closeLive = async () => { await Promise.allSettled(leases.splice(0).map(lease => lease.close())); };
   try {
-    const before = await run('before', beforeInput);
-    const after = await run('after', afterInput);
+    const {result: beforeResult, summary:before} = await run('before', beforeInput);
+    const {result: afterResult, summary:after} = await run('after', afterInput);
     if ([beforeInput.rp, afterInput.rp].some((path,i) => sha256(path) !== inputHashes[i])) {
       throw new Error('回放期间输入文件发生变化，不能将这些结果视为同一对照。');
     }
-    const all = [before,after].every(s => s.status==='completed' && s.engine==='official'
-      && s.replayedSteps===beforeInput.steps.length);
+    const n = beforeInput.steps.length;
+    const results = [beforeResult, afterResult];
+    const all = review
+      ? results.every(r => r.engine==='official' && r.verification?.officialHtmlExported && r.verification?.browserLoaded
+        && !r.errors?.length && beforeInput.steps.every((_, i)=>r.steps?.[i]?.status==='passed'))
+      : [before,after].every(s => s.status==='completed' && s.engine==='official' && s.replayedSteps===n);
     const sameReplayPoint = Boolean(all && before.finalPage && before.finalPage===after.finalPage
       && [before,after].every(s => s.screenshotSize?.width===viewport.width && s.screenshotSize?.height===viewport.height));
-    const report = {status:sameReplayPoint?'completed':'needs-review', sameReplayPoint,
+    // An unavailable widget/browser is not evidence of a reproduced assertion.
+    const checked = review?.map(({target,rowIndex,expect},i) => {
+      const [a,b] = results.map(r=>r.steps?.[n+i]);
+      const beforeStatus = a?.status ?? 'not-run';
+      return {target,rowIndex,expect,before:beforeStatus,after:b?.status ?? 'not-run',
+        reproduced:beforeStatus==='failed' && a.failures?.some(f=>!['runtime','resolve'].includes(f.field))===true};
+    });
+    const repairVerified = review && sameReplayPoint && after.status==='completed' && afterResult.verification?.behaviorVerified
+      && checked.every(c=>c.after==='passed' && (c.before==='passed' || c.reproduced))
+      && checked.some(c=>c.reproduced);
+    const status = review ? repairVerified ? 'verified' : 'needs-review' : sameReplayPoint ? 'completed' : 'needs-review';
+    const report = {status,sameReplayPoint,
       startPage:beforeInput.page, viewport, note:typeof capture.note==='string'?capture.note.slice(0,1600):null,
-      before,after,scope:'这是同一录制的回放证据，不会自动判定问题是否修复。'};
+      before,after,sourceSha256:{before:inputHashes[0],after:inputHashes[1]},
+      ...(review?{reviewChecks:checked}:{}),
+      scope:review?'只证明同一录制终点的指定断言；视觉优劣仍须看图。':'这是同一录制的回放证据，不会自动判定问题是否修复。'};
     const outputHtml = join(directory, 'index.html');
     writeFileSync(join(directory, 'comparison.json'), JSON.stringify(report,null,2)+'\n', {flag:'wx',mode:0o600});
     writeFileSync(outputHtml, viewer(report), {flag:'wx',mode:0o600});
@@ -142,20 +179,21 @@ export async function compareIssuePreview({rp, recording, against, output, live 
 }
 
 export async function runPreviewCompareCli(argv) {
-  const usage = 'zee-rp preview-compare <原始.rp> <录制.json> <改稿.rp> [--out <新目录>] [--live]';
+  const usage = 'zee-rp preview-compare <原始.rp> <录制.json> <改稿.rp> [--out <新目录>] [--checks <只读断言.json>] [--live]';
   if (!argv.length || ['--help','-h'].includes(argv[0])) { console.log(usage); return; }
   if (argv.length < 3 || argv.slice(0,3).some(x=>x.startsWith('--'))) throw new Error(usage);
   const [rp, recording, against, ...flags] = argv;
-  let output, live = false;
+  let output, checks, live = false;
   for (let i=0;i<flags.length;i++) {
     if (flags[i]==='--out' && !output && flags[i+1] && !flags[i+1].startsWith('--')) output=flags[++i];
+    else if (flags[i]==='--checks' && checks===undefined && flags[i+1] && !flags[i+1].startsWith('--')) checks=readRecording(flags[++i]);
     else if (flags[i]==='--live'&&!live) live=true;
     else throw new Error(usage);
   }
-  const {closeLive,...report} = await compareIssuePreview({rp,recording,against,output,live});
+  const {closeLive,...report} = await compareIssuePreview({rp,recording,against,output,checks,live});
   console.log('对照页：'+report.outputHtml);
   console.log(JSON.stringify(report,null,2));
-  if (report.status!=='completed') process.exitCode=1;
+  if (report.status!=='completed' && report.status!=='verified') process.exitCode=1;
   if (closeLive && report.liveWindows) {
     console.log(report.liveWindows + ' 个官方预览窗口已停在回放结束位置，可继续操作；按 Ctrl+C 关闭。');
     await new Promise(ok=>{

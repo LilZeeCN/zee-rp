@@ -335,6 +335,11 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   }
                 }
                 const input = el.matches('input,textarea,select') ? el : el.querySelector('input,textarea,select');
+                // Axure's checkbox/radio hit area is its visible glyph or label.
+                // The wrapper can be wider than both, especially in repeater rows.
+                const checkGlyph = ['checkbox', 'radio'].includes(input?.type)
+                  ? el.querySelector('label img')?.getBoundingClientRect() : null;
+                const hit = checkGlyph?.width && checkGlyph?.height ? checkGlyph : r;
                 let visible = r.width > 0 && r.height > 0;
                 for (let cur = el; cur; cur = cur.parentElement) {
                   const cs = w.getComputedStyle(cur);
@@ -358,6 +363,8 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 const y = typeof info?.y === 'number' ? info.y : r.top - (baseRect?.top ?? 0);
                 const width = typeof info?.width === 'number' && info.width > 0 ? info.width : r.width;
                 const height = typeof info?.height === 'number' && info.height > 0 ? info.height : r.height;
+                const clientX = hit.left + hit.width / 2, clientY = hit.top + hit.height / 2;
+                const receiver = d.elementFromPoint(clientX, clientY);
                 const textVal = input ? input.value : (el.innerText?.trim() ?? '');
                 return [{
                   id: el.id, officialId: officialId ?? null,
@@ -370,13 +377,14 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   visible,
                   enabled: !input?.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.classList.contains('disabled'),
                   checked: Boolean(input?.checked),
+                  hitTarget: Boolean(visible && receiver && el.contains(receiver)),
                   inputId: input?.id ?? null,
                   inputTag: input?.tagName?.toLowerCase() ?? null,
                   panelState,
                   x, y, left: x, top: y, right: x + width, bottom: y + height,
                   width, height,
-                  centerX: offX + r.left + r.width / 2,
-                  centerY: offY + r.top + r.height / 2,
+                  centerX: offX + hit.left + hit.width / 2,
+                  centerY: offY + hit.top + hit.height / 2,
                   ...(readStyle ? readStyle(el, {
                     shape: d.getElementById(el.id + '_div') || el,
                     textNode: el.querySelector('.text span, input, textarea, select') || el,
@@ -738,7 +746,7 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
       : (actualText.trim() === String(expText).trim() || normVerifyWs(actualText) === normVerifyWs(expText));
     if (!widget || !textMatched) failures.push({ field: 'text', expected: expText, actual: widget?.text ?? null });
   }
-  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState']) {
+  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState', 'hitTarget']) {
     const value = field === 'visible' && (widget || knownTarget) ? Boolean(widget?.visible) : widget?.[field];
     if (field in expected && value !== expected[field]) {
       failures.push({ field, expected: expected[field], actual: value ?? null });
@@ -1749,6 +1757,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
             text: finalMatch.widget.text,
             visible: finalMatch.widget.visible,
             panelState: finalMatch.widget.panelState,
+            ...('hitTarget' in (step.expect ?? {}) ? {hitTarget:finalMatch.widget.hitTarget ?? null} : {}),
             x: finalMatch.widget.x,
             y: finalMatch.widget.y,
             width: finalMatch.widget.width,

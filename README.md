@@ -86,6 +86,8 @@ page #details
 
 用 `zee-rp preview-issue record <文件.rp>` 打开本地 Axure 官方预览，录下点击路径、写一句问题，再复制给 AI。也能把同一段操作重放在改稿副本上。
 
+要验证改动确实有效，可以用 `zee-rp preview-compare 原始.rp 录制.json 改稿.rp --checks 断言.json`。断言是 `expect` 步骤数组；`hitTarget` 检查官方预览中控件的点击位置有没有被挡住。只有同一操作下改前复现、改后通过指定断言，报告才标记为已验证。
+
 ### 一条命令安装（直接来自 GitHub）
 
 ```sh
