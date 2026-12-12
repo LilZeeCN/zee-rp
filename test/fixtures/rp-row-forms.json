@@ -1,0 +1,285 @@
+{
+  "language": "rp/1",
+  "target": 9,
+  "name": "Row widget native microprobe",
+  "domain": "web",
+  "theme": "enterprise-light",
+  "models": {
+    "Record": {
+      "id": "text",
+      "note": "text",
+      "ready": "boolean",
+      "category": "text"
+    }
+  },
+  "datasets": {
+    "records": {
+      "model": "Record",
+      "rows": [
+        {
+          "id": "Row 1",
+          "note": "Original A",
+          "ready": true,
+          "category": "Warm"
+        },
+        {
+          "id": "Row 2",
+          "note": "Original B",
+          "ready": false,
+          "category": "Cold"
+        }
+      ]
+    }
+  },
+  "pages": [
+    {
+      "id": "sheet",
+      "name": "Rows",
+      "canvas": [
+        1250,
+        500
+      ],
+      "root": {
+        "type": "box",
+        "layout": "stack",
+        "id": "root",
+        "w": 1250,
+        "h": 500,
+        "fill": "#FFFFFF",
+        "children": [
+          {
+            "type": "label",
+            "id": "head",
+            "text": "Two native rows",
+            "x": 21,
+            "y": 20,
+            "w": 1000,
+            "h": 52,
+            "wrap": false,
+            "fontSize": 16,
+            "fill": "#FFFFFF"
+          },
+          {
+            "type": "repeater",
+            "id": "rep",
+            "name": "Probe repeater",
+            "dataset": "records",
+            "key": "id",
+            "x": 20,
+            "y": 94,
+            "w": 1200,
+            "h": 302,
+            "rowHeight": 132,
+            "rowGap": 17,
+            "template": {
+              "type": "box",
+              "layout": "stack",
+              "id": "itemCard",
+              "w": 1200,
+              "h": 132,
+              "fill": "#EEEEEE",
+              "children": [
+                {
+                  "type": "label",
+                  "id": "rowID",
+                  "text": "=item.id",
+                  "x": 14,
+                  "y": 16,
+                  "w": 94,
+                  "h": 38,
+                  "wrap": false,
+                  "fontSize": 16,
+                  "fill": "#FFFFFF"
+                },
+                {
+                  "type": "checkbox",
+                  "id": "ck",
+                  "x": 115,
+                  "y": 18,
+                  "w": 103,
+                  "h": 31,
+                  "text": "Mark",
+                  "checked": false
+                },
+                {
+                  "type": "input",
+                  "id": "entry",
+                  "x": 230,
+                  "y": 18,
+                  "w": 192,
+                  "h": 33,
+                  "value": "=item.note",
+                  "placeholder": "Name",
+                  "maxLength": 24
+                },
+                {
+                  "type": "textarea",
+                  "id": "area",
+                  "x": 450,
+                  "y": 18,
+                  "w": 185,
+                  "h": 54,
+                  "value": "=item.note",
+                  "placeholder": "Note"
+                },
+                {
+                  "type": "radio",
+                  "id": "ra",
+                  "x": 651,
+                  "y": 18,
+                  "w": 100,
+                  "h": 28,
+                  "text": "A",
+                  "group": "channel",
+                  "checked": true
+                },
+                {
+                  "type": "radio",
+                  "id": "rb",
+                  "x": 651,
+                  "y": 50,
+                  "w": 100,
+                  "h": 28,
+                  "text": "B",
+                  "group": "channel",
+                  "checked": false,
+                  "onChange": [
+                    {
+                      "type": "set-text",
+                      "target": "feedback",
+                      "text": "radio B changed"
+                    }
+                  ]
+                },
+                {
+                  "type": "combobox",
+                  "id": "drop",
+                  "x": 743,
+                  "y": 18,
+                  "w": 130,
+                  "h": 33,
+                  "options": [
+                    "Cold",
+                    "Warm",
+                    "Hot"
+                  ],
+                  "selectedIndex": 0
+                },
+                {
+                  "type": "listbox",
+                  "id": "list",
+                  "x": 887,
+                  "y": 18,
+                  "w": 138,
+                  "h": 60,
+                  "options": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ],
+                  "selectedIndex": 0,
+                  "onChange": [
+                    {
+                      "type": "set-text",
+                      "target": "feedback",
+                      "text": "list changed"
+                    }
+                  ]
+                },
+                {
+                  "type": "listbox",
+                  "id": "multi",
+                  "x": 1037,
+                  "y": 18,
+                  "w": 138,
+                  "h": 69,
+                  "options": [
+                    "One",
+                    "Two",
+                    "Three"
+                  ],
+                  "multiple": true,
+                  "selectedIndices": [
+                    0,
+                    2
+                  ],
+                  "onChange": [
+                    {
+                      "type": "set-text",
+                      "target": "feedback",
+                      "text": "multiple changed"
+                    }
+                  ]
+                },
+                {
+                  "type": "label",
+                  "id": "feedback",
+                  "text": "=item.note",
+                  "x": 109,
+                  "y": 89,
+                  "w": 470,
+                  "h": 35,
+                  "wrap": false,
+                  "fontSize": 16,
+                  "fill": "#FFFFFF"
+                },
+                {
+                  "type": "button",
+                  "id": "save",
+                  "text": "Record change",
+                  "x": 650,
+                  "y": 86,
+                  "w": 188,
+                  "h": 39,
+                  "onClick": [
+                    {
+                      "type": "data-update",
+                      "target": "rep",
+                      "where": "=item.id == caller.id",
+                      "set": {
+                        "note": "=@entry.value"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "id": "change",
+                  "text": "Set controls",
+                  "x": 860,
+                  "y": 86,
+                  "w": 188,
+                  "h": 39,
+                  "onClick": [
+                    {
+                      "type": "set-check",
+                      "target": "ck",
+                      "checked": false
+                    },
+                    {
+                      "type": "set-option",
+                      "target": "drop",
+                      "value": "Hot"
+                    }
+                  ]
+                }
+              ]
+            },
+            "onItemLoad": [
+              {
+                "type": "set-check",
+                "target": "ck",
+                "checked": "=item.ready"
+              },
+              {
+                "type": "set-option",
+                "target": "drop",
+                "value": "=item.category"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

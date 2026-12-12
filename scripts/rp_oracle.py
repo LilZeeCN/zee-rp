@@ -401,7 +401,7 @@ def fuzz_dual_model_trace(spec, steps=200, seed=42):
                 collect_asts(item, f"{prefix}/{idx}")
 
     collect_asts(ir.get("pages", []), "/pages")
-    inputs = [name for name, w in rt.widgets.items() if w.get("kind") == "input"]
+    inputs = [name for name, w in rt.widgets.items() if w.get("kind") in ("input","textarea") and not w.get("readOnly")]
     clicks = [ix["trigger"] for p in ir["pages"] for ix in p["interactions"]
               if ix["trigger"] in rt.widgets and any(e["event"] == "OnClick" for e in ix["events"])]
     logical = {s["name"]: s["id"] for s in ir["symbols"]}
@@ -412,14 +412,13 @@ def fuzz_dual_model_trace(spec, steps=200, seed=42):
     executed_clicks = executed_inputs = 0
 
     def candidates():
-        ins = [w for w in inputs if rt.is_operable(w)]
-        buttons = []
-        for w in clicks:
-            rep = rt.widgets[w].get("repeater")
-            for idx in range(min(4, len(rt.visible_rows(rep))) if rep else 1):
-                if rt.is_operable(w, idx):
-                    buttons.append((w, idx, bool(rep)))
-        return ins, buttons
+        def candidates_for(widgets):
+            for widget in widgets:
+                rep = rt.widgets[widget].get("repeater")
+                for idx in (range(min(4, len(rt.visible_rows(rep)))) if rep else (None,)):
+                    if rt.is_operable(widget, idx):
+                        yield widget, idx
+        return list(candidates_for(inputs)), list(candidates_for(clicks))
 
     for step_idx in range(steps):
         ins, buttons = candidates()
@@ -432,14 +431,14 @@ def fuzz_dual_model_trace(spec, steps=200, seed=42):
         if not (ins or buttons):
             raise ValueError("No operable action available for fuzz coverage")
         if ins and (not buttons or rng.random() < 0.38):
-            wid, value = rng.choice(ins), rng.choice(sample_vals)
-            rt.set_input(wid, value)
-            step = {"input": logical[wid], "value": value}
+            (wid, idx), value = rng.choice(ins), rng.choice(sample_vals)
+            rt.set_input(wid, value, row_index=idx)
+            step = {"input": logical[wid], "value": value, **({"rowIndex": idx} if idx is not None else {})}
             executed_inputs += 1
         else:
-            wid, idx, is_rep = rng.choice(buttons)
+            wid, idx = rng.choice(buttons)
             rt.trigger(wid, "click", row_index=idx)
-            step = {"click": logical[wid], **({"rowIndex": idx} if is_rep else {})}
+            step = {"click": logical[wid], **({"rowIndex": idx} if idx is not None else {})}
             executed_clicks += 1
         scenarios[-1]["steps"].append(step)
         snap = rt.snapshot()

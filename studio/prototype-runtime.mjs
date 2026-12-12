@@ -21,10 +21,10 @@ export function isDynamicValueExpr(raw) {
   return raw.startsWith('\\=') || (raw.startsWith('=') && !raw.startsWith('==') && /^[A-Za-z0-9_$@!('"+-]/.test(raw.slice(1).trim()));
 }
 
-export function evaluatePrototypeExpression(expression, { variables, getWidgetText, getWidgetState, resolveDatasetPath, itemRow = null, getWidgetRect = null }) {
+export function evaluatePrototypeExpression(expression, { variables, getWidgetText, getWidgetState, resolveDatasetPath, itemRow = null, callerRow = itemRow, getWidgetRect = null, strict = false }) {
   if (expression == null) return '';
   if (typeof expression === 'number' || typeof expression === 'boolean') return expression;
-  const args = { variables, getWidgetText, getWidgetState, resolveDatasetPath, itemRow, getWidgetRect };
+  const args = { variables, getWidgetText, getWidgetState, resolveDatasetPath, itemRow, callerRow, getWidgetRect, strict };
   if (typeof expression === 'object') {
     const literal = value => {
       if (typeof value === 'string') return '"' + value.replace(/["\\]/g, ch => '\\' + ch) + '"';
@@ -37,7 +37,14 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
       if (Object.hasOwn(value, 'literal')) return literal(value.literal);
       if (typeof (value.variable ?? value.var) === 'string') return literal(variables?.[value.variable ?? value.var]);
       if (typeof value.expr === 'string') return '(' + value.expr.replace(/^=/, '') + ')';
-      if (Object.hasOwn(value, 'item')) return literal(itemRow?.[value.item]);
+      if (Object.hasOwn(value, 'item')) {
+        if (strict && !Object.hasOwn(itemRow ?? {}, value.item)) throw new Error('Missing item row field: '+value.item);
+        return literal(itemRow?.[value.item]);
+      }
+      if (Object.hasOwn(value, 'caller')) {
+        if (strict && !Object.hasOwn(callerRow ?? {}, value.caller)) throw new Error('Missing caller row field: '+value.caller);
+        return literal(callerRow?.[value.caller]);
+      }
       if (value.op && value.left !== undefined && value.right !== undefined) {
         const op = value.op === '==' ? '===' : value.op === '!=' ? '!==' : value.op;
         return '(' + encode(value.left) + ' ' + op + ' ' + encode(value.right) + ')';
@@ -65,7 +72,7 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
       (_, itemField, templateField) => String(itemRow[itemField || templateField] ?? '')) : source;
     if (out.includes('${')) {
       out = out.replace(/\$\{([^}]+)\}/g, (_, inner) => String(evaluatePrototypeExpression('=' + inner, {
-        variables, getWidgetText, getWidgetState, resolveDatasetPath, itemRow, getWidgetRect,
+        variables, getWidgetText, getWidgetState, resolveDatasetPath, itemRow, callerRow, getWidgetRect, strict,
       }) ?? ''));
     }
     return out;
@@ -228,9 +235,11 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
         i += wMatch[0].length;
         continue;
       }
-      const itemMatch = rest.match(/^item\.([a-zA-Z0-9_]+)(?![a-zA-Z0-9_])/);
+      const itemMatch = rest.match(/^(item|row|caller)\.([a-zA-Z0-9_]+)(?![a-zA-Z0-9_])/);
       if (itemMatch) {
-        list.push({ type: 'val', value: itemRow?.[itemMatch[1]] ?? '' });
+        const item = itemMatch[1] === 'caller' ? callerRow : itemRow;
+        if (strict && !Object.hasOwn(item ?? {}, itemMatch[2])) throw new Error('Missing '+itemMatch[1]+' row field: '+itemMatch[2]);
+        list.push({ type: 'val', value: item?.[itemMatch[2]] ?? '' });
         i += itemMatch[0].length;
         continue;
       }
@@ -590,7 +599,8 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
     const result = parseExpr();
     if (pos < toks.length) throw new Error('Trailing tokens');
     return result;
-  } catch {
+  } catch (error) {
+    if (strict) throw Object.assign(new Error('Cannot evaluate repeater expression: '+error.message), {code:'E_REPEATER_EXPRESSION'});
     const bareTextVariable = body.match(/^text\(\s*(?:(\d+)\s*\+\s*)?([a-zA-Z0-9_]+)\s*\)$/);
     return bareTextVariable ? textVariable(bareTextVariable) : source;
   }
@@ -609,7 +619,8 @@ export function refreshRp1Bindings(runtime, document) {
     const target = definition.dataset ?? definition.target ?? definition.repeater;
     const node = runtime.findNodeInPage(runtime.currentPageId, target);
     const dataset = Object.hasOwn(runtime.datasets, target) ? target : node?.dataset || node?.source || node?.id;
-    const rows = definition.scope === 'dataset' ? runtime.datasets[dataset] || [] : runtime.getPagedDatasetRows(dataset);
+    const rows = definition.scope === 'dataset' ? runtime.datasets[dataset] || []
+      : node && runtime.getRepeaterRows ? runtime.getRepeaterRows(node,dataset) : runtime.getPagedDatasetRows(dataset);
     const field = definition.field ?? definition.expr;
     const value = typeof field === 'string' && !field.startsWith('=') ? { item: field } : field;
     runtime.variables[name] = rows.reduce((sum, row) => {
@@ -642,31 +653,45 @@ export function executeRp1DataAction(runtime, action, executed, rowContext) {
     throw Object.assign(new Error('未找到中继器数据源: ' + action.target), { code: 'E_RUNTIME_NODE_NOT_FOUND', target: action.target });
   }
   const rows = runtime.datasets[dataset];
-  const matches = row => Boolean(runtime.evaluateExpression(action.where, row));
-  switch (action.type) {
+  // The candidate item changes as we traverse a dataset. The caller is the
+  // visible row that dispatched the event and must stay fixed for the action.
+  const expressionContext = {callerRow:rowContext ? {...rowContext} : null,
+    scopePrefix:runtime.interactionScope,strict:true};
+  const matches = row => {
+    const result=runtime.evaluateExpression(action.where,row,expressionContext);
+    if(typeof result!=='boolean') throw Object.assign(new Error('Repeater predicate must return a boolean'),{code:'E_REPEATER_EXPRESSION'});
+    return result;
+  };
+  const viewOnly = ['data-filter','data-clear-filter','data-sort','data-clear-sort','data-page'].includes(action.type);
+  const viewHandled = viewOnly && runtime.applyRepeaterView?.(repeater,dataset,action,expressionContext) === true;
+  if (!viewHandled) switch (action.type) {
     case 'data-add':
       for (const record of action.rows) {
-        const row = Object.fromEntries(Object.entries(record).map(([key, value]) => [key, runtime.evaluateExpression(value, rowContext)]));
+        const row = Object.fromEntries(Object.entries(record).map(([key, value]) => [key, runtime.evaluateExpression(value, rowContext, expressionContext)]));
         rows.push({ ...row, _rowId: row[repeater.key || 'id'] ?? ('row_' + (rows.length + 1)) });
       }
       break;
-    case 'data-update':
-      for (const row of rows.filter(matches)) {
-        for (const [key, value] of Object.entries(action.set)) row[key] = runtime.evaluateExpression(value, row);
-      }
+    case 'data-update': {
+      const updates=rows.filter(matches).map(row=>{
+        const updated={...row};
+        for(const [key,value] of Object.entries(action.set)) updated[key]=runtime.evaluateExpression(value,updated,expressionContext);
+        return [row,updated];
+      });
+      for(const [row,updated] of updates) Object.assign(row,updated);
       break;
+    }
     case 'data-delete': {
-      const remaining = rows.filter(row => {
-        if (!matches(row)) return true;
+      const removed=new Set(rows.filter(matches));
+      const remaining=rows.filter(row=>!removed.has(row));
+      for (const row of removed) {
         runtime.selectedRows[dataset]?.delete(row._rowId);
         runtime.selectedRows[dataset]?.delete(row.id);
-        return false;
-      });
+      }
       runtime.datasets[dataset] = remaining;
       break;
     }
     case 'data-filter':
-      runtime.datasetFilters[dataset] = { where: action.where, name: action.name };
+      runtime.datasetFilters[dataset] = { where: action.where, name: action.name, expressionContext };
       runtime.datasetPages[dataset] = 1;
       break;
     case 'data-clear-filter':
@@ -685,8 +710,22 @@ export function executeRp1DataAction(runtime, action, executed, rowContext) {
       runtime._executeDatasetAction({ op: 'page', dataset, page: action.page }, [], rowContext);
       break;
   }
+  runtime.invalidateRepeaterRows?.(dataset, action, repeater);
   runtime._refreshDatasetBoundText();
   executed.push({ action: action.type, target: action.target, dataset });
+}
+
+// A native form event fires for a changed row value regardless of whether
+// the source was the pointer, ItemLoaded, or another authored action.
+export function dispatchRowFormChange(runtime, scopedId, before, after, run) {
+  const equal=Array.isArray(before)&&Array.isArray(after)
+    ? before.length===after.length&&before.every((value,i)=>value===after[i])
+    : Object.is(before,after);
+  if(equal||!run)return;
+  const active=runtime._activeRowFormEvents??=new Set();
+  if(active.has(scopedId))throw Object.assign(new Error('Cyclic repeater form change: '+scopedId),{code:'E_REPEATER_FORM_CYCLE'});
+  active.add(scopedId);
+  try{run();}finally{active.delete(scopedId);}
 }
 
 export function executePrototypeInteraction(runtime, spec, executed, { declaredVariables, rowContext } = {}) {
@@ -730,8 +769,14 @@ export function executePrototypeInteraction(runtime, spec, executed, { declaredV
       runtime.textFormulas[target] = { pageId: runtime.currentPageId, scopePrefix: runtime.interactionScope, expr };
     }
     const text = String(evaluate(expr));
+    const node=runtime.findNodeInPage(runtime.currentPageId,target);
+    const before=node?.type==='input'?runtime.getWidgetText(target):null;
+    if (node?.type === 'input') {
+      runtime.inputs[target]=Number.isInteger(node.maxLength)&&node.maxLength>=0?text.slice(0,node.maxLength):text;
+    }
     runtime.textOverrides[target] = text;
     executed.push({ action: 'set-text', target, text });
+    if(node?.type==='input')runtime.notifyRowFormChange?.(target,before,runtime.inputs[target],executed);
   };
 
   function applyAction(action) {
@@ -769,7 +814,7 @@ export function executePrototypeInteraction(runtime, spec, executed, { declaredV
     }
     if (type === 'set-option' && typeof runtime.setOption === 'function') {
       const val = evaluate(action.value ?? action.option ?? action.selected);
-      runtime.setOption(action.target, val, executed);
+      runtime.setOption(action.target, val, executed, {replace:true});
     }
 
     const panels = action.setPanelState || (type === 'set-panel-state' ? action : null);

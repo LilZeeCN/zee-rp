@@ -2,9 +2,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { sha256 } from './document.mjs';
 import { resolveDocumentScene } from './scene-resolver.mjs';
-import { evaluatePrototypeExpression, executePrototypeInteraction, executeRp1DataAction, isDynamicValueExpr, refreshRp1Bindings, readComputedWidgetStyle } from './prototype-runtime.mjs';
+import { dispatchRowFormChange, evaluatePrototypeExpression, executePrototypeInteraction, executeRp1DataAction, isDynamicValueExpr, refreshRp1Bindings, readComputedWidgetStyle } from './prototype-runtime.mjs';
 import { textLayout, textSpanCss, visualCss } from './visual-style.mjs';
-import { repeaterDatasetName, repeaterInlineRows } from './repeater-view.mjs';
+import { repeaterDatasetName, repeaterInlineRows, repeaterRowScope, resolveRepeaterRowTarget } from './repeater-view.mjs';
 import { locateDiagnostic } from './diagnostics.mjs';
 import { RP1_DATA_ACTION_FIELDS } from './interactions.mjs';
 import { computeDependencyClosure } from './project-bundle.mjs';
@@ -13,7 +13,7 @@ export const CODE_EXPORTER_VERSION = '1.0.0';
 
 const SUPPORTED_EVENTS = new Set([
   'click', 'input', 'change', 'dragStart', 'drag', 'dragDrop',
-  'swipeLeft', 'swipeRight', 'swipeUp', 'swipeDown', 'load', 'panelStateChange', 'stateChange',
+  'swipeLeft', 'swipeRight', 'swipeUp', 'swipeDown', 'load', 'itemload', 'itemLoad', 'panelStateChange', 'stateChange',
 ]);
 const SUPPORTED_ACTION_TYPES = new Set([
   'link',
@@ -707,7 +707,10 @@ function buildAppJs(bundlePayload) {
   ${readComputedWidgetStyle.toString()}
   ${refreshRp1Bindings.toString()}
   ${executeRp1DataAction.toString()}
+  ${dispatchRowFormChange.toString()}
   ${executePrototypeInteraction.toString()}
+  ${repeaterRowScope.toString()}
+  ${resolveRepeaterRowTarget.toString()}
 
   const BUNDLE = ${JSON.stringify(bundlePayload)};
 
@@ -755,6 +758,13 @@ function buildAppJs(bundlePayload) {
       this.datasetPageSizes = {};
       this.selectedRows = {};
       this.trace = [];
+      this.rowInstances = new Map();
+      this.rowLineages = new WeakMap();
+      this.rowLineageKey = Symbol('repeater runtime row incarnation');
+      this.nextRowLineage = 0;
+      this.repeaterViews = new Map();
+      this.repeaterDatasets = new Map();
+      this.loadedRowScopes = new Set();
 
       for (const [dsName, rows] of Object.entries(this.bundle.datasets || {})) {
         this.datasets[dsName] = (Array.isArray(rows) ? rows : []).map((r, idx) => ({
@@ -907,11 +917,16 @@ function buildAppJs(bundlePayload) {
     }
 
     nodeScope(node) {
-      return node.scopedId.slice(0, -node.id.length - 1);
+      return node.rowInstanceScope || node.scopedId.slice(0, -node.id.length - 1);
     }
 
     findNodeInPage(pageId, targetId, { scopePrefix = this.interactionScope } = {}) {
       const raw = String(targetId?.ref ?? targetId);
+      if (this.rowInstances) {
+        const instance = this.rowInstances.get(raw)
+          ?? (scopePrefix?.includes('/@row/') ? resolveRepeaterRowTarget(this.rowInstances.values(), raw, scopePrefix) : null);
+        if (instance) return instance;
+      }
       const explicitPage = this.bundle.pages.find(p => raw.startsWith(p.id + '/'));
       const pg = explicitPage || this.bundle.pages.find(p => p.id === pageId);
       if (!pg) return null;
@@ -942,10 +957,21 @@ function buildAppJs(bundlePayload) {
     }
 
     isNodeVisible(targetId, pageId = this.currentPageId) {
+      const node = this.findNodeInPage(pageId, targetId);
+      if (!node) return false;
+      if (node.rowInstanceScope) {
+        let cur = node;
+        while (cur?.rowInstanceScope === node.rowInstanceScope) {
+          if (!(this.visibility[cur.scopedId] ?? cur.ownVisible)
+              || (cur.when !== undefined && !this.evaluateExpression(cur.when, cur.rowData, {pageId,scopePrefix:cur.rowInstanceScope}))) return false;
+          if (cur.parentScopedId === node.repeaterOwnerScope) break;
+          cur = this.rowInstances.get(cur.parentScopedId);
+        }
+        return Boolean(cur) && this.isNodeVisible(node.repeaterOwnerScope, pageId);
+      }
       const activeNodes = this.getActiveNodesForPage(pageId);
       const byScoped = new Map(activeNodes.map(n => [n.scopedId, n]));
-      const node = this.findNodeInPage(pageId, targetId);
-      if (!node || !byScoped.has(node.scopedId)) return false;
+      if (!byScoped.has(node.scopedId)) return false;
       let cur = node;
       const visited = new Set();
       while (cur && !visited.has(cur.scopedId)) {
@@ -968,14 +994,14 @@ function buildAppJs(bundlePayload) {
       }
       if (scoped in this.textOverrides) return String(this.textOverrides[scoped] ?? '');
       if (node.type === 'combobox' || node.type === 'listbox') {
-        const opts = Array.isArray(node.options) ? node.options : [];
-        return String(opts[node.selectedIndex ?? 0] ?? '');
+        const selection = this.optionValue(node);
+        return Array.isArray(selection) ? selection.join(', ') : String(selection);
       }
       const raw = node.type === 'input'
         ? (isDynamicValueExpr(node.rawText) ? node.rawText : (node.value !== undefined && node.value !== '' ? node.value : (node.rawText ?? node.text ?? '')))
         : (node.rawText ?? node.text ?? node.value ?? '');
       let out = isDynamicValueExpr(raw)
-        ? String(this.evaluateExpression(raw, null, { pageId: node.pageId, scopePrefix: this.nodeScope(node) }) ?? '')
+        ? String(this.evaluateExpression(raw, node.rowData ?? null, { pageId: node.pageId, scopePrefix: this.nodeScope(node) }) ?? '')
         : String(raw);
       if (node.type === 'input' && Number.isInteger(node.maxLength) && node.maxLength >= 0) {
         out = out.slice(0, node.maxLength);
@@ -998,9 +1024,7 @@ function buildAppJs(bundlePayload) {
           return scoped in this.checked ? Boolean(this.checked[scoped]) : Boolean(node.checked);
         }
         if (node.type === 'combobox' || node.type === 'listbox') {
-          if (scoped in this.selectedOptions) return this.selectedOptions[scoped];
-          const opts = Array.isArray(node.options) ? node.options : [];
-          return opts[node.selectedIndex ?? 0] ?? '';
+          return this.optionValue(node);
         }
         return scoped in this.selectedNodes ? Boolean(this.selectedNodes[scoped]) : Boolean(node.selected);
       }
@@ -1028,6 +1052,8 @@ function buildAppJs(bundlePayload) {
         getWidgetRect: target => this.getWidgetRect(target, ctx),
         resolveDatasetPath: (name, prop) => this.resolveDatasetPath(name, prop),
         itemRow,
+        callerRow: Object.hasOwn(ctx,'callerRow')?ctx.callerRow:itemRow,
+        strict: Boolean(ctx.strict),
       });
     }
 
@@ -1085,6 +1111,51 @@ function buildAppJs(bundlePayload) {
       return '';
     }
 
+    getRepeaterRows(repeater, dsName = repeater.dataset || repeater.id) {
+      const view=this.repeaterViews.get(repeater.scopedId);
+      const rows=this.getVisibleDatasetRows(dsName,view??{});
+      const size=view?.size || repeater.pageSize || this.getDatasetPageSize(dsName);
+      if (!size) return rows;
+      const page=Math.max(1,Math.min(view?.page ?? this.datasetPages[dsName] ?? 1,Math.ceil(rows.length/size)));
+      return rows.slice((page-1)*size,page*size);
+    }
+
+    applyRepeaterView(repeater,dataset,action,expressionContext) {
+      const scope=repeater.scopedId;
+      const view=this.repeaterViews.get(scope) ?? {page:repeater.page??1,size:repeater.pageSize};
+      if (action.type==='data-filter') { view.filter={where:action.where,name:action.name,expressionContext}; view.page=1; }
+      else if (action.type==='data-clear-filter') {
+        if (!action.name || view.filter?.name===action.name) {view.filter=null;view.page=1;}
+      } else if (action.type==='data-sort') {
+        view.sort={field:action.column,order:action.direction==='descending'?'desc':'asc'};view.page=1;
+      } else if (action.type==='data-clear-sort') {view.sort=null;view.page=1;}
+      else if (action.type==='data-page') {
+        const n=this.getVisibleDatasetRows(dataset,view).length;
+        const last=Math.max(1,view.size?Math.ceil(n/view.size):1);
+        const target=action.page;
+        const page=target==='next'?view.page+1:target==='prev'||target==='previous'?view.page-1
+          :target==='first'?1:target==='last'?last:Number(this.evaluateExpression(target));
+        if(Number.isFinite(page))view.page=Math.min(last,Math.max(1,Math.floor(page)));
+      } else return false;
+      this.repeaterViews.set(scope,view);
+      return true;
+    }
+
+    invalidateRepeaterRows(dataset,action,repeater=null) {
+      // A native data or view action reloads row widgets. Ordinary redraws
+      // are not item loads; only explicit data feedback survives a reload.
+      const scopes=repeater && ['data-filter','data-clear-filter','data-sort','data-clear-sort','data-page'].includes(action.type)
+        ? [repeater.scopedId]
+        : [...this.repeaterDatasets].filter(([,name])=>name===dataset).map(([scope])=>scope);
+      for(const scope of scopes) {
+        const prefix=scope+'/@row/';
+        for(const group of ['inputs','checked','selectedOptions','selectedNodes','visibility','textOverrides','textFormulas','widgetPositions','dragStartPositions']){
+          for(const key of Object.keys(this[group])) if(key.startsWith(prefix))delete this[group][key];
+        }
+        for(const row of this.loadedRowScopes) if(row.startsWith(prefix))this.loadedRowScopes.delete(row);
+      }
+    }
+
     _refreshRp1Bindings() { refreshRp1Bindings(this, this.bundle); }
 
     _refreshDatasetBoundText() {
@@ -1094,19 +1165,25 @@ function buildAppJs(bundlePayload) {
       }
     }
 
-    getVisibleDatasetRows(dsName) {
+    getVisibleDatasetRows(dsName, view = {}) {
       const baseRows = this.datasets[dsName] || [];
-      const filterSpec = this.datasetFilters[dsName];
-      const sortSpec = this.datasetSorts[dsName];
+      const filterSpec = Object.hasOwn(view,'filter') ? view.filter : this.datasetFilters[dsName];
+      const sortSpec = Object.hasOwn(view,'sort') ? view.sort : this.datasetSorts[dsName];
       const selectedSet = this.selectedRows[dsName] || new Set();
-      let rows = baseRows.map(r => ({
-        ...r,
-        _selected: selectedSet.has(r._rowId) || (r.id !== undefined && selectedSet.has(r.id)),
-      }));
+      let rows = baseRows.map(r => {
+        if (!this.rowLineages.has(r)) this.rowLineages.set(r, ++this.nextRowLineage);
+        return {...r, [this.rowLineageKey]:this.rowLineages.get(r),
+          _selected:selectedSet.has(r._rowId) || (r.id !== undefined && selectedSet.has(r.id))};
+      });
 
       if (filterSpec) {
         if (typeof filterSpec === 'object' && Object.hasOwn(filterSpec, 'where')) {
-          rows = rows.filter(row => Boolean(this.evaluateExpression(filterSpec.where, row)));
+          rows = rows.filter(row => {
+            const result=this.evaluateExpression(filterSpec.where,row,filterSpec.expressionContext);
+            if(filterSpec.expressionContext?.strict&&typeof result!=='boolean')
+              throw Object.assign(new Error('Repeater predicate must return a boolean'),{code:'E_REPEATER_EXPRESSION'});
+            return Boolean(result);
+          });
         } else if (typeof filterSpec === 'string' && filterSpec.trim() !== '') {
           const q = filterSpec.trim().toLowerCase();
           rows = rows.filter(r =>
@@ -1168,18 +1245,32 @@ function buildAppJs(bundlePayload) {
       return [...all.values()];
     }
 
+    notifyRowFormChange(targetId,before,next,executed=null) {
+      const node=this.findNodeInPage(this.currentPageId,targetId);
+      if(!node?.rowInstanceScope)return;
+      const on=node.on??{};
+      const event=on.change??(['checkbox','radio'].includes(node.type)?on.selectedchange??on.selectedChange
+        : node.type==='input'?on.textchange??on.input:on.selectionchange??on.selectionChange);
+      if(event)dispatchRowFormChange(this,node.scopedId,before,next,()=>this.executeWidgetEvent(node,event,executed??[]));
+    }
+
     setChecked(targetId, val, executed = null) {
       const node = this.findNodeInPage(this.currentPageId, targetId);
       if (!node) throw new Error('未找到指定作用域目标: ' + targetId);
       const scoped = node.scopedId;
       const cur = scoped in this.checked ? Boolean(this.checked[scoped]) : Boolean(node.checked);
       const next = val === 'toggle' ? !cur : Boolean(val);
+      if(node.rowInstanceScope&&(node.disabled||['disabled','loading'].includes(node.state)))return cur;
       if (node.type === 'radio' && next) {
         const grp = node.group || node.selectionGroup;
         if (grp) {
-          for (const cand of this._allNodesForPage(node.pageId)) {
+          const peers = node.rowInstanceScope
+            ? [...this.rowInstances.values()].filter(cand => cand.rowInstanceScope === node.rowInstanceScope)
+            : this._allNodesForPage(node.pageId).filter(cand => !cand.repeaterTemplateOwner);
+          for (const cand of peers) {
             if (cand.type === 'radio' && (cand.group || cand.selectionGroup) === grp && cand.scopedId !== scoped) {
-              this.checked[cand.scopedId] = false;
+              if(cand.rowInstanceScope)this.setChecked(cand.scopedId,false,executed);
+              else this.checked[cand.scopedId] = false;
             }
           }
         }
@@ -1187,6 +1278,7 @@ function buildAppJs(bundlePayload) {
       this.checked[scoped] = next;
       this._refreshDatasetBoundText();
       if (executed) executed.push({ action: 'set-check', target: scoped, checked: next });
+      this.notifyRowFormChange(scoped,cur,next,executed);
       return next;
     }
 
@@ -1208,16 +1300,34 @@ function buildAppJs(bundlePayload) {
       return next;
     }
 
-    setOption(targetId, val, executed = null) {
+    optionValue(node) {
+      if (node.scopedId in this.selectedOptions) return this.selectedOptions[node.scopedId];
+      const opts = Array.isArray(node.options) ? node.options : [];
+      if (node.type === 'listbox' && node.multiple) return (node.selectedIndices ?? []).map(i => opts[i]).filter(v => v !== undefined);
+      return opts[node.selectedIndices?.[0] ?? node.selectedIndex ?? (node.type === 'combobox' ? 0 : -1)] ?? '';
+    }
+
+    executeWidgetEvent(node, event, executed, rowContext = node.rowData) {
+      if (!event || node.disabled || ['disabled','loading'].includes(node.state)) return;
+      const before = this.interactionScope;
+      this.interactionScope = this.nodeScope(node);
+      try {
+        executePrototypeInteraction(this,event,executed,{declaredVariables:this.bundle.variables,rowContext});
+      } finally { this.interactionScope = before; }
+    }
+
+    setOption(targetId, val, executed = null, {replace=false}={}) {
       const node = this.findNodeInPage(this.currentPageId, targetId);
       if (!node) throw new Error('未找到指定作用域目标: ' + targetId);
       const scoped = node.scopedId;
       const opts = Array.isArray(node.options) ? node.options : [];
+      const prior=this.optionValue(node);
+      if(replace&&node.rowInstanceScope&&node.type==='listbox'&&node.multiple&&!Array.isArray(val)) val=[val];
       if (node.type === 'listbox' && node.multiple) {
         if (Array.isArray(val)) {
           this.selectedOptions[scoped] = val.map(v => typeof v === 'number' && opts[v] !== undefined ? opts[v] : String(v));
         } else {
-          const curList = Array.isArray(this.selectedOptions[scoped]) ? [...this.selectedOptions[scoped]] : [];
+          const curList=Array.isArray(prior)?[...prior]:[];
           const strVal = typeof val === 'number' && opts[val] !== undefined ? opts[val] : String(val ?? '');
           const pos = curList.indexOf(strVal);
           if (pos >= 0) curList.splice(pos, 1);
@@ -1228,38 +1338,30 @@ function buildAppJs(bundlePayload) {
         this.selectedOptions[scoped] = typeof val === 'number' && opts[val] !== undefined ? opts[val] : String(val ?? '');
       }
       this._refreshDatasetBoundText();
-      if (executed) executed.push({ action: 'set-option', target: scoped, value: this.selectedOptions[scoped] });
-      return this.selectedOptions[scoped];
+      const next=this.selectedOptions[scoped];
+      if (executed) executed.push({ action: 'set-option', target: scoped, value: next });
+      this.notifyRowFormChange(scoped,prior,next,executed);
+      return next;
     }
 
     setInput(targetId, value) {
-      const node = this.findNodeInPage(this.currentPageId, targetId);
-      if (!node) throw new Error('未找到指定作用域目标: ' + targetId);
-      const stripped = node.scopedId;
-      if (node.type === 'combobox' || node.type === 'listbox') {
-        const sel = this.setOption(stripped, value);
-        this.trace.push({ step: this.trace.length + 1, type: 'select-option', pageId: this.currentPageId, targetId: stripped, value: sel });
-        this.render();
-        return this.getState();
+      const node = this.findNodeInPage(this.currentPageId,targetId);
+      if (!node) throw new Error('未找到指定作用域目标: '+targetId);
+      const scoped=node.scopedId, executed=[];
+      if (node.disabled || node.readOnly || ['disabled','loading'].includes(node.state)) {
+        throw new Error('不能改写禁用或只读的输入: '+targetId);
       }
-      const rawStr = String(value);
-      const nextVal = Number.isInteger(node.maxLength) && node.maxLength >= 0
-        ? rawStr.slice(0, node.maxLength)
-        : rawStr;
-      this.inputs[stripped] = nextVal;
-      const changeSpec = node.on?.change || node.on?.input;
-      const executed = [];
-      const isDisabled = Boolean(node.disabled) || ['disabled', 'loading'].includes(node.state);
-      if (changeSpec && !isDisabled) {
-        const before = this.interactionScope;
-        this.interactionScope = this.nodeScope(node);
-        try {
-          executePrototypeInteraction(this, changeSpec, executed, { declaredVariables: this.bundle.variables });
-        } finally {
-          this.interactionScope = before;
-        }
+      if (node.type==='combobox' || node.type==='listbox') {
+        const selected=this.setOption(scoped,value,executed);
+        if(!node.rowInstanceScope)this.executeWidgetEvent(node,node.on?.change ?? node.on?.selectionchange ?? node.on?.selectionChange,executed);
+        this.trace.push({step:this.trace.length+1,type:'select-option',pageId:this.currentPageId,targetId:scoped,value:selected,executed});
+      } else {
+        const raw=String(value);
+        const next=Number.isInteger(node.maxLength)&&node.maxLength>=0 ? raw.slice(0,node.maxLength):raw;
+        this.inputs[scoped]=next;
+        this.executeWidgetEvent(node,node.on?.change??node.on?.input,executed);
+        this.trace.push({step:this.trace.length+1,type:'input',pageId:this.currentPageId,targetId:scoped,value:next,executed});
       }
-      this.trace.push({ step: this.trace.length + 1, type: 'input', pageId: this.currentPageId, targetId: stripped, value: nextVal, executed });
       this.render();
       return this.getState();
     }
@@ -1267,26 +1369,19 @@ function buildAppJs(bundlePayload) {
     click(targetId, rowContext = null) {
       const node = this.findNodeInPage(this.currentPageId, targetId);
       const stripped = node?.scopedId;
+      rowContext ??= node?.rowData ?? null;
       if (!node) throw new Error('未找到交互目标: ' + targetId);
       if (!this.isNodeVisible(targetId)) throw new Error('交互目标当前不可见: ' + targetId);
       if (node.unsupportedInteractions?.length && !node.hasSupportedInteraction) {
         throw new Error('交互目标包含未支持动作: ' + node.unsupportedInteractions.map(u => u.reason).join('; '));
       }
-      const clickSpec = node.on?.click;
       const executed = [];
-      const isDisabled = Boolean(node.disabled) || ['disabled', 'loading'].includes(node.state);
-      if (!isDisabled) {
-        if (node.type === 'checkbox') this.setChecked(stripped, 'toggle', executed);
-        else if (node.type === 'radio') this.setChecked(stripped, true, executed);
+      if (!node.disabled && !['disabled','loading'].includes(node.state) && ['checkbox','radio'].includes(node.type)) {
+        const prior=Boolean(this.checked[stripped]??node.checked);
+        const next=this.setChecked(stripped,node.type==='checkbox'?'toggle':true,executed);
+        if (!node.rowInstanceScope&&prior!==next) this.executeWidgetEvent(node,node.on?.change??node.on?.selectedchange??node.on?.selectedChange,executed,rowContext);
       }
-      if (clickSpec && !isDisabled) {
-        const before = this.interactionScope;
-        this.interactionScope = this.nodeScope(node);
-        try {
-          executePrototypeInteraction(this, clickSpec, executed, { declaredVariables: this.bundle.variables, rowContext });
-        }
-        finally { this.interactionScope = before; }
-      }
+      this.executeWidgetEvent(node,node.on?.click,executed,rowContext);
       this.trace.push({
         step: this.trace.length + 1,
         type: 'click',
@@ -1461,6 +1556,11 @@ function buildAppJs(bundlePayload) {
       const bx = br ? br.left : 0;
       const by = br ? br.top : 0;
       const widgets = [];
+      const hitTarget=(el,r)=>{
+        if(!el||!r||r.width<=0||r.height<=0||!document.elementFromPoint)return false;
+        const receiver=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+        return Boolean(receiver&&el.contains(receiver));
+      };
       for (const n of activeNodes) {
         if (n.type === 'phone-shell' || n.repeaterTemplateOwner) continue;
         const el = typeof document !== 'undefined'
@@ -1488,6 +1588,7 @@ function buildAppJs(bundlePayload) {
           value: curVal,
           visible: Boolean(vis && (!r || (r.width > 0 && r.height > 0))),
           enabled: !Boolean(n.disabled),
+          hitTarget:hitTarget(el,r),
           ...(checked !== null ? { checked } : {}),
           ...(panelState !== null ? { panelState } : {}),
           x,
@@ -1513,11 +1614,15 @@ function buildAppJs(bundlePayload) {
           scopedId: el.dataset.templateScopedId,
           name: el.dataset.templateNodeId,
           rowKey: el.dataset.repeaterRowId,
+          repeaterOwnerScope:el.dataset.repeaterOwnerScope,
           domRowSuffix: Number(el.dataset.templateRowIndex),
-          text: el.innerText.trim(),
-          value: 'value' in el ? String(el.value) : el.innerText.trim(),
+          text: this.getWidgetText(el.dataset.scopedId),
+          value: 'value' in el ? String(el.value) : this.getWidgetText(el.dataset.scopedId),
+          ...(el.tagName==='SELECT'?{selectedOptions:Array.from(el.selectedOptions,o=>o.value)}:{}),
+          ...(el.hasAttribute('data-checked') ? {checked:el.dataset.checked === 'true'} : {}),
           visible: r.width > 0 && r.height > 0,
           enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
+          hitTarget:hitTarget(el,r),
           x, y, left: x, top: y, right: x + r.width, bottom: y + r.height, width: r.width, height: r.height,
           centerX: r.left + r.width / 2, centerY: r.top + r.height / 2,
           ...(el.id ? { inputId: el.id } : {}),
@@ -1816,6 +1921,7 @@ function buildAppJs(bundlePayload) {
       boardEl.style.height = pg.board.screenH + 'px';
       boardEl.setAttribute('data-page-id', pg.id);
       boardEl.innerHTML = '';
+      this.rowInstances.clear();
 
       const activeNodes = this.getActiveNodesForPage(pg.id);
       for (const n of activeNodes) {
@@ -1901,8 +2007,15 @@ function buildAppJs(bundlePayload) {
 
     _renderRepeaterRows(boardEl, pg, repNode) {
       const dsName = repNode.dataset || repNode.id;
-      const rows = this.getPagedDatasetRows(dsName, repNode.pageSize);
-      const tplNodes = pg.repeaterTemplates?.[repNode.id] || [];
+      this.repeaterDatasets.set(repNode.scopedId,dsName);
+      const rows = this.getRepeaterRows(repNode,dsName);
+      const tplNodes = pg.repeaterTemplates?.[repNode.scopedId] ?? pg.repeaterTemplates?.[repNode.id] ?? [];
+      // A separate stacking context keeps every rendered row in the repeater's
+      // slot, irrespective of row count or the number of widgets in a row.
+      const layer = document.createElement('div');
+      Object.assign(layer.style, {position:'absolute',inset:'0',zIndex:String(repNode.renderOrder || 1),pointerEvents:'none'});
+      layer.setAttribute('data-repeater-layer',repNode.scopedId);
+      boardEl.appendChild(layer);
       const cols = Math.max(1, Number(repNode.columns || 1));
       const gap = Number(repNode.rowGap ?? repNode.gap ?? 8);
       const rowH = Number(repNode.rowHeight || 56);
@@ -1942,24 +2055,36 @@ function buildAppJs(bundlePayload) {
             this._executeDatasetAction({ dataset: dsName, op: 'select', rowId: row._rowId }, [], row);
             this.render();
           });
-          boardEl.appendChild(rowEl);
+          rowEl.style.pointerEvents = 'auto';
+          layer.appendChild(rowEl);
           return;
         }
 
-        const baseZ = (repNode.renderOrder || 1) + 1 + idx * (tplNodes.length + 1);
+        const scope = repeaterRowScope(repNode.scopedId, row._rowId, row[this.rowLineageKey]);
+        const templatePrefix=repNode.scopedId+'/template/';
+        const byTemplate = new Map(tplNodes.map((tn,tplIdx)=>[tn.scopedId,{
+          ...tn,
+          scopedId: scope + '/' + (tn.scopedId.startsWith(templatePrefix) ? tn.scopedId.slice(templatePrefix.length) : tn.id),
+          templateScopedId:tn.scopedId,rowInstanceScope:scope,rowData:row,repeaterOwnerScope:repNode.scopedId,
+          x:offsetX+(tn.relX??0),y:offsetY+(tn.relY??0),
+          renderOrder:1+idx*(tplNodes.length+1)+tplIdx,
+        }]));
+        for(const clone of byTemplate.values()) {
+          clone.parentScopedId = byTemplate.get(clone.parentScopedId)?.scopedId ?? repNode.scopedId;
+          this.rowInstances.set(clone.scopedId,clone);
+        }
+        const itemLoad=repNode.on?.itemload ?? repNode.on?.itemLoad ?? repNode.on?.OnItemLoad;
+        if (!this.loadedRowScopes.has(scope)) {
+          this.loadedRowScopes.add(scope);
+          this.executeWidgetEvent({...repNode,rowInstanceScope:scope,rowData:row},itemLoad,[],row);
+        }
         tplNodes.forEach((tn, tplIdx) => {
-          const clone = {
-            ...tn,
-            id: tn.id + '__' + row._rowId,
-            scopedId: repNode.scopedId + '/row_' + idx + '/' + tn.id,
-            x: offsetX + (tn.relX ?? 0),
-            y: offsetY + (tn.relY ?? 0),
-            renderOrder: baseZ + tplIdx,
-            text: String(this.evaluateExpression(tn.rawText || tn.text || '', row)),
-          };
-          const visible = tn.ownVisible && (tn.when === undefined || Boolean(this.evaluateExpression(tn.when, row)));
+          const clone=byTemplate.get(tn.scopedId);
+          const visible = this.isNodeVisible(clone.scopedId, pg.id);
           const childEl = this._createNodeElement(clone, visible, row);
+          childEl.style.pointerEvents='auto';
           childEl.setAttribute('data-repeater-row-id', String(row._rowId));
+          childEl.setAttribute('data-repeater-owner-scope',repNode.scopedId);
           childEl.setAttribute('data-template-node-id', tn.id);
           childEl.setAttribute('data-template-scoped-id', tn.scopedId);
           childEl.setAttribute('data-template-row-index', String(idx));
@@ -1968,7 +2093,7 @@ function buildAppJs(bundlePayload) {
             childEl.style.outline = '2px solid #2E6F57';
             childEl.style.outlineOffset = '-2px';
           }
-          if (!clone.hasSupportedInteraction) {
+          if (!clone.hasSupportedInteraction && !['input','checkbox','radio','combobox','listbox'].includes(clone.type)) {
             childEl.classList.add('is-interactive');
             childEl.addEventListener('click', e => {
               e.stopPropagation();
@@ -1976,7 +2101,7 @@ function buildAppJs(bundlePayload) {
               this.render();
             });
           }
-          boardEl.appendChild(childEl);
+          layer.appendChild(childEl);
         });
       });
     }
@@ -2005,9 +2130,10 @@ function buildAppJs(bundlePayload) {
 
     _createNodeElement(n, vis, rowContext) {
       const isBtn = n.type === 'button' && (n.hasSupportedInteraction || !n.unsupportedInteractions?.length);
+      const rowListbox=Boolean(rowContext && n.type==='listbox');
       const tagName = n.type === 'input'
         ? (n.multiline ? 'textarea' : 'input')
-        : n.type === 'combobox'
+        : n.type === 'combobox' || rowListbox
           ? 'select'
           : isBtn
             ? 'button'
@@ -2015,7 +2141,8 @@ function buildAppJs(bundlePayload) {
       const el = document.createElement(tagName);
       if (isBtn) el.type = 'button';
       if (n.type === 'input' && !n.multiline) el.type = 'text';
-      if (n.disabled && ['input', 'combobox'].includes(n.type)) el.disabled = true;
+      if (n.disabled && ['input','combobox','listbox'].includes(n.type)) el.disabled = true;
+      if (n.type==='input'&&n.readOnly) el.readOnly=true;
 
       const isCheckOrRadio = n.type === 'checkbox' || n.type === 'radio';
       el.className = 'export-node export-node-' + n.type +
@@ -2039,7 +2166,7 @@ function buildAppJs(bundlePayload) {
       el.style.width = n.w + 'px';
       el.style.height = n.h + 'px';
       el.style.zIndex = String(n.renderOrder || 1);
-      el.style.display = vis ? (isCheckOrRadio || n.type === 'listbox' ? 'flex' : 'block') : 'none';
+      el.style.display = vis ? (isCheckOrRadio || n.type==='listbox'&&!rowListbox ? 'flex' : 'block') : 'none';
 
       const isSelectedVisual = (n.scopedId in this.selectedNodes ? this.selectedNodes[n.scopedId] : n.selected) && ['label', 'paragraph', 'button', 'badge'].includes(n.type);
       if (isSelectedVisual && !n.fill) el.style.background = '#DCEFE6';
@@ -2164,12 +2291,14 @@ function buildAppJs(bundlePayload) {
           }
         }
         const lbl = document.createElement('span');
-        lbl.textContent = rowContext ? n.text : this.getWidgetText(n.scopedId);
+        lbl.textContent = this.getWidgetText(n.scopedId);
         el.appendChild(ind);
         el.appendChild(lbl);
-      } else if (n.type === 'combobox') {
+      } else if (n.type === 'combobox' || rowListbox) {
         const opts = Array.isArray(n.options) ? n.options : [];
-        const sel = n.scopedId in this.selectedOptions ? this.selectedOptions[n.scopedId] : (opts[n.selectedIndex ?? 0] ?? '');
+        const selection=this.optionValue(n);
+        const selected=new Set(Array.isArray(selection)?selection.map(String):[String(selection)]);
+        if(rowListbox){el.multiple=Boolean(n.multiple);el.size=Math.max(2,Math.min(opts.length,Math.floor(n.h/20)));}
         el.style.color = n.color || '#1E293B';
         el.style.fontSize = (n.fontSize || 14) + 'px';
         el.style.fontWeight = String(n.fontWeight || 400);
@@ -2179,11 +2308,11 @@ function buildAppJs(bundlePayload) {
           const optEl = document.createElement('option');
           optEl.value = opt;
           optEl.textContent = opt;
-          if (String(opt) === String(sel)) optEl.selected = true;
+          if (selected.has(String(opt))) optEl.selected = true;
           el.appendChild(optEl);
         }
         el.addEventListener('change', e => {
-          this.setInput(n.scopedId, e.target.value);
+          this.setInput(n.scopedId,e.target.multiple ? Array.from(e.target.selectedOptions,op=>op.value):e.target.value);
         });
       } else if (n.type === 'listbox') {
         const opts = Array.isArray(n.options) ? n.options : [];
@@ -2224,7 +2353,7 @@ function buildAppJs(bundlePayload) {
           el.appendChild(itemEl);
         }
       } else {
-        const displayText = rowContext ? n.text : this.getWidgetText(n.scopedId);
+        const displayText = this.getWidgetText(n.scopedId);
         if (displayText || ['label', 'paragraph', 'button', 'badge'].includes(n.type)) {
           el.style.color = n.color || '#1E293B';
           el.style.fontSize = (n.fontSize || 14) + 'px';
@@ -2288,11 +2417,9 @@ function buildAppJs(bundlePayload) {
             const dx = Math.round(upEvt.clientX - startX);
             const dy = Math.round(upEvt.clientY - startY);
             const dist = Math.hypot(dx, dy);
-            const hostTargetId = rowContext && gestureHost.scopedId === n.scopedId && n.id.includes('__')
-              ? n.id.split('__')[0]
-              : gestureHost.scopedId;
+            const hostTargetId = gestureHost.scopedId;
             if (dist < 4) {
-              if (clickHost) this.click(rowContext ? n.id.split('__')[0] : clickHost.scopedId, rowContext);
+              if (clickHost) this.click(clickHost.scopedId, rowContext);
             } else if (hasDragEvent) {
               this.drag(hostTargetId, { dx, dy });
             } else if (hasSwipeEvent && dist >= 24) {
@@ -2306,8 +2433,7 @@ function buildAppJs(bundlePayload) {
       } else if (clickHost) {
         el.addEventListener('click', e => {
           e.stopPropagation();
-          const targetId = rowContext ? n.id.split('__')[0] : clickHost.scopedId;
-          this.click(targetId, rowContext);
+          this.click(clickHost.scopedId, rowContext);
         });
       }
       return el;
@@ -2492,7 +2618,7 @@ export async function exportStudioDocumentToCode(
             relX: cand.x - n.x,
             relY: cand.y - n.y,
           }));
-        repeaterTemplates[n.id] = tplChildren.length > 0 ? tplChildren : allTplNodes;
+        repeaterTemplates[n.scopedId] = tplChildren.length > 0 ? tplChildren : allTplNodes;
       }
     }
 

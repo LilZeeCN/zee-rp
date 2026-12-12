@@ -844,9 +844,9 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
         const { widget: targetWidget, path } = paths();
         let fn = { 'set-check': 'SetCheckState', 'set-selected': 'SetSelectedOption' }[type];
         if (type === 'set-text') {
-          if (targetWidget.className === 'Axure:DiagramObject:TextBox') fn = 'SetWidgetFormText';
+          if (['Axure:DiagramObject:TextBox','Axure:DiagramObject:TextArea'].includes(targetWidget.className)) fn = 'SetWidgetFormText';
           else if (targetWidget.className === 'Axure:DiagramObject:VectorShape') fn = 'SetWidgetRichText';
-          else throw new Error(`set-text target "${targetName}" must be a TextBox or VectorShape; found ${targetWidget.className}`);
+          else throw new Error(`set-text target "${targetName}" must be a TextBox, TextArea or VectorShape; found ${targetWidget.className}`);
         }
         const arg = type === 'set-text' ? (spec.text ?? '') : (spec.checked ?? spec.value ?? 'true');
         const pathLiteral = obj(newGuid(), 'Axure:Expr:DiagramObjectPathLiteral', { value: ref(path.id) });

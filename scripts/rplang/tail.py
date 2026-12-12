@@ -14,10 +14,10 @@ def simulate_spec(spec, steps=None):
         if "advanceMs" in step:
             fired = rt.advance(step["advanceMs"])
         elif "input" in step:
-            fired = rt.set_input(step["input"], step.get("value", ""))
+            fired = rt.set_input(step["input"], step.get("value", ""), row_index=step.get("rowIndex"))
         else:
             fired = rt.trigger(step.get("target", step.get("trigger")), step.get("event", "click"),
-                               row_index=step.get("rowIndex", 0), dx=step.get("dx", 0), dy=step.get("dy", 0))
+                               row_index=step.get("rowIndex"), dx=step.get("dx", 0), dy=step.get("dy", 0))
         trace.append({"step": idx, "action": step, "fired": fired, "state": rt.snapshot()})
     return {"final": rt.snapshot(), "trace": trace, "executionTrace": rt.execution_trace,
             "limitations": {"referenceModel": "per-row and template-level widgets; native host behavior verified via expr.js oracle",
@@ -132,22 +132,37 @@ def explore_state_space(spec, max_depth=5, max_states=48, input_samples=None):
         page = rt.pages_by_slug[rt.current_page]
         candidate_steps = []
         for wname, winfo in rt.widgets.items():
-            if winfo["kind"] in TEXT_INPUT_KINDS and rt.is_operable(wname):
-                samples = (input_samples or {}).get(wname) or (input_samples or {}).get(rt.symbols_by_name.get(wname, {}).get("id", "").rsplit("/", 1)[-1]) or ["sample_val", ""]
-                input_sampling = input_sampling or len(samples) > 2
+            if winfo["kind"] not in TEXT_INPUT_KINDS:
+                continue
+            repeater = winfo.get("repeater")
+            count = len(rt.visible_rows(repeater)) if repeater else 1
+            row_sampling = row_sampling or count > 2
+            samples = (input_samples or {}).get(wname) or (input_samples or {}).get(rt.symbols_by_name.get(wname, {}).get("id", "").rsplit("/", 1)[-1]) or ["sample_val", ""]
+            input_sampling = input_sampling or len(samples) > 2
+            for row_index in range(min(2, count)):
+                if not rt.is_operable(wname, row_index):
+                    continue
+                current = rt.read_widget_state(wname, row_index)
+                if current.get("readOnly"):
+                    continue
                 for value in samples[:2]:
-                    if str(value) != winfo["text"]: candidate_steps.append({"input": wname, "value": value})
+                    if str(value) != current["text"]:
+                        candidate_steps.append({"input": wname, "value": value, **({"rowIndex": row_index} if repeater else {})})
         for ix in page["interactions"]:
             trigger = ix["trigger"]
-            if trigger == "page" or not rt.is_operable(trigger): continue
+            if trigger == "page" or trigger not in rt.widgets:
+                continue
             widget = rt.widgets[trigger]
+            repeater = widget.get("repeater")
+            count = len(rt.visible_rows(repeater)) if repeater else 1
+            row_sampling = row_sampling or count > 2
             for ev in ix.get("events", []):
                 event = ev["event"]
-                if event in {"OnLoad", "OnItemLoad", "OnTextChange", "OnPanelStateChange"}: continue
-                count = len(rt.visible_rows(widget["repeater"])) if widget.get("repeater") else 1
-                row_sampling = row_sampling or count > 2
+                if event in {"OnLoad", "OnItemLoad", "OnTextChange", "OnPanelStateChange"}:
+                    continue
                 for row_index in range(min(2, count)):
-                    candidate_steps.append({"target": trigger, "event": event, "rowIndex": row_index})
+                    if rt.is_operable(trigger, row_index):
+                        candidate_steps.append({"target": trigger, "event": event, "rowIndex": row_index})
         if rt.panel_repeats:
             candidate_steps.append({"advanceMs": min(timer[0] for timer in rt.panel_repeats.values()) - rt.time_ms})
         if len(path) >= max_depth:
@@ -157,7 +172,7 @@ def explore_state_space(spec, max_depth=5, max_states=48, input_samples=None):
             next_rt = copy.deepcopy(rt)
             trace_start = len(next_rt.execution_trace)
             if "advanceMs" in step: next_rt.advance(step["advanceMs"])
-            elif "input" in step: next_rt.set_input(step["input"], step["value"])
+            elif "input" in step: next_rt.set_input(step["input"], step["value"], row_index=step.get("rowIndex"))
             else: next_rt.trigger(step["target"], step["event"], row_index=step["rowIndex"])
             next_id = state_hash(next_rt)
             new_path = path + [step]

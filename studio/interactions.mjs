@@ -1,4 +1,7 @@
 const fail = (message, field, extra = {}) => { throw Object.assign(new Error(message), { code: 'E_INTERACTION_ACTION', field, ...extra }); };
+const isRowField = value => Boolean(value && typeof value==='object' && !Array.isArray(value)
+  && Object.keys(value).length===1
+  && [value.item,value.caller].some(name=>typeof name==='string' && /^[A-Za-z_][A-Za-z0-9_-]{0,55}$/.test(name)));
 const target = value => {
   if (typeof value === 'string' && value) return value;
   if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 && typeof value.ref === 'string' && value.ref) return value.ref;
@@ -162,11 +165,11 @@ export function normalizeInteractionSpec(spec, context = null) {
   if (['show', 'hide', 'toggle', 'set-text', 'set-panel-state', 'set-check', 'set-selected', 'set-option', 'move'].includes(out.type) && !out.target) fail(`${out.type} 缺少target`, 'target');
   if (out.type === 'set-check') {
     if (out.checked === undefined && out.value !== undefined) { out.checked = out.value; delete out.value; }
-    if (typeof out.checked !== 'boolean' && out.checked !== 'toggle' && !(typeof out.checked === 'string' && out.checked.trim().startsWith('='))) fail('set-check 需要布尔值、toggle 或布尔表达式 checked', 'checked');
+    if (typeof out.checked !== 'boolean' && out.checked !== 'toggle' && !isRowField(out.checked) && !(typeof out.checked === 'string' && out.checked.trim().startsWith('='))) fail('set-check 需要布尔值、toggle 或布尔表达式 checked', 'checked');
   }
   if (out.type === 'set-selected') {
     if (out.selected === undefined && out.value !== undefined) { out.selected = out.value; delete out.value; }
-    if (typeof out.selected !== 'boolean' && out.selected !== 'toggle' && !(typeof out.selected === 'string' && out.selected.trim().startsWith('='))) fail('set-selected 需要布尔值、toggle 或布尔表达式 selected', 'selected');
+    if (typeof out.selected !== 'boolean' && out.selected !== 'toggle' && !isRowField(out.selected) && !(typeof out.selected === 'string' && out.selected.trim().startsWith('='))) fail('set-selected 需要布尔值、toggle 或布尔表达式 selected', 'selected');
   }
   if (out.type === 'set-option') {
     if (out.value === undefined && (out.option !== undefined || out.selected !== undefined)) {
@@ -174,7 +177,7 @@ export function normalizeInteractionSpec(spec, context = null) {
       delete out.option;
       delete out.selected;
     }
-    if (typeof out.value !== 'string' || !out.value.length) fail('set-option 需要非空选项字符串或表达式 value', 'value');
+    if (!isRowField(out.value) && (typeof out.value !== 'string' || !out.value.length)) fail('set-option 需要非空选项字符串或表达式 value', 'value');
   }
   if (['link', 'navigate'].includes(out.type) && ![out.page, out.to, out.target].some(value => typeof value === 'string' && value)) fail('跳页动作缺少目标page', 'page');
   for (const key of ['actions', 'then', 'else']) {

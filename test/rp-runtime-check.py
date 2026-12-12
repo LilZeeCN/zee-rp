@@ -63,7 +63,7 @@ for name,mutate,code in [
  ('repeater x requires number',lambda s:node(s,'items').__setitem__('x','fill'),'E_TYPE'),
  ('repeater change event',lambda s:node(s,'items').__setitem__('on',{'change':[{'type':'wait','ms':1}]}),'E_EVENT'),
  ('complete added row',lambda s:node(s,'add')['on']['click']['cases'][0]['actions'][0]['rows'][0].pop('title'),'E_FIELD_MISSING'),
- ('row input unsupported',lambda s:node(s,'items').__setitem__('template',{'type':'input','id':'field'}),'E_ROW_CONTAINER'),
+ ('row dynamic panel unsupported',lambda s:node(s,'items').__setitem__('template',{'type':'dynamic-panel','id':'panel','states':[{'id':'active','root':{'type':'box','id':'panelBox'}}]}),'E_ROW_CONTAINER'),
  ('nested repeater unsupported',lambda s:node(s,'items').__setitem__('template',{'type':'repeater','id':'nested','dataset':'items','key':'id','template':{'type':'label','id':'title','text':'x'}}),'E_ROW_CONTAINER'),
  ('duplicate initial key',lambda s:s['datasets']['items']['rows'][1].__setitem__('id','1'),'E_DATA_KEY'),
 ]:reject(name,mutate,code)

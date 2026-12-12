@@ -1263,7 +1263,10 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                     for fc in flat_spec_children[prev_cnt:]:
                         fc["_repeaterPreviewExtraRow"] = True
                 return first_res
-            return None
+            slot_name = unique_emit_name(f"__native-slot-{name}")
+            repeaters[-1]["slotName"] = slot_name
+            return make_axvg_vector_shape(next_id(), slot_name, nx, ny, nw, nh,
+                                          fill_hex=None, stroke_hex=None, radius=0)
         if ntype == "dynamic-panel":
             dynamic_panels.append({
                 "name": name,

@@ -77,9 +77,9 @@ def trace(source, plan):
             if 'rowIndex' in step and (type(step['rowIndex']) is not int or step['rowIndex'] < 0):
                 raise ValueError('rowIndex must be a nonnegative integer')
             if 'input' in step:
-                rt.set_input(target, step['value'])
+                rt.set_input(target, step['value'], row_index=step.get('rowIndex'))
             else:
-                rt.trigger(target, row_index=step.get('rowIndex', 0))
+                rt.trigger(target, row_index=step.get('rowIndex'))
             states.append(snapshot(rt))
         scenarios.append({**scenario, 'states': states})
     initial = ReferenceRuntime(compiled)

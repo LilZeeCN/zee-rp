@@ -171,10 +171,11 @@ function writeText(e, widget, text, style) {
   if (style?.color !== undefined) e.put(run, 'Color', e.int(argb(style.color)));
 }
 
-function replaceNativeSlot(e, widget, slotName) {
+export function replaceNativeSlot(graph, strings, widget, slotName) {
+  const e = editor(graph, strings);
   const slots = [...e.graph.objects.values()].filter(object => object.className.startsWith('Axure:DiagramObject:')
     && field(field(object.body, 'name-block') ?? {}, 'text')?.text === slotName);
-  if (slots.length !== 1) throw new Error(`Native form slot ${slotName} must be unique; found ${slots.length}`);
+  if (slots.length !== 1) throw new Error(`Native widget slot ${slotName} must be unique; found ${slots.length}`);
   const slot = slots[0], slotId = slot.id, widgetId = widget.id, slotStyleId = field(slot.body, 'MyStyle')?.value;
   // cloneLibraryWidget appended the widget to the Page's flat object list.
   // Replace the slot in both that list and its original parent Layer instead.
@@ -183,7 +184,7 @@ function replaceNativeSlot(e, widget, slotName) {
   });
   let attached = false;
   walkNodes(e.graph.roots, node => { if (node.tag === 3 && node.value === slotId) attached = true; });
-  if (!attached) throw new Error(`Native form slot ${slotName} is not attached to its diagram`);
+  if (!attached) throw new Error(`Native widget slot ${slotName} is not attached to its diagram`);
   const parent = field(field(field(slot.body, 'name-block'), 'property-dictionary'), 'parent-diagram-id');
   if (parent) walkNodes([widget.body], node => {
     for (const [key, value] of node.entries ?? []) if (key.text === 'parent-diagram-id') Object.assign(value, structuredClone(parent));
@@ -241,6 +242,6 @@ export function materializeNativeControlGraph(graph, strings, config, styleDefau
     e.put(widget.body, 'list-options', e.list(options.map((label, index) => e.ref(e.object('Axure:SelectObject', { object: e.str(label), selected: e.bool(selected.has(index)) }).id))));
   }
   writeWidget(e, widget, config, styleDefaultsSource);
-  if (config.slotName) replaceNativeSlot(e, widget, config.slotName);
+  if (config.slotName) replaceNativeSlot(graph, strings, widget, config.slotName);
   return { ...report, kind, id: widget.id };
 }

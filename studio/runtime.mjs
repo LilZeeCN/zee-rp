@@ -1,10 +1,58 @@
 import { resolveDocumentScene } from './scene-resolver.mjs';
-import { evaluatePrototypeExpression, executePrototypeInteraction, isDynamicValueExpr, refreshRp1Bindings } from './prototype-runtime.mjs';
-import { repeaterDatasetName, repeaterInlineRows } from './repeater-view.mjs';
+import { dispatchRowFormChange, evaluatePrototypeExpression, executePrototypeInteraction, isDynamicValueExpr, refreshRp1Bindings } from './prototype-runtime.mjs';
+import { repeaterDatasetName, repeaterInlineRows, repeaterRowScope, resolveRepeaterRowTarget, applyRepeaterView as applyStaticRepeaterView } from './repeater-view.mjs';
 import { lintDocumentInteractions } from './interaction-lint.mjs';
 
 import { SCENARIO_STEP_SCHEMA } from './scenario-contract.mjs';
 export { SCENARIO_STEP_SCHEMA };
+
+export function liveRowSelector(target) {
+  const raw = String(target?.ref ?? target).replace(/^@/, '').replace(/:/g, '/');
+  const indexed = raw.match(/^(.+?)\[(?:rowIndex\s*=\s*)?(\d+)\](?:[/.](.+))?$/);
+  if (!indexed) return { raw, path: raw, index: null };
+  const [, path, index, child] = indexed;
+  return {
+    raw,
+    path: child ? path.replace(/\/(?:item|template)$/, '') + '/item/' + child : path,
+    index: Number(index),
+  };
+}
+
+function sameLiveTemplate(entry, path, full) {
+  const template = entry.templateScopedId;
+  const item = template?.replace('/template/', '/item/');
+  return entry.id === path || entry.name === path || template === full || item === full;
+}
+
+// Model and live browser assertions agree on canonical instance IDs and the
+// visible-index shorthand at the edge. An ambiguous bare label is not row 0.
+export function matchLiveSceneTargets(nodes, target, pageId) {
+  const { path, index } = liveRowSelector(target);
+  const prefix = pageId + '/';
+  const full = path.startsWith(prefix) ? path : prefix + path;
+  const list = (nodes ?? []).filter(n => !n.repeaterTemplateOwner);
+  const exact = index === null ? list.filter(n => n.scopedId === full) : [];
+  if (exact.length || path.includes('/@row/')) return exact;
+  const ordinary = index === null ? list.filter(n => !n.rowInstanceScope &&
+    (n.scopedId.endsWith('/'+path) || n.id === path || n.name === path)) : [];
+  if (ordinary.length) return ordinary.length > 1 && ordinary.some(n=>n.visible) ? ordinary.filter(n=>n.visible) : ordinary;
+  return list.filter(n => n.rowInstanceScope && (index === null || n.rowIndex === index) && sameLiveTemplate(n,path,full));
+}
+
+function initialOptionValue(node) {
+  const options = Array.isArray(node.options) ? node.options : [];
+  if (node.type === 'listbox' && node.multiple) {
+    if (Array.isArray(node.selectedIndices)) return node.selectedIndices.map(i=>options[i]).filter(v=>v!==undefined);
+    const chosen = options[node.selectedIndex] ?? node.selected;
+    return typeof chosen === 'string' ? [chosen] : [];
+  }
+  return options[node.selectedIndex ?? 0] ?? node.selected ?? '';
+}
+const changeEvent = node => node.on?.change || node.on?.input || node.interactions?.change || node.interactions?.input || node.onChange;
+const itemLoadEvent = node => {
+  const events=node?.on || node?.interactions || {};
+  return events.itemload || events.itemLoad || events['item-load'] || events.OnItemLoad || node?.onItemLoad;
+};
 
 export class StudioRuntimeSession {
   constructor(doc, { sessionId = `rt_${Date.now()}`, projectDir = null } = {}) {
@@ -17,6 +65,7 @@ export class StudioRuntimeSession {
   reset(startPageId = null) {
     const pages = this.docSnapshot.pages || [];
     this.currentPageId = startPageId || pages[0]?.id || 'home';
+    this.interactionScope = null;
     this.variables = {};
     for (const [k, v] of Object.entries(this.docSnapshot.variables || {})) {
       this.variables[k] = v && typeof v === 'object' && 'value' in v ? v.value : v;
@@ -34,6 +83,24 @@ export class StudioRuntimeSession {
     this.widgetPositions = {};
     this.dragStartPositions = {};
     this.datasets = {};
+    this._rowIdentities = new WeakMap();
+    this._repeaterViewSpecs = {};
+    this._loadedRepeaterRows = new Set();
+    this._canLoadRepeaterItems = false;
+    this._rowGenerations = new Map();
+    this._datasetIdentityFields = new Map();
+    const collectKeys = node => {
+      if (!node) return;
+      if (node.type === 'repeater') {
+        const name = repeaterDatasetName(node);
+        if (node.key && !this._datasetIdentityFields.has(name)) this._datasetIdentityFields.set(name, node.key);
+        if (itemLoadEvent(node)) this._canLoadRepeaterItems = true;
+      }
+      for (const child of node.children || []) collectKeys(child);
+      for (const state of node.states || []) collectKeys(state.root);
+      if (node.template) collectKeys(node.template);
+    };
+    for (const pg of pages) collectKeys(pg.root);
     this.datasetFilters = {};
     this.datasetSorts = {};
     this.datasetPages = {};
@@ -44,9 +111,11 @@ export class StudioRuntimeSession {
 
     for (const [dsName, ds] of Object.entries(this.docSnapshot.datasets || {})) {
       const rows = Array.isArray(ds?.rows) ? structuredClone(ds.rows) : Array.isArray(ds) ? structuredClone(ds) : [];
+      const key = ds?.key ?? this._datasetIdentityFields.get(dsName) ?? 'id';
+      if (ds?.key) this._datasetIdentityFields.set(dsName, ds.key);
       this.datasets[dsName] = rows.map((r, idx) => ({
-        _rowId: r._rowId ?? r.id ?? `row_${idx + 1}`,
         ...r,
+        _rowId: r._rowId ?? r[key] ?? r.id ?? `row_${idx + 1}`,
       }));
       this.datasetFilters[dsName] = null;
       this.datasetSorts[dsName] = null;
@@ -141,8 +210,8 @@ export class StudioRuntimeSession {
       if (!this.datasets[key] && (inlineRows.length || Array.isArray(node.rows))) {
         const seedRows = inlineRows.length ? inlineRows : node.rows;
         this.datasets[key] = structuredClone(seedRows).map((r, idx) => ({
-          _rowId: r._rowId ?? r.id ?? `row_${idx + 1}`,
           ...r,
+          _rowId: r._rowId ?? r[node.key || 'id'] ?? r.id ?? `row_${idx + 1}`,
         }));
         this.datasetFilters[key] = null;
         this.datasetSorts[key] = null;
@@ -173,53 +242,227 @@ export class StudioRuntimeSession {
     }
   }
 
-  findNodeEntry(pageId, targetId, { scopePrefix = this.interactionScope } = {}) {
-    const raw = String(targetId?.ref ?? targetId).replace(/^@/, '').replace(/:/g, '/'), entries = [];
-    const explicitPage = this.docSnapshot.pages.find(pg => raw.startsWith(`${pg.id}/`));
-    const pg = explicitPage || this.docSnapshot.pages.find(p => p.id === pageId);
-    if (!pg) return null;
-    const walk = (node, prefix, active = true) => {
+  _rowIdentity(dataset, row, index) {
+    if (this._rowIdentities.has(row)) return this._rowIdentities.get(row);
+    const id = row._rowId ?? row[this._datasetIdentityFields.get(dataset) ?? 'id'] ?? row.id ?? `row_${index + 1}`;
+    const key = String(id);
+    if (!this._rowGenerations.has(dataset)) this._rowGenerations.set(dataset, new Map());
+    const history = this._rowGenerations.get(dataset);
+    const incarnation = (history.get(key) ?? -1) + 1;
+    history.set(key, incarnation);
+    const identity = { id, incarnation: incarnation || null };
+    this._rowIdentities.set(row, identity);
+    return identity;
+  }
+
+  _ownerRepeaterView(node, scopedId, rows = null, datasetPage = null) {
+    const dataset = repeaterDatasetName(node);
+    const spec = this._repeaterViewSpecs[scopedId];
+    const allRows = rows ?? this.getVisibleDatasetRows(dataset);
+    const context = { pageId: scopedId.split('/')[0], scopePrefix: scopedId.slice(0,scopedId.lastIndexOf('/')) };
+    const filtered = spec?.filters?.length
+      ? allRows.filter(row=>spec.filters.every(filter=>{
+        const result=this.evaluateExpression(filter.where,row,{...context,...filter.expressionContext});
+        if(filter.expressionContext?.strict&&typeof result!=='boolean')
+          throw Object.assign(new Error('Repeater predicate must return a boolean'),{code:'E_REPEATER_EXPRESSION'});
+        return Boolean(result);
+      })) : allRows;
+    const unpaged = applyStaticRepeaterView(filtered, { ...node, pageSize:null,
+      sort: spec?.sort !== undefined ? spec.sort : node.sort });
+    const size = Number.isInteger(node.pageSize) && node.pageSize>0 ? node.pageSize : null;
+    const totalPages = size ? Math.max(1,Math.ceil(unpaged.length/size)) : 1;
+    const actualPage = datasetPage ?? this.getDatasetPage(dataset);
+    const page = Math.max(1,Math.min(totalPages, spec?.page ?? actualPage ?? 1));
+    return { allRows, rows:size ? unpaged.slice((page-1)*size,page*size) : unpaged, page, totalPages };
+  }
+
+  // Native RP/1 data view actions address one Repeater, even when multiple
+  // Repeaters reference the same data source. Legacy dataset actions are not
+  // silently reinterpreted as owner-specific actions.
+  applyRepeaterView(repeater, dataset, action, expressionContext) {
+    if (!['data-filter','data-clear-filter','data-sort','data-clear-sort','data-page'].includes(action.type)) return undefined;
+    const owner = this.findNodeEntry(this.currentPageId,action.target);
+    if (!owner || owner.node.type !== 'repeater' || repeaterDatasetName(owner.node) !== dataset) return undefined;
+    const view = this._repeaterViewSpecs[owner.scopedId] ??= {};
+    if (action.type === 'data-filter') {
+      view.filters = [...(view.filters??[]).filter(filter=>filter.name!==action.name), {name:action.name,where:action.where,expressionContext}];
+      view.page = 1;
+    } else if (action.type === 'data-clear-filter') {
+      view.filters = action.name ? (view.filters??[]).filter(filter=>filter.name!==action.name) : [];
+      view.page = 1;
+    } else if (action.type === 'data-sort') {
+      view.sort = { field:action.column, order:action.direction === 'descending' ? 'desc' : 'asc' };
+    } else if (action.type === 'data-clear-sort') {
+      view.sort = null;
+    } else {
+      const current = this._ownerRepeaterView(repeater,owner.scopedId);
+      const requested = action.page;
+      view.page = requested==='next' ? current.page+1 : requested==='previous' ? current.page-1
+        : requested==='first' ? 1 : requested==='last' ? current.totalPages : Number(requested) || current.page;
+      view.page = Math.max(1,Math.min(current.totalPages,view.page));
+    }
+    return true;
+  }
+
+  invalidateRepeaterRows(dataset, action, repeater) {
+    let ownerScopes;
+    if (action.type === 'data-add' || action.type === 'data-update' || action.type === 'data-delete') {
+      ownerScopes = this.docSnapshot.pages.flatMap(pg=>this._pageEntries(pg)
+        .filter(e=>e.node.type==='repeater'&&repeaterDatasetName(e.node)===dataset).map(e=>e.scopedId));
+      // Included on the active page for a nested or generated dataset owner.
+      const pg=this.docSnapshot.pages.find(page=>page.id===this.currentPageId);
+      if (pg) ownerScopes.push(...this._pageEntries(pg,{repeat:true})
+        .filter(e=>e.rowInstanceScope&&e.node.type==='repeater'&&repeaterDatasetName(e.node)===dataset).map(e=>e.scopedId));
+    } else {
+      const entry = this.findNodeEntry(this.currentPageId, action.target);
+      ownerScopes = entry?.node.type==='repeater' ? [entry.scopedId] : [];
+    }
+    const prefixes = [...new Set(ownerScopes)].map(s=>s+'/@row/');
+    const stale = key => prefixes.some(prefix=>key.startsWith(prefix));
+    for (const state of [this.inputs,this.checked,this.selectedOptions,this.selectedNodes,this.visibility,
+      this.textOverrides,this.textFormulas,this.panelStates,this.panelTimers,this.widgetPositions,this.dragStartPositions]) {
+      for (const key of Object.keys(state)) if (stale(key)) delete state[key];
+    }
+    for (const key of this._loadedRepeaterRows) if (stale(key)) this._loadedRepeaterRows.delete(key);
+    if (!this._resolvingLiveRows) this._loadRepeaterItems();
+  }
+
+  _loadRepeaterItems() {
+    if (!this._canLoadRepeaterItems || this._loadingRepeaterItems) return;
+    const pg = this.docSnapshot.pages.find(p=>p.id===this.currentPageId);
+    if (!pg) return;
+    this._loadingRepeaterItems = true;
+    try {
+      const entries = this._pageEntries(pg,{repeat:true});
+      const owners = new Map(entries.filter(e=>e.node.type==='repeater').map(e=>[e.scopedId,e.node]));
+      for (const entry of entries) {
+        if (!entry.active || !entry.rowInstanceScope || this._loadedRepeaterRows.has(entry.rowInstanceScope)) continue;
+        this._loadedRepeaterRows.add(entry.rowInstanceScope);
+        const action = itemLoadEvent(owners.get(entry.rowOwnerScopedId));
+        if (action) this._runEntryEvent({ ...entry, scopePrefix:entry.rowInstanceScope },action,[]);
+      }
+    } finally { this._loadingRepeaterItems = false; }
+  }
+
+  _pageEntries(pg, { repeat = false } = {}) {
+    const entries = [];
+    const views = new Map();
+    const getRows = (node, scopedId) => {
+      const name = repeaterDatasetName(node);
+      if (!views.has(name)) views.set(name, { rows: this.getVisibleDatasetRows(name), page: this.getDatasetPage(name) });
+      const view = views.get(name);
+      return this._ownerRepeaterView(node,scopedId,view.rows,view.page).rows;
+    };
+    const walk = (node, prefix, active = true, instance = null) => {
       if (!node) return;
       const scopedId = `${prefix}/${node.id}`;
-      entries.push({ node, scopedId, scopePrefix: prefix, pageId: pg.id, active });
-      for (const child of node.children || []) walk(child, prefix, active);
+      entries.push({ node, id: node.id, name: node.name ?? node.id, scopedId, scopePrefix: prefix, pageId: pg.id, active,
+        ...(instance ? { rowInstanceScope: instance.scope, rowData: instance.data, rowIndex: instance.index,
+          templateScopedId: instance.template + scopedId.slice(instance.scope.length), rowOwnerScopedId: instance.owner } : {}) });
+      for (const child of node.children || []) walk(child, prefix, active, instance);
       for (const state of node.states || []) {
         const selected = this.panelStates[scopedId] || node.activeState || node.states[0]?.id;
-        walk(state.root, `${scopedId}/${state.id}`, active && state.id === selected);
+        walk(state.root, `${scopedId}/${state.id}`, active && state.id === selected, instance);
       }
-      if (node.template) walk(node.template, `${scopedId}/template`, false);
+      if (repeat && node.type === 'repeater' && node.template) {
+        for (const [index, row] of getRows(node,scopedId).entries()) {
+          const id = row._rowId ?? row[node.key || 'id'] ?? `row_${index + 1}`;
+          const scope = repeaterRowScope(scopedId, id, row._rowInstanceVersion);
+          walk(node.template, scope, active, { scope, data: row, index, template: scopedId + '/template', owner: scopedId });
+        }
+      }
     };
     walk(pg.root, pg.id);
-    const full = explicitPage ? raw : `${pg.id}/${raw}`;
-    let matches = entries.filter(e => e.scopedId === full);
-    if (!matches.length && raw.includes('/')) {
-      const suffix = explicitPage ? raw.slice(explicitPage.id.length + 1) : raw;
-      matches = entries.filter(e => e.node.id === suffix || e.scopedId.endsWith('/' + suffix));
-      if (matches.length > 1 && matches.some(e => e.active)) matches = matches.filter(e => e.active);
+    return entries;
+  }
+
+  findNodeEntry(pageId, targetId, { scopePrefix = this.interactionScope } = {}) {
+    const { raw, path, index } = liveRowSelector(targetId);
+    const explicitPage = this.docSnapshot.pages.find(pg => path.startsWith(`${pg.id}/`));
+    const pg = explicitPage || this.docSnapshot.pages.find(p => p.id === pageId);
+    if (!pg) return null;
+    const full = explicitPage ? path : `${pg.id}/${path}`;
+    const explicitRow = path.includes('/@row/');
+    const templateAlias = /\/(?:template|item)\//.test(path);
+    const localRow = scopePrefix?.includes('/@row/') && (!explicitPage || explicitPage.id === pageId && templateAlias);
+    const finish = (entries, code='E_RUNTIME_TARGET_AMBIGUOUS') => {
+      if (entries.length > 1) throw Object.assign(new Error(`运行态目标 ${raw} 不唯一，请使用完整作用域路径或具体行`),
+        { code, targetId: raw, candidates: entries.map(e => e.scopedId) });
+      return entries[0] || null;
+    };
+    const filterMatches = entries => {
+      let matches = entries.filter(e => e.scopedId === full);
+      if (!matches.length && path.includes('/')) {
+        const suffix = explicitPage ? path.slice(explicitPage.id.length + 1) : path;
+        matches = entries.filter(e => e.node.id === suffix || e.scopedId.endsWith('/' + suffix));
+        if (matches.length > 1 && matches.some(e => e.active)) matches = matches.filter(e => e.active);
+      }
+      if (!path.includes('/') && scopePrefix && scopePrefix !== pg.id) {
+        const local = entries.filter(e => e.scopePrefix === scopePrefix && (e.node.id === path || e.node.name === path));
+        if (local.length) matches = local;
+      }
+      if (!matches.length && !path.includes('/')) {
+        matches = entries.filter(e => e.node.id === path || e.node.name === path);
+        const local = matches.filter(e => e.scopePrefix === scopePrefix);
+        if (local.length) matches = local;
+        else if (matches.some(e => e.active)) matches = matches.filter(e => e.active);
+      }
+      return matches;
+    };
+    // Page/static controls keep their existing semantics. In particular, a
+    // filter expression which reads a global widget must not recurse into rows.
+    const staticEntries = this._pageEntries(pg);
+    const staticMatches = !explicitRow && !templateAlias && index === null ? filterMatches(staticEntries) : [];
+    if (!localRow && staticMatches.length) return finish(staticMatches);
+    if (!this._resolvingLiveRows) {
+      let live;
+      try {
+        this._resolvingLiveRows = true;
+        live = this._pageEntries(pg, { repeat: true }).filter(e => e.rowInstanceScope);
+      } finally {
+        this._resolvingLiveRows = false;
+      }
+      if (explicitRow) return resolveRepeaterRowTarget(live, full, null);
+      if (localRow && index === null) {
+        const rowScope = live.filter(e => scopePrefix === e.rowInstanceScope || scopePrefix.startsWith(e.rowInstanceScope + '/'))
+          .reduce((best, e) => !best || e.rowInstanceScope.length > best.length ? e.rowInstanceScope : best, null);
+        const exactLocal = live.filter(e => e.rowInstanceScope === rowScope && e.scopePrefix === scopePrefix
+          && (e.id === path || e.name === path));
+        if (exactLocal.length) return finish(exactLocal, 'E_REPEATER_TARGET_AMBIGUOUS');
+        const sameRow = live.filter(e => e.rowInstanceScope === rowScope);
+        const activeSameRow = sameRow.filter(e => e.active && (sameLiveTemplate(e, path, full) || !explicitPage && path.includes('/') && e.templateScopedId.endsWith('/'+path)));
+        if (activeSameRow.length === 1) return activeSameRow[0];
+        const match = resolveRepeaterRowTarget(sameRow, !path.includes('/') ? path : full, rowScope);
+        if (match) return match;
+      }
+      if (!localRow || index !== null) {
+        let matches = live.filter(e => (index === null || e.rowIndex === index) && sameLiveTemplate(e, path, full));
+        if (matches.length > 1 && matches.some(e => e.active)) matches = matches.filter(e => e.active);
+        if (matches.length) return finish(matches, 'E_REPEATER_TARGET_AMBIGUOUS');
+      }
+      if (explicitRow || templateAlias || index !== null) return null;
     }
-    if (!raw.includes('/') && scopePrefix && scopePrefix !== pg.id) {
-      const local = entries.filter(e => e.scopePrefix === scopePrefix && (e.node.id === raw || e.node.name === raw));
-      if (local.length) matches = local;
-    }
-    if (!matches.length && !raw.includes('/')) {
-      matches = entries.filter(e => e.node.id === raw || e.node.name === raw);
-      const local = matches.filter(e => e.scopePrefix === scopePrefix);
-      if (local.length) matches = local;
-      else if (matches.some(e => e.active)) matches = matches.filter(e => e.active);
-    }
-    // Macro/component children have stable public scene IDs but no raw source
-    // node of their own. Keep those targets usable without discarding the scope.
-    if (!matches.length) {
-      const scene = resolveDocumentScene(this.docSnapshot, { projectDir: this.projectDir, activePanelStates: this.panelStates });
-      const nodes = scene.pages.find(p => p.id === pg.id)?.nodes || [];
-      const suffix = explicitPage ? raw.slice(explicitPage.id.length + 1) : raw;
-      const candidates = nodes.filter(n => raw.includes('/')
-        ? (n.scopedId === full || n.id === suffix || n.scopedId.endsWith('/' + suffix))
-        : (n.id === raw || n.name === raw));
-      matches = candidates.map(n => ({ node: { ...n, text: n.rawText ?? n.text }, scopedId: n.scopedId, scopePrefix: n.scopedId.slice(0, -n.id.length - 1), pageId: pg.id, active: true }));
-    }
-    if (matches.length > 1) throw Object.assign(new Error(`运行态目标 ${raw} 不唯一，请使用完整作用域路径`), { code: 'E_RUNTIME_TARGET_AMBIGUOUS', targetId: raw, candidates: matches.map(e => e.scopedId) });
-    return matches[0] || null;
+    if (staticMatches.length) return finish(staticMatches);
+    if (explicitRow || templateAlias || index !== null) return null;
+    // Generated component/macro nodes still resolve by their established IDs.
+    const scene = resolveDocumentScene(this.docSnapshot, { projectDir: this.projectDir, activePanelStates: this.panelStates, pageIds:[pg.id] });
+    const nodes = scene.pages.find(p => p.id === pg.id)?.nodes || [];
+    const suffix = explicitPage ? path.slice(explicitPage.id.length + 1) : path;
+    const candidates = nodes.filter(n => !n.repeaterTemplateOwner && (path.includes('/')
+      ? (n.scopedId === full || n.id === suffix || n.scopedId.endsWith('/' + suffix))
+      : (n.id === path || n.name === path)));
+    return finish(candidates.map(n => ({ node: { ...n, text: n.rawText ?? n.text }, scopedId: n.scopedId,
+      scopePrefix: n.scopedId.slice(0, -n.id.length - 1), pageId: pg.id, active: true })));
+  }
+
+  _runEntryEvent(entry, spec, executed, extra = null) {
+    if (!spec) return;
+    const previousScope = this.interactionScope;
+    this.interactionScope = entry.scopePrefix;
+    const rowContext = entry.rowData ? { ...entry.rowData, ...extra } : extra;
+    try {
+      executePrototypeInteraction(this, spec, executed, { declaredVariables: this.docSnapshot.variables, rowContext });
+    } finally { this.interactionScope = previousScope; }
   }
 
   findNodeInPage(pageId, targetId) {
@@ -273,14 +516,14 @@ export class StudioRuntimeSession {
     if (scoped in this.textOverrides) return String(this.textOverrides[scoped] ?? '');
     const node = entry.node;
     if (node.type === 'combobox' || node.type === 'listbox') {
-      const opts = Array.isArray(node.options) ? node.options : [];
-      return String(opts[node.selectedIndex ?? 0] ?? '');
+      const value = initialOptionValue(node);
+      return Array.isArray(value) ? value.join(', ') : String(value);
     }
     const raw = node.type === 'input'
       ? (isDynamicValueExpr(node.rawText) ? node.rawText : (node.value !== undefined && node.value !== '' ? node.value : (node.rawText ?? node.text ?? '')))
       : (node.text ?? node.value ?? '');
     let out = isDynamicValueExpr(raw)
-      ? String(this.evaluateExpression(raw, { pageId: entry.pageId, scopePrefix: entry.scopePrefix }) ?? '')
+      ? String(this.evaluateExpression(raw, entry.rowData ?? null, { pageId: entry.pageId, scopePrefix: entry.scopePrefix }) ?? '')
       : String(raw);
     if (node.type === 'input' && Number.isInteger(node.maxLength) && node.maxLength >= 0) {
       out = out.slice(0, node.maxLength);
@@ -304,8 +547,7 @@ export class StudioRuntimeSession {
       }
       if (entry.node.type === 'combobox' || entry.node.type === 'listbox') {
         if (scoped in this.selectedOptions) return this.selectedOptions[scoped];
-        const opts = Array.isArray(entry.node.options) ? entry.node.options : [];
-        return opts[entry.node.selectedIndex ?? 0] ?? '';
+        return initialOptionValue(entry.node);
       }
       return scoped in this.selectedNodes ? Boolean(this.selectedNodes[scoped]) : Boolean(entry.node.selected);
     }
@@ -316,19 +558,8 @@ export class StudioRuntimeSession {
     const entry = this.findNodeEntry(pageId, widgetId, { scopePrefix });
     if (!entry) return null;
     const scoped = entry.scopedId;
-    const baseScene = resolveDocumentScene(this.docSnapshot, {
-      projectDir: this.projectDir,
-      activePanelStates: this.panelStates,
-      runtimeState: {
-        variables: this.variables,
-        panelStates: this.panelStates,
-        visibility: this.visibility,
-        checked: this.checked,
-        selectedOptions: this.selectedOptions,
-        selectedNodes: this.selectedNodes,
-      },
-    });
-    const baseNode = (baseScene.pages.find(p => p.id === entry.pageId)?.nodes || []).find(n => n.scopedId === scoped);
+    const baseNode = this._resolveRuntimePage(entry.pageId, { evaluateText: false, move: false })?.nodes
+      .find(n => n.scopedId === scoped);
     const baseX = baseNode ? Number(baseNode.x ?? 0) : Number(entry.node.x ?? 0);
     const baseY = baseNode ? Number(baseNode.y ?? 0) : Number(entry.node.y ?? 0);
     const w = baseNode ? Number(baseNode.w ?? 0) : Number(entry.node.w ?? 0);
@@ -340,20 +571,10 @@ export class StudioRuntimeSession {
   }
 
   isNodeVisible(nodeId, pageId = this.currentPageId) {
-    const nodes = resolveDocumentScene(this.docSnapshot, {
-      projectDir: this.projectDir,
-      activePanelStates: this.panelStates,
-      runtimeState: {
-        variables: this.variables,
-        panelStates: this.panelStates,
-        visibility: this.visibility,
-        checked: this.checked,
-        selectedOptions: this.selectedOptions,
-        selectedNodes: this.selectedNodes,
-      },
-    }).pages.find(p => p.id === pageId)?.nodes || [];
     const entry = this.findNodeEntry(pageId, nodeId);
-    return Boolean(entry && nodes.some(n => n.scopedId === entry.scopedId && n.visible));
+    if (!entry) return false;
+    return Boolean(this._resolveRuntimePage(entry.pageId, { evaluateText:false })?.nodes
+      .some(n => n.scopedId === entry.scopedId && n.visible && !n.repeaterTemplateOwner));
   }
 
   _findHiddenAncestor(targetScopedId, pageId = this.currentPageId) {
@@ -392,6 +613,8 @@ export class StudioRuntimeSession {
       getWidgetRect: target => this.getWidgetRect(target, ctx),
       resolveDatasetPath: (name, prop) => this.resolveDatasetPath(name, prop),
       itemRow,
+      callerRow: Object.hasOwn(ctx,'callerRow')?ctx.callerRow:itemRow,
+      strict: Boolean(ctx.strict),
     });
   }
 
@@ -463,14 +686,15 @@ export class StudioRuntimeSession {
     const sortSpec = this.datasetSorts[dsName];
     const selectedSet = this.selectedRows[dsName] || new Set();
 
-    let rows = baseRows.map(r => ({
-      ...r,
-      _selected: selectedSet.has(r._rowId) || (r.id !== undefined && selectedSet.has(r.id)),
-    }));
+    let rows = baseRows.map((r, index) => {
+      const identity = this._rowIdentity(dsName, r, index);
+      return { ...r, _rowId: identity.id, _rowInstanceVersion: identity.incarnation,
+        _selected: selectedSet.has(identity.id) || selectedSet.has(String(identity.id)) || (r.id !== undefined && selectedSet.has(r.id)) };
+    });
 
     if (filterSpec) {
       if (typeof filterSpec === 'object' && Object.hasOwn(filterSpec, 'where')) {
-        rows = rows.filter(row => Boolean(this.evaluateExpression(filterSpec.where, row)));
+        rows = rows.filter(row => Boolean(this.evaluateExpression(filterSpec.where,row,filterSpec.expressionContext)));
       } else if (typeof filterSpec === 'function') {
         rows = rows.filter(filterSpec);
       } else if (typeof filterSpec === 'string' && filterSpec.trim() !== '') {
@@ -509,7 +733,14 @@ export class StudioRuntimeSession {
     return rows;
   }
 
-  _walkPageEntries(pageId, fn) {
+  _walkPageEntries(pageId, fn, rowScope = null) {
+    if (rowScope) {
+      const pg = this.docSnapshot.pages.find(p => p.id === pageId);
+      for (const entry of pg ? this._pageEntries(pg,{ repeat:true }) : []) {
+        if (entry.rowInstanceScope === rowScope) fn(entry.node, entry.scopedId);
+      }
+      return;
+    }
     const pg = (this.docSnapshot.pages || []).find(p => p.id === pageId);
     if (!pg?.root) return;
     const walk = (node, prefix) => {
@@ -522,25 +753,35 @@ export class StudioRuntimeSession {
     walk(pg.root, pg.id);
   }
 
+  notifyRowFormChange(targetId,before,next,executed=null) {
+    const entry=this.findNodeEntry(this.currentPageId,targetId);
+    if(!entry?.rowInstanceScope)return;
+    const event=changeEvent(entry.node);
+    if(event)dispatchRowFormChange(this,entry.scopedId,before,next,()=>this._runEntryEvent(entry,event,executed??[]));
+  }
+
   setChecked(targetId, val, executed = null) {
     const entry = this.findNodeEntry(this.currentPageId, targetId);
     if (!entry) throw Object.assign(new Error(`页面 ${this.currentPageId} 中未找到目标 ${targetId}`), { code: 'E_RUNTIME_NODE_NOT_FOUND', pageId: this.currentPageId, targetId });
     const scoped = entry.scopedId;
     const cur = scoped in this.checked ? Boolean(this.checked[scoped]) : Boolean(entry.node.checked ?? entry.node.selected);
     const next = val === 'toggle' ? !cur : Boolean(val);
+    if(entry.rowInstanceScope&&(entry.node.disabled||['disabled','loading'].includes(entry.node.state)))return cur;
     if (entry.node.type === 'radio' && next) {
       const grp = entry.node.group || entry.node.selectionGroup;
       if (grp) {
         this._walkPageEntries(entry.pageId, (cand, candScoped) => {
           if (cand.type === 'radio' && (cand.group || cand.selectionGroup) === grp && candScoped !== scoped) {
-            this.checked[candScoped] = false;
+            if(entry.rowInstanceScope)this.setChecked(candScoped,false,executed);
+            else this.checked[candScoped] = false;
           }
-        });
+        }, entry.rowInstanceScope);
       }
     }
     this.checked[scoped] = next;
     this._refreshDatasetBoundText();
     if (executed) executed.push({ action: 'set-check', target: scoped, checked: next });
+    this.notifyRowFormChange(scoped,cur,next,executed);
     return next;
   }
 
@@ -556,23 +797,25 @@ export class StudioRuntimeSession {
         if (cand.selectionGroup === grp && candScoped !== scoped) {
           this.selectedNodes[candScoped] = false;
         }
-      });
+      }, entry.rowInstanceScope);
     }
     this.selectedNodes[scoped] = next;
     if (executed) executed.push({ action: 'set-selected', target: scoped, selected: next });
     return next;
   }
 
-  setOption(targetId, val, executed = null) {
+  setOption(targetId, val, executed = null, {replace=false}={}) {
     const entry = this.findNodeEntry(this.currentPageId, targetId);
     if (!entry) throw Object.assign(new Error(`页面 ${this.currentPageId} 中未找到目标 ${targetId}`), { code: 'E_RUNTIME_NODE_NOT_FOUND', pageId: this.currentPageId, targetId });
     const scoped = entry.scopedId;
     const opts = Array.isArray(entry.node.options) ? entry.node.options : [];
+    const prior=this.selectedOptions[scoped]??initialOptionValue(entry.node);
+    if(replace&&entry.rowInstanceScope&&entry.node.type==='listbox'&&entry.node.multiple&&!Array.isArray(val)) val=[val];
     if (entry.node.type === 'listbox' && entry.node.multiple) {
       if (Array.isArray(val)) {
         this.selectedOptions[scoped] = val.map(v => typeof v === 'number' && opts[v] !== undefined ? opts[v] : String(v));
       } else {
-        const curList = Array.isArray(this.selectedOptions[scoped]) ? [...this.selectedOptions[scoped]] : [];
+        const curList = [...(this.selectedOptions[scoped] ?? initialOptionValue(entry.node))];
         const strVal = typeof val === 'number' && opts[val] !== undefined ? opts[val] : String(val ?? '');
         const pos = curList.indexOf(strVal);
         if (pos >= 0) curList.splice(pos, 1);
@@ -584,22 +827,29 @@ export class StudioRuntimeSession {
       this.selectedOptions[scoped] = nextOpt;
     }
     this._refreshDatasetBoundText();
-    if (executed) executed.push({ action: 'set-option', target: scoped, value: this.selectedOptions[scoped] });
-    return this.selectedOptions[scoped];
+    const next=this.selectedOptions[scoped];
+    if (executed) executed.push({ action: 'set-option', target: scoped, value: next });
+    this.notifyRowFormChange(scoped,prior,next,executed);
+    return next;
   }
 
   setInput(targetId, value) {
     const entry = this.findNodeEntry(this.currentPageId, targetId);
     if (!entry) throw Object.assign(new Error(`页面 ${this.currentPageId} 中未找到目标 ${targetId}`), { code: 'E_RUNTIME_NODE_NOT_FOUND', pageId: this.currentPageId, targetId });
     const scoped = entry.scopedId;
+    if (entry.node.disabled || entry.node.readOnly || ['disabled','loading'].includes(entry.node.state)) {
+      if(entry.rowInstanceScope) return this.getState();
+    }
     if (entry.node.type === 'combobox' || entry.node.type === 'listbox') {
-      const selected = this.setOption(scoped, value);
+      const executed = [];
+      const selected = this.setOption(scoped, value, executed);
       this.trace.push({
         step: this.trace.length + 1,
         type: 'select-option',
         pageId: this.currentPageId,
         targetId: scoped,
         value: selected,
+        executed,
       });
       return this.getState();
     }
@@ -609,18 +859,10 @@ export class StudioRuntimeSession {
       : rawStr;
     this.inputs[scoped] = nextVal;
     const node = entry.node;
-    const changeSpec = node.on?.change || node.on?.input || node.interactions?.change || node.interactions?.input;
+    const changeSpec = changeEvent(node);
     const executed = [];
     const isDisabled = Boolean(node.disabled) || ['disabled', 'loading'].includes(node.state);
-    if (changeSpec && !isDisabled) {
-      const previousScope = this.interactionScope;
-      this.interactionScope = entry.scopePrefix;
-      try {
-        executePrototypeInteraction(this, changeSpec, executed, { declaredVariables: this.docSnapshot.variables });
-      } finally {
-        this.interactionScope = previousScope;
-      }
-    }
+    if (!isDisabled) this._runEntryEvent(entry, changeSpec, executed);
     this.trace.push({
       step: this.trace.length + 1,
       type: 'input',
@@ -676,20 +918,11 @@ export class StudioRuntimeSession {
     const executed = [];
     const isDisabled = Boolean(node.disabled) || ['disabled', 'loading'].includes(node.state);
     if (!isDisabled) {
-      if (node.type === 'checkbox') {
-        this.setChecked(entry.scopedId, 'toggle', executed);
-      } else if (node.type === 'radio') {
-        this.setChecked(entry.scopedId, true, executed);
+      if (node.type === 'checkbox' || node.type === 'radio') {
+        this.setChecked(entry.scopedId, node.type === 'checkbox' ? 'toggle' : true, executed);
       }
     }
-    if (clickSpec && !isDisabled) {
-      const previousScope = this.interactionScope;
-      this.interactionScope = entry.scopePrefix;
-      try {
-        executePrototypeInteraction(this, clickSpec, executed, { declaredVariables: this.docSnapshot.variables });
-      }
-      finally { this.interactionScope = previousScope; }
-    }
+    if (!isDisabled) this._runEntryEvent(entry, clickSpec, executed);
 
     this.trace.push({
       step: this.trace.length + 1,
@@ -783,18 +1016,8 @@ export class StudioRuntimeSession {
     const executed = [];
     const isDisabled = Boolean(node.disabled) || ['disabled', 'loading'].includes(node.state);
     if (!isDisabled) {
-      const previousScope = this.interactionScope;
-      this.interactionScope = entry.scopePrefix;
-      const runEv = (evName, rowContext = null) => {
-        const spec = node.on?.[evName] || node.interactions?.[evName];
-        if (spec) executePrototypeInteraction(this, spec, executed, { declaredVariables: this.docSnapshot.variables, rowContext });
-      };
-      try {
-        runEv('dragStart');
-        runEv('drag', { dragDx: dx, dragDy: dy });
-        runEv('dragDrop');
-      } finally {
-        this.interactionScope = previousScope;
+      for (const [event, context] of [['dragStart', null], ['drag', { dragDx: dx, dragDy: dy }], ['dragDrop', null]]) {
+        this._runEntryEvent(entry, node.on?.[event] || node.interactions?.[event], executed, context);
       }
     }
     this.trace.push({
@@ -825,15 +1048,7 @@ export class StudioRuntimeSession {
     const executed = [];
     const isDisabled = Boolean(node.disabled) || ['disabled', 'loading'].includes(node.state);
     const spec = node.on?.[evKey] || node.interactions?.[evKey] || node.on?.[evKey.toLowerCase()];
-    if (!isDisabled && spec) {
-      const previousScope = this.interactionScope;
-      this.interactionScope = entry.scopePrefix;
-      try {
-        executePrototypeInteraction(this, spec, executed, { declaredVariables: this.docSnapshot.variables });
-      } finally {
-        this.interactionScope = previousScope;
-      }
-    }
+    if (!isDisabled) this._runEntryEvent(entry, spec, executed);
     this.trace.push({
       step: this.trace.length + 1,
       type: 'swipe',
@@ -871,14 +1086,8 @@ export class StudioRuntimeSession {
         const sc = node.on?.panelStateChange || node.on?.stateChange || node.interactions?.panelStateChange;
         if (sc && nextState !== cur && !this._inPanelStateChange) {
           this._inPanelStateChange = true;
-          const prev = this.interactionScope;
-          this.interactionScope = entry.scopePrefix;
-          try {
-            executePrototypeInteraction(this, sc, executed, { declaredVariables: this.docSnapshot.variables });
-          } finally {
-            this.interactionScope = prev;
-            this._inPanelStateChange = false;
-          }
+          try { this._runEntryEvent(entry, sc, executed); }
+          finally { this._inPanelStateChange = false; }
         }
       }
     }
@@ -893,7 +1102,7 @@ export class StudioRuntimeSession {
     return this.getState();
   }
 
-  _executeDatasetAction(act, executed) {
+  _executeDatasetAction(act, executed, rowContext = null) {
     const dsName = act.dataset || act.repeater || Object.keys(this.datasets)[0];
     if (!dsName || !this.datasets[dsName]) return;
     const op = (act.op || act.type || '').replace(/^(dataset-|repeater-)/, '');
@@ -905,7 +1114,7 @@ export class StudioRuntimeSession {
         const firstRow = (rowId === 'pageFirst' ? this.getPagedDatasetRows(dsName) : this.getPagedDatasetRows(dsName))[0] || this.getVisibleDatasetRows(dsName)[0];
         rowId = firstRow?._rowId ?? firstRow?.id ?? null;
       } else if (typeof rowId === 'string' && rowId.startsWith('=')) {
-        rowId = this.evaluateExpression(rowId);
+        rowId = this.evaluateExpression(rowId, rowContext);
       }
       if (act.clearOthers !== false) selected.clear();
       if (op === 'toggle-select' && selected.has(rowId)) selected.delete(rowId);
@@ -925,7 +1134,7 @@ export class StudioRuntimeSession {
       else if (rawTarget === 'first') nextPage = 1;
       else if (rawTarget === 'last') nextPage = totalPages;
       else {
-        const evaluated = Number(this.evaluateExpression(rawTarget));
+        const evaluated = Number(this.evaluateExpression(rawTarget, rowContext));
         if (Number.isFinite(evaluated)) nextPage = Math.min(totalPages, Math.max(1, Math.floor(evaluated)));
       }
       this.datasetPages[dsName] = nextPage;
@@ -936,10 +1145,9 @@ export class StudioRuntimeSession {
 
     if (op === 'add') {
       const rawRow = act.row || {};
-      const resolvedRow = { _rowId: rawRow._rowId || rawRow.id || `row_${Date.now()}_${this.datasets[dsName].length + 1}` };
-      for (const [k, v] of Object.entries(rawRow)) {
-        resolvedRow[k] = this.evaluateExpression(v);
-      }
+      const resolvedRow = Object.fromEntries(Object.entries(rawRow).map(([k,v]) => [k,this.evaluateExpression(v,rowContext)]));
+      resolvedRow._rowId ??= resolvedRow[this._datasetIdentityFields.get(dsName) ?? 'id'] ?? resolvedRow.id
+        ?? `row_${Date.now()}_${this.datasets[dsName].length + 1}`;
       // Guard against empty required fields if guardEmpty is enabled
       if (act.requireNonEmpty) {
         const fields = Array.isArray(act.requireNonEmpty) ? act.requireNonEmpty : [act.requireNonEmpty];
@@ -971,7 +1179,7 @@ export class StudioRuntimeSession {
       for (const r of this.datasets[dsName]) {
         if (targetIds.has(r._rowId) || targetIds.has(r.id)) {
           for (const [k, v] of Object.entries(patch)) {
-            r[k] = this.evaluateExpression(v);
+            if (k !== '_rowId' && k !== '_rowInstanceVersion') r[k] = this.evaluateExpression(v, rowContext);
           }
           updatedCount++;
         }
@@ -997,7 +1205,7 @@ export class StudioRuntimeSession {
     }
 
     if (op === 'filter') {
-      const query = act.query !== undefined ? this.evaluateExpression(act.query) : null;
+      const query = act.query !== undefined ? this.evaluateExpression(act.query, rowContext) : null;
       this.datasetFilters[dsName] = act.field
         ? { field: act.field, value: query, operator: act.operator || 'includes' }
         : query;
@@ -1142,7 +1350,7 @@ export class StudioRuntimeSession {
         }
         if (exp.panelState) {
           for (const [panelId, expectedState] of Object.entries(exp.panelState)) {
-            const actual = this.panelStates[this.targetKey(panelId)];
+            const actual = this.getWidgetState(panelId,'state');
             const rawExp = String(expectedState ?? '').trim();
             const afterColon = rawExp.includes(':') ? rawExp.split(':').pop() : rawExp;
             const bareExp = afterColon.includes('/') ? afterColon.split('/').pop() : afterColon;
@@ -1195,8 +1403,9 @@ export class StudioRuntimeSession {
         }
         if (exp.checked) {
           for (const [nodeId, expectedChk] of Object.entries(exp.checked)) {
-            const actual = Boolean(this.getWidgetState(nodeId, 'checked'));
-            const passed = actual === Boolean(expectedChk);
+            const entry = this.findNodeEntry(this.currentPageId,nodeId);
+            const actual = entry ? Boolean(this.getWidgetState(nodeId, 'checked')) : undefined;
+            const passed = Boolean(entry) && actual === Boolean(expectedChk);
             const hint = !passed && !this.findNodeInPage(this.currentPageId, nodeId) ? this._missingTargetHint(nodeId) : undefined;
             assertions.push({ type: 'checked', target: nodeId, expected: Boolean(expectedChk), actual, passed, ...(hint ? { hint } : {}) });
           }
@@ -1332,7 +1541,59 @@ export class StudioRuntimeSession {
     };
   }
 
+  _resolveRuntimePage(pageId, { evaluateText = true, move = true, visibleDatasets = null, datasetPages = null } = {}) {
+    const names = Object.keys(this.datasets);
+    const ds = visibleDatasets ?? Object.fromEntries(names.map(name => [name,{visibleRows:this.getVisibleDatasetRows(name)}]));
+    const pages = datasetPages ?? Object.fromEntries(names.map(name => [name, this.getDatasetPage(name)]));
+    const scene = resolveDocumentScene(this.docSnapshot, {
+      projectDir: this.projectDir,
+      activePanelStates: this.panelStates,
+      pageIds: [pageId],
+      runtimeState: {
+        variables: this.variables,
+        panelStates: this.panelStates,
+        visibility: this.visibility,
+        inputs: this.inputs,
+        checked: this.checked,
+        selectedOptions: this.selectedOptions,
+        selectedNodes: this.selectedNodes,
+        textOverrides: this.textOverrides,
+        ...(evaluateText ? { evaluateText: (expression, context) => this.evaluateExpression(expression, context?.rowData ?? null, context) } : {}),
+        datasets: Object.fromEntries(Object.entries(ds).map(([name,value])=>[name,{rows:value.visibleRows}])),
+        datasetPages: pages,
+        repeaterViewSpecs: this._repeaterViewSpecs,
+        resolveRepeaterRows: (node, owner) => {
+          const name=repeaterDatasetName(node);
+          return this._ownerRepeaterView(node,owner,ds[name]?.visibleRows,pages[name]);
+        },
+      },
+    });
+    const page = scene.pages.find(pg => pg.id === pageId);
+    if (!page) return null;
+    // Row views render in a local origin; indexing uses board geometry. Both
+    // representations share the exact same scopedId and resolved appearance.
+    const members = [];
+    const projected = (n, originX=0, originY=0) => {
+      const position = move ? this.widgetPositions?.[n.scopedId] : null;
+      const result = position ? { ...n, x: position.x-originX, y: position.y-originY } : { ...n };
+      if (n.type === 'repeater') {
+        result.rowViewResolved = true;
+        if (n.rowViews) result.rowViews = n.rowViews.map((view,index) => {
+          const x = originX + result.x;
+          const y = originY + result.y + index*(n.rowHeight + n.rowGap);
+          const nodes = view.nodes.map(child => projected(child,x,y));
+          members.push(...nodes.map(child=>({ ...child, x:x+child.x, y:y+child.y })));
+          return { ...view, nodes };
+        });
+      }
+      return result;
+    };
+    const normal = page.nodes.map(n => n.repeaterTemplateOwner ? n : projected(n));
+    return { ...page, nodes:[...normal,...members] };
+  }
+
   getState() {
+    this._loadRepeaterItems();
     const visibleDatasets = {};
     const datasetPages = {};
     for (const dsName of Object.keys(this.datasets)) {
@@ -1351,34 +1612,7 @@ export class StudioRuntimeSession {
       };
     }
 
-    const scene = resolveDocumentScene(this.docSnapshot, {
-      projectDir: this.projectDir,
-      activePanelStates: this.panelStates,
-      runtimeState: {
-        variables: this.variables,
-        panelStates: this.panelStates,
-        visibility: this.visibility,
-        inputs: this.inputs,
-        checked: this.checked,
-        selectedOptions: this.selectedOptions,
-        selectedNodes: this.selectedNodes,
-        textOverrides: this.textOverrides,
-        evaluateText: (expression, context) => this.evaluateExpression(expression, context),
-        datasets: Object.fromEntries(Object.entries(visibleDatasets).map(([name, value]) => [name, { rows: value.visibleRows }])),
-        datasetPages,
-      },
-    });
-    const activePageScene = scene.pages.find(p => p.id === this.currentPageId) || scene.pages[0];
-
-    // Values are resolved before measurement; retain the row-view rendering flag.
-    const runtimeNodes = (activePageScene?.nodes || []).map(n => {
-      const moved = this.widgetPositions?.[n.scopedId];
-      return {
-        ...n,
-        ...(moved ? { x: moved.x, y: moved.y } : {}),
-        ...(n.type==='repeater'?{rowViewResolved:true}:{}),
-      };
-    });
+    const activePageScene = this._resolveRuntimePage(this.currentPageId, { visibleDatasets, datasetPages });
 
     return {
       sessionId: this.sessionId,
@@ -1393,7 +1627,7 @@ export class StudioRuntimeSession {
       widgetPositions: structuredClone(this.widgetPositions),
       visibility: structuredClone(this.visibility),
       datasets: visibleDatasets,
-      activePageScene: activePageScene ? { ...activePageScene, nodes: runtimeNodes } : null,
+      activePageScene,
       traceCount: this.trace.length,
       trace: this.trace,
     };

@@ -16,7 +16,20 @@ const { renderCanvasStage, updateCanvasTransform, fitWorkspace, revealActiveArtb
   async onRuntimeInput(targetId, value) {
     const result = await apiPost('/api/runtime/input', { targetId, value });
     state.runtimeState = result.state;
-    renderInspector();
+    const targetType = result.state.activePageScene?.nodes.find(n => n.scopedId === targetId)?.type;
+    // Ordinary lists also need a fresh DOM after an option change. Otherwise
+    // the runtime has changed while the highlighted choice is still stale.
+    if (targetId.includes('/@row/') || targetType === 'listbox' || targetType === 'combobox') {
+      const prior = document.activeElement;
+      const restore = prior?.dataset?.scopedId === targetId;
+      const selection = restore && typeof prior.selectionStart === 'number' ? [prior.selectionStart,prior.selectionEnd] : null;
+      renderRuntimePreview();
+      if (restore) {
+        const field = document.querySelector(`#screen-root [data-scoped-id="${CSS.escape(targetId)}"]`);
+        field?.focus({ preventScroll:true });
+        if (field?.setSelectionRange && selection) field.setSelectionRange(...selection);
+      }
+    } else renderInspector();
   },
   async onRuntimeRowSelect(dataset, rowId) {
     const result = await apiPost('/api/runtime/dataset', { op: 'select', dataset, rowId });

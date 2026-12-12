@@ -34,9 +34,10 @@ function checkedOutput(requested,dir) {
 }
 
 const destinations=output=>[output,output+'.source',output+'.baseline.json',output.slice(0,-3)+'.compatibility-report.json',output+'.effects'];
-const eventName = name => ({
+const eventName = (name,type) => ({
   click:'OnClick','double-click':'OnDoubleClick',dblclick:'OnDoubleClick',load:'OnLoad',
-  change:'OnTextChange',textchange:'OnTextChange',keyup:'OnKeyUp',keydown:'OnKeyDown',
+  change:['radio','checkbox'].includes(type)?'OnSelectedChange':['combobox','listbox'].includes(type)?'OnSelectionChange':'OnTextChange',
+  textchange:'OnTextChange',selectedchange:'OnSelectedChange',selectionchange:'OnSelectionChange',keyup:'OnKeyUp',keydown:'OnKeyDown',
   mouseenter:'OnMouseEnter',mouseleave:'OnMouseLeave','item-load':'OnItemLoad',itemload:'OnItemLoad',
 })[name]??(name.startsWith('On')?name:'On'+name.replace(/(?:^|[-_])(\w)/g,(_,c)=>c.toUpperCase()));
 
@@ -54,7 +55,7 @@ export function requireDesignNativeExport(artifact, design) {
   const handoff=auditNativeHandoff(native);
   if(handoff.status!=='passed')fail('E_DESIGN_NATIVE_HANDOFF','交互内需要可读的具名分支和原生动作。',{findings:handoff.findings});
   const widgetScope = new Map(buildResult.sourceMap.map(s=>[s.id,s.native||[]]));
-  const wantType={repeater:'Repeater','dynamic-panel':'DynamicPanel',input:'TextBox',checkbox:'Checkbox',radio:'RadioButton',
+  const wantType={repeater:'Repeater','dynamic-panel':'DynamicPanel',input:'TextBox',textarea:'TextArea',checkbox:'Checkbox',radio:'RadioButton',
     combobox:'ComboBox',listbox:'ListBox',table:'Table'};
   const all=new Map([...native.pages.flatMap(p=>p.widgets.map(w=>[p.record+':'+w.id,w])),
     ...native.containedWidgets.map(w=>[w.record+':'+w.id,w])]);
@@ -63,8 +64,11 @@ export function requireDesignNativeExport(artifact, design) {
     const page=native.pages.find(entry=>entry.name===p.pageName);
     if (!page)fail('E_DESIGN_NATIVE_PAGE','原生文件缺少页面 '+p.pageName);
     const bound=scope=>(widgetScope.get(scope)??[]).map(loc=>all.get(loc.record+':'+loc.id)).filter(Boolean);
-    for(const s of p.nativeSlots){
-      const w=[...bound(p.id+'/'+s.id),...page.widgets.filter(w=>w.name===s.name)]
+    for(const s of [...p.nativeSlots,...(p.nativeRowControls??[])]){
+      const ownerName=p.nativeSlots.find(owner=>owner.id===s.owner)?.name;
+      const withinOwner=w=>!s.owner||w.container?.includes(ownerName+'(行模板)');
+      const w=[...bound(s.scope??p.id+'/'+s.id),...(!s.owner?page.widgets.filter(w=>w.name===s.name):[])]
+        .filter(withinOwner)
         .find(w=>w.type.toLowerCase()===wantType[s.type]?.toLowerCase());
       if(!w)fail('E_DESIGN_NATIVE_WIDGET','无法在 .rp 中读回原生 '+s.type+'：'+p.id+'/'+s.id);
       const rows=w.raw?.Data?.body?.rows;
@@ -72,11 +76,11 @@ export function requireDesignNativeExport(artifact, design) {
         fail('E_DESIGN_NATIVE_GEOMETRY','原生控件位置或尺寸偏离冻结构图：'+p.id+'/'+s.id);
       if(s.type==='repeater'&&(!Array.isArray(rows)||rows.length!==s.rowCount||!w.raw?.BaseDiagram?.ref))
         fail('E_DESIGN_NATIVE_DATA','中继器原生行或模板与源稿不一致：'+p.id+'/'+s.id);
-      observed.push({page:p.id,id:s.id,name:w.name,type:w.type,...(rows?{rowCount:rows.length}: {})});
+      observed.push({page:p.id,id:s.id,name:w.name,type:w.type,...(s.owner?{owner:s.owner}:{}),...(rows?{rowCount:rows.length}: {})});
     }
     for(const e of p.declaredEvents){
       const owners=e.pageLevel?[page]:[...bound(e.scope??p.id+'/'+e.id),...page.widgets.filter(w=>w.name===e.name)];
-      const ix=owners.flatMap(w=>w.interactions??[]).find(ix=>ix.event===eventName(e.event)&&ix.cases?.some(c=>c.actions?.length));
+      const ix=owners.flatMap(w=>w.interactions??[]).find(ix=>ix.event===eventName(e.event,e.type)&&ix.cases?.some(c=>c.actions?.length));
       if(!ix)fail('E_DESIGN_NATIVE_EVENT','声明的 '+e.event+' 未从 .rp 读回：'+p.id+'/'+e.id);
     }
   }

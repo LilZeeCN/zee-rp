@@ -295,7 +295,11 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
         const itype = (el.type || 'text').toLowerCase();
         if (itype === 'hidden') return null;
         if (itype === 'checkbox' || itype === 'radio') {
-          const text = labelTextForControl(el) || (itype === 'checkbox' ? '复选框' : '单选项');
+          // A frozen design owns the browser's control rectangle. Enlarging it
+          // around nearby copy can cover the next real input and break clicks.
+          // Associated HTML label paint remains a separate measured text node.
+          const text = design ? '' : (labelTextForControl(el) || (itype === 'checkbox' ? '复选框' : '单选项'));
+          if(design&&el.labels?.length) warn(el,'HTML label remains separate editable text; declare label-click behavior explicitly if required');
           const labelEl = (el.labels && el.labels[0]) || el.closest('label')
             || (el.nextElementSibling && (el.nextElementSibling.tagName === 'LABEL' || el.nextElementSibling.tagName === 'SPAN') ? el.nextElementSibling : null);
           const labelBox = labelEl ? labelEl.getBoundingClientRect() : null;
@@ -304,12 +308,13 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
           const ctrlH = Math.max(base.h, labelBox ? Math.ceil(labelBox.height) : 0, 24);
           return {
             ...base,
-            w: ctrlW,
-            h: ctrlH,
+            w: design ? base.w : ctrlW,
+            h: design ? base.h : ctrlH,
             kind: itype,
             checked: Boolean(el.checked),
             text,
-            ...(itype === 'radio' && el.name ? { group: el.name } : {}),
+            ...(itype === 'radio' && el.name ? { group: design && el.form
+              ? 'form_' + Array.from(document.forms).indexOf(el.form) + '_' + el.name : el.name } : {}),
             ...(el.disabled ? { disabled: true } : {}),
             ...(color ? { color } : {}),
             fontSize,
@@ -326,11 +331,13 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
             ...(el.disabled ? { disabled: true } : {}),
           };
         }
+        if(design && itype!=='text') warn(el,'Native text field cannot preserve HTML input type '+itype);
         return {
           ...base,
           kind: 'input',
           value: el.value || '',
           placeholder: el.placeholder || '',
+          ...(el.readOnly ? {readOnly:true} : {}),
           ...(el.maxLength > 0 ? { maxLength: el.maxLength } : {}),
           ...(el.disabled ? { disabled: true } : {}),
           ...(color ? { color } : {}),
@@ -344,6 +351,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
           multiline: true,
           value: el.value || '',
           placeholder: el.placeholder || '',
+          ...(el.readOnly ? {readOnly:true} : {}),
           ...(el.maxLength > 0 ? { maxLength: el.maxLength } : {}),
           ...(el.disabled ? { disabled: true } : {}),
           ...(color ? { color } : {}),
@@ -351,12 +359,18 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
         };
       }
       if (tag === 'SELECT') {
-        const options = Array.from(el.options).map(o => (o.textContent || '').trim()).filter(Boolean);
+        const optionNodes=Array.from(el.options), kept=optionNodes.filter(o=>(o.textContent||'').trim());
+        const options=kept.map(o=>o.textContent.trim());
+        const listbox=Boolean(design && (el.multiple || el.size>1));
+        if(design && (kept.length!==optionNodes.length || kept.some(o=>o.disabled || o.closest('optgroup') || o.value!==o.textContent.trim()))) {
+          warn(el,'Native select cannot preserve blank/disabled/grouped options or option values different from visible labels');
+        }
+        const selectedIndices=kept.flatMap((o,i)=>o.selected?[i]:[]);
         return {
           ...base,
-          kind: 'combobox',
+          kind: listbox ? 'listbox' : 'combobox',
           options: options.length ? options : ['选项1'],
-          selectedIndex: el.selectedIndex >= 0 ? el.selectedIndex : 0,
+          ...(listbox ? { multiple:Boolean(el.multiple), selectedIndices } : {selectedIndex:selectedIndices[0]??0}),
           ...(el.disabled ? { disabled: true } : {}),
           ...(color ? { color } : {}),
           fontSize,
@@ -385,7 +399,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
           : rawText.replace(/\s+/g,' ');
         if (design && fullText.length>4000) throw Error('Editable copy longer than 4000 chars: '+(el.id||tag));
         const txt=design ? fullText : fullText.slice(0,400);
-        if (txt && !el.closest('label[for]')) {
+        if (txt && (design || !el.closest('label[for]'))) {
           const range = document.createRange();
           range.selectNodeContents(el);
           const ink = range.getBoundingClientRect();
@@ -563,16 +577,20 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
     if (cur.disabled) out.disabled = true;
     if (cur.color) out.color = cur.color;
     if (cur.fontSize) out.fontSize = cur.fontSize;
-  } else if (cur.kind === 'combobox') {
+  } else if (cur.kind === 'combobox' || cur.kind === 'listbox') {
     state.formControlCount++;
     out.options = cur.options;
-    out.selectedIndex = cur.selectedIndex ?? 0;
+    if(cur.kind==='listbox') {
+      out.multiple=Boolean(cur.multiple);
+      out.selectedIndices=cur.selectedIndices??[];
+    } else out.selectedIndex = cur.selectedIndex ?? 0;
     if (cur.disabled) out.disabled = true;
     if (cur.color) out.color = cur.color;
     if (cur.fontSize) out.fontSize = cur.fontSize;
   } else if (cur.kind === 'input') {
     state.formControlCount++;
     if (cur.multiline) out.multiline = true;
+    if (cur.readOnly) out.readOnly = true;
     if (cur.value) out.value = cur.value;
     if (cur.placeholder) out.placeholder = cur.placeholder;
     if (cur.maxLength) out.maxLength = cur.maxLength;
