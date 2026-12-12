@@ -88,6 +88,8 @@ zee-rp doctor                                        # check Node / Python / Chr
 
 Install the Python dependencies once: `python3 -m pip install pillow numpy jsonschema` (screenshot reconstruction also needs SciPy). Pin a version with `github:LilZeeCN/zee-rp#v0.4.0`.
 
+On Linux, install a real system CJK font before generating prototypes with Chinese text. On Debian or Ubuntu, run `sudo apt-get install fonts-noto-cjk`. Missing glyphs are reported, not accepted as placeholder boxes.
+
 ### macOS
 
 ```sh

@@ -18,6 +18,10 @@ jobs:
           python-version: '3.12'
       - run: npm ci --ignore-scripts
       - run: python -m pip install pillow numpy jsonschema
+      - name: Install CJK fonts for real text measurement
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Check browser runtime
         run: test -x /usr/bin/google-chrome
       - run: npm test

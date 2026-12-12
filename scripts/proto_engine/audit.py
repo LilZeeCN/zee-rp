@@ -734,10 +734,10 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
                 "chars": _bad_chars,
                 "codepoints": _bad_cps,
                 "glyphDetails": _bad_details,
-                "measurementFont": _bad_details[0].get("measurementFont", "PingFang.ttc"),
+                "measurementFont": _bad_details[0]["font"],
                 "suggestion": "；".join(_bad_sugs) if _bad_sugs else "请替换为 ASCII/常规中文字符或 SVG 图标",
                 "box": [a["x"], a["y"], a["w"], a["h"]],
-                "detail": f"{len(_bad_chars)} 个字符 ({', '.join(f'{c}[{cp}]' for c, cp in zip(_bad_chars, _bad_cps))}) 零墨水高度",
+                "detail": f"{len(_bad_chars)} 个字符 ({', '.join(f'{c}[{cp}]' for c, cp in zip(_bad_chars, _bad_cps))}) 没有可用字形",
             })
         nm_str = str(a.get("name", ""))
         t_strip = txt_str.strip()

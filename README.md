@@ -96,6 +96,8 @@ zee-rp doctor                                        # 自检 Node / Python / Ch
 
 Python 依赖只需装一次：`python3 -m pip install pillow numpy jsonschema`（截图重建另需 SciPy）。固定版本用 `github:LilZeeCN/zee-rp#v0.4.0`。
 
+Linux 上生成含中文的原型需要系统安装真实 CJK 字体。Debian / Ubuntu 可运行 `sudo apt-get install fonts-noto-cjk`；缺字会有诊断，不会把方框当成文字。
+
 ### macOS
 
 ```sh

@@ -16,6 +16,13 @@ from rplang.native_program import lower_native_program
 
 
 class IdiomaticAndNativeSuite(unittest.TestCase):
+    def test_cjk_and_ui_symbol_require_real_glyphs_not_placeholders(self):
+        from proto_engine.fonts import describe_unrenderable_glyphs
+
+        missing = describe_unrenderable_glyphs("今日复习⌫\u0378", allow_fallback=True)
+        self.assertEqual([glyph["codepoint"] for glyph in missing], ["U+0378"], missing)
+        self.assertTrue(missing[0]["font"], missing)
+
     def test_idiomatic_program_lowering_eliminates_dispatcher_and_artifacts(self):
         spec = dsl_to_spec("""rp/1 target=9 name="手搓对照" domain=web theme=enterprise-light
 var entry = "12"
@@ -274,13 +281,14 @@ page #calc name="智能测试页" canvas=[390,700]
             src_json = td_path / "clean.json"
             src_json.write_text(json.dumps(lowered, ensure_ascii=False), encoding="utf-8")
             rp_out = td_path / "clean.rp"
-            subprocess.run(
+            build = subprocess.run(
                 ["node", str(ROOT / "scripts/proto.mjs"), "generate", "--spec", str(src_json), "--out-dir", str(td_path / "b"), "--out-rp", str(rp_out)],
-                check=True, capture_output=True, text=True,
+                capture_output=True, text=True, encoding="utf-8",
             )
+            self.assertEqual(build.returncode, 0, f"{build.stdout}\n{build.stderr}")
             rp_data = json.loads(subprocess.check_output(
                 ["node", "--input-type=module", "-e", "import { readFileSync } from 'node:fs'; import { readRp } from './scripts/rp-read.mjs'; console.log(JSON.stringify(readRp(readFileSync(process.argv[1]), { includeUsage: true })));", str(rp_out)],
-                cwd=ROOT, text=True,
+                cwd=ROOT, text=True, encoding="utf-8",
             ))
             widgets = {w["name"]: w for w in rp_data["pages"][0]["widgets"]}
             # Zero legacy frame-/bg- wrappers on semantic display nodes

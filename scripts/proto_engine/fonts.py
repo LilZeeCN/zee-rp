@@ -13,6 +13,14 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # scripts/
 
+_WINDOWS_FONTS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts") if sys.platform == "win32" else None
+_WINDOWS_PRIMARY_FONTS = [
+    os.path.join(_WINDOWS_FONTS, name) for name in ("msyh.ttc", "arial.ttf")
+] if _WINDOWS_FONTS else []
+_WINDOWS_FALLBACK_FONTS = [
+    os.path.join(_WINDOWS_FONTS, name) for name in ("seguisym.ttf", "segoeui.ttf", "msyh.ttc", "arial.ttf")
+] if _WINDOWS_FONTS else []
+
 FONT_PATHS = (
     ["/System/Library/Fonts/PingFang.ttc"]
     + sorted(glob.glob("/System/Library/AssetsV2/com_apple_MobileAsset_Font*/**/PingFang.ttc", recursive=True))
@@ -21,7 +29,7 @@ FONT_PATHS = (
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
     ]
-    + ([r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\arial.ttf"] if sys.platform == "win32" else [])
+    + _WINDOWS_PRIMARY_FONTS
     + [
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
@@ -29,7 +37,7 @@ FONT_PATHS = (
     ]
 )
 _FONT_CACHE = {}
-FALLBACK_FONT_PATHS = [
+FALLBACK_FONT_PATHS = _WINDOWS_FALLBACK_FONTS + [
     "/System/Library/Fonts/Menlo.ttc",
     "/System/Library/Fonts/Apple Symbols.ttf",
     "/System/Library/Fonts/LucidaGrande.ttc",
@@ -139,7 +147,7 @@ def is_glyph_renderable_in_pingfang(ch):
 
 
 def resolve_glyph_font_path(ch):
-    """查找字符可用的系统字体路径：优先 PingFang.ttc，其次 macOS 系统 fallback 字体链（排除 .notdef 方框）。"""
+    """查找字符可用的主字体或系统后备字体（排除 .notdef 方框）。"""
     if not ch or ch.isspace() or ord(ch) < 32:
         return "PingFang.ttc"
     if ch in _CHAR_FONT_PATH_CACHE:
@@ -247,10 +255,18 @@ def find_unrenderable_glyphs(text_str, allow_fallback=False):
 def describe_unrenderable_glyphs(text_str, allow_fallback=False):
     """返回不可渲染字符的结构化诊断明细（含 U+XXXX、原字符、测量字体与替代建议）。"""
     details = []
-    font_desc = "PingFang.ttc + macOS fallbacks (Menlo, Apple Symbols, LucidaGrande, Arial Unicode)" if allow_fallback else "PingFang.ttc"
-    for ch in find_unrenderable_glyphs(text_str, allow_fallback=allow_fallback):
+    missing = find_unrenderable_glyphs(text_str, allow_fallback=allow_fallback)
+    if not missing:
+        return details
+    face = load_font(14, 400)
+    font_name = face.getname()[0] if callable(getattr(face, "getname", None)) else "Pillow default font"
+    font_desc = font_name + (" + installed system fallbacks" if allow_fallback else "")
+    for ch in missing:
         cp = f"U+{ord(ch):04X}"
-        sug = GLYPH_SUGGESTIONS.get(ch, f"Replace {ch} ({cp}) with a standard CJK/ASCII symbol or an icon component")
+        if sys.platform.startswith("linux") and (0x3400 <= ord(ch) <= 0x9FFF or 0x20000 <= ord(ch) <= 0x323AF):
+            sug = f"Install a CJK font (Debian/Ubuntu: sudo apt-get install fonts-noto-cjk), or ensure your installed font covers {cp}"
+        else:
+            sug = GLYPH_SUGGESTIONS.get(ch, f"Use a system font covering {cp}, or replace {ch} with a supported character or an icon component")
         details.append({
             "char": ch,
             "codepoint": cp,
