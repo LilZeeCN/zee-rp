@@ -24,7 +24,7 @@ if (process.argv[2] === '--finish') {
   const regenerated = spawnSync(process.execPath, [join(scripts, 'sync-derived.mjs'), '--stage'], { stdio: 'inherit' });
   if (regenerated.status !== 0) process.exit(regenerated.status ?? 1);
   if (git(['diff', '--cached', '--quiet']).status === 0) process.exit(0);
-  if (head.length !== 2) {
+  if (head.length !== 3) {   // HEAD + 两个父提交才是合并提交
     console.error('派生清单已再生并暂存；这次是快进合并，没有改写上游提交，请把它们单独提交。');
     process.exit(0);
   }
