@@ -121,7 +121,8 @@ function install() {
     ['merge.zee-derived.name', 'zee-rp derived manifests: mergeable placeholder, regenerated after the merge'],
     ['merge.zee-derived.driver', 'node scripts/merge-derived.mjs %O %A %B %P'],
   ]) git(['config', key, value]);
-  console.log('已启用：提交时自动再生派生清单，合并完成后自动补进合并提交，派生清单冲突时保持可合并。');
+  // 输出到 stderr：prepare 可能在 npm pack --json 等读取 stdout JSON 时运行，stdout 必须保持干净。
+  console.error('已启用：提交时自动再生派生清单，合并完成后自动补进合并提交，派生清单冲突时保持可合并。');
 }
 
 export function main(argv) {
