@@ -28,6 +28,11 @@ export function verifyOfficialPreview(input, services = { runWorkflow, exportHtm
   return import('./preview-runtime.mjs').then(runtime => runtime.verifyOfficialPreview(input, services));
 }
 
+/**
+ * Resolve diagnose/probe inputs once for every diagnostic entry. Inline text is
+ * distinguished from a filesystem path before resolving; a path (including a
+ * path passed as rp1) is never parsed as source text.
+ */
 export function resolveRp1WorkflowInput(values = {}, resolveInput = value => value, { pathPriority = ['source', 'spec', 'rp1'] } = {}) {
   for (const key of ['rp1', 'source', 'spec']) {
     if (isInlineRp1Text(values[key])) return { kind: 'inline', text: values[key] };

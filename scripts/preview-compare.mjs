@@ -63,7 +63,7 @@ function viewer(report) {
   const state = report.status === 'verified' ? '改前复现，改后通过指定断言' : report.sameReplayPoint ? '已到达同一复现点' : '未确认到达同一复现点，请先看各自的回放状态';
   const size = report.viewport;
   const review = report.reviewChecks?.map(c =>
-    '<li>' + esc(c.target ?? JSON.stringify(c.expect)) + (c.rowIndex===undefined?'':'（第 '+(c.rowIndex+1)+' 行）') + '：改前 ' + esc(c.before) + '；改后 ' + esc(c.after) + '</li>').join('');
+    '<li>' + esc(c.label ?? c.target ?? JSON.stringify(c.expect)) + (c.rowIndex===undefined?'':'（第 '+(c.rowIndex+1)+' 行）') + '：改前 ' + esc(c.before) + '；改后 ' + esc(c.after) + '</li>').join('');
   return '<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
     + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src \'self\' file:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
     + '<title>zee-rp · 同一操作前后对照</title><style>'
@@ -176,6 +176,68 @@ export async function compareIssuePreview({rp, recording, against, output, live 
     await closeLive();
     throw e;
   }
+}
+
+// The scene reaches a specific moment before independent acceptance checks run.
+export async function reviewOfficialPreview({ before, after, scene, output }, verify = verifyOfficialPreview) {
+  const paths = [before, after].map(value => realpathSync(resolve(value)));
+  for (const path of paths) assertNotProtected(path);
+  if (paths[0] === paths[1]) throw new Error('初稿和改稿需要不同的官方 HTML 目录。');
+  const { page, viewport, steps = [], checks, note } = scene;
+  if (typeof page !== 'string' || !Number.isInteger(viewport?.width) || !Number.isInteger(viewport?.height)
+      || viewport.width < 1 || viewport.height < 1 || !Array.isArray(steps) || !Array.isArray(checks) || !checks.length
+      || checks.some(check => check.action !== 'expect' || !check.expect || Object.keys(check.expect).length === 0)) {
+    throw new Error('提供起始页、视口、回放步骤及至少一条 expect 复检断言。');
+  }
+  const directory = resolve(output);
+  assertWritable(directory);
+  mkdirSync(directory, { mode: 0o700 });
+  const readouts = [];
+  const sides = [];
+  for (const [index, side] of ['before','after'].entries()) {
+    const screenshot = join(directory, side + '.png');
+    let result;
+    try {
+      result = await verify({ html: paths[index], page, viewport: {...viewport, dpr:1}, engine:'official',
+        steps:[...steps,...checks], frame:'viewport', failFast:false, screenshot, proofDirectory:false, cwd:directory });
+    } catch (error) {
+      result = { status:'failed', diagnostics:[{code:error.code ?? 'E_REVIEW_REPLAY',message:error.message}] };
+    }
+    writeFileSync(join(directory, side + '-replay.json'), JSON.stringify(result,null,2)+'\n', {flag:'wx'});
+    readouts.push(result);
+    sides.push({...stage(result,screenshot),file:basename(paths[index])});
+  }
+  const [initial, repaired] = sides;
+  const sameReplayPoint = Boolean(initial.finalPage && initial.finalPage === repaired.finalPage
+    && sides.every(side => side.engine === 'official' && side.screenshotSize?.width === viewport.width && side.screenshotSize?.height === viewport.height)
+    && readouts.every(result => result.verification?.browserLoaded &&
+      steps.every((_, i) => result.steps?.[i]?.status === 'passed')));
+  const reviewChecks = checks.map((check,i) => {
+    const [before,after] = readouts.map(result => result.steps?.[steps.length+i]?.status ?? 'not-run');
+    return {label:check.target ?? JSON.stringify(check.expect), expect:check.expect, before, after};
+  });
+  const reproduced = reviewChecks.some(check => check.before === 'failed');
+  const verified = sameReplayPoint && reproduced && repaired.status === 'completed' && reviewChecks.every(check => check.after === 'passed');
+  const report = {
+    status:verified ? 'verified' : 'needs-review',
+    sameReplayPoint,startPage:page,viewport,note,
+    before:initial,after:repaired,reviewChecks,
+    scope:'只验证这些断言。视觉质量仍由审查者根据同一复现点的截图判断。',
+  };
+  const outputHtml = join(directory,'index.html');
+  writeFileSync(join(directory,'comparison.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
+  writeFileSync(outputHtml,viewer(report),{flag:'wx'});
+  return {...report,outputHtml};
+}
+
+export async function runPreviewReviewCli(argv) {
+  const usage='zee-rp preview-review <初稿 HTML 目录> <改稿 HTML 目录> <复检场景.json> <新证据目录>';
+  if (!argv.length || argv[0] === '--help') { console.log(usage); return; }
+  if (argv.length !== 4) throw new Error(usage);
+  const [before,after,scenePath,output] = argv;
+  const report = await reviewOfficialPreview({before,after,scene:readRecording(scenePath),output});
+  console.log(JSON.stringify(report,null,2));
+  if (report.status !== 'verified') process.exitCode=1;
 }
 
 export async function runPreviewCompareCli(argv) {
