@@ -4,10 +4,9 @@
 //   references/rp-language.schema.json     rp_schema.dump_language_schema()
 //   package.json 的 files[]                发布路径 − 显式排除项 + 已声明公开的测试
 //   release-manifest.json                  发布文件清单与 SHA-256
-// 每一层只读源码、不读其它派生物，所以合并时任何一个都能单独再生。
+// 每一层只读源码、不读其它派生物，所以核对与再生不受其它派生物当前内容的影响。
 // 用法：node scripts/sync-derived.mjs                      再生并写回
 //       node scripts/sync-derived.mjs --check              只核对，过期则退出 1
-//       node scripts/sync-derived.mjs --only <path>        只写回一个派生物（合并驱动用）
 //       node scripts/sync-derived.mjs --stage              再生，并暂存本次改动且此前无未暂存修改的派生物（pre-commit 用）
 //       node scripts/sync-derived.mjs --install            把“提交时自动再生、合并冲突时自动再生”写入本仓库的本地 git 配置
 import { spawnSync } from 'node:child_process';
@@ -51,36 +50,21 @@ function schema(root) {
   return run.stdout;
 }
 
-// git 合并驱动交来的三个临时文件（base、ours、theirs）。只有当两侧除 files[] 之外至多一方改动时才自动解决。
-function mergePackageSides([base, ours, theirs]) {
-  const side = file => {
-    try { const { files, ...rest } = JSON.parse(readFileSync(file, 'utf8')); return { files: files ?? [], rest: JSON.stringify(rest) }; }
-    catch { return null; }
-  };
-  const b = side(base), o = side(ours), t = side(theirs);
-  if (!b || !o || !t) return null;
-  const rest = o.rest === t.rest ? o.rest : b.rest === o.rest ? t.rest : b.rest === t.rest ? o.rest : null;
-  return rest === null ? null : JSON.stringify({ ...JSON.parse(rest), files: [...new Set([...o.files, ...t.files])].sort() });
-}
-
 // files[] 里的测试部分是人工决定（哪些测试公开），原样保留；其余路径由发布树推出。
-function packageJson(root, sides) {
-  let text = readFileSync(join(root, PACKAGE_PATH), 'utf8');
-  if (CONFLICT.test(text)) {
-    text = sides && mergePackageSides(sides);
-    if (!text) throw new Error(`${PACKAGE_PATH} 有冲突且不止 files[] 一处；先解决它的其它冲突，再运行 npm run derived:sync。`);
-  }
+function packageJson(root) {
+  const text = readFileSync(join(root, PACKAGE_PATH), 'utf8');
+  if (CONFLICT.test(text)) throw new Error(`${PACKAGE_PATH} 仍有冲突；先解决它，再运行 npm run derived:sync。`);
   const pkg = JSON.parse(text);
   const declared = (Array.isArray(pkg.files) ? pkg.files : []).filter(item => item.startsWith('test/'));
   pkg.files = [...new Set([...declared, ...releasePaths(root, declared).filter(item => !item.startsWith('test/') && !NOT_PACKED.has(item))])].sort();
   return json(pkg);
 }
 
-export function buildDerived({ root = ROOT, packageSides } = {}) {
+export function buildDerived({ root = ROOT } = {}) {
   // 派生物只依赖源码；源码里还有冲突标记时再生只会把冲突烘进清单。
   const marked = releasePaths(root, []).filter(path => !DERIVED.includes(path) && existsSync(join(root, path)) && CONFLICT.test(readFileSync(join(root, path), 'utf8')));
   if (marked.length) throw new Error(`源码仍有冲突标记，先解决再再生：${marked.slice(0, 8).join('、')}${marked.length > 8 ? '…' : ''}`);
-  const texts = { [BASELINE_PATH]: baseline(root), [SCHEMA_PATH]: schema(root), [PACKAGE_PATH]: packageJson(root, packageSides) };
+  const texts = { [BASELINE_PATH]: baseline(root), [SCHEMA_PATH]: schema(root), [PACKAGE_PATH]: packageJson(root) };
   texts[MANIFEST_PATH] = json(releaseManifest(root, { [BASELINE_PATH]: texts[BASELINE_PATH], [SCHEMA_PATH]: texts[SCHEMA_PATH] }));
   return texts;
 }
@@ -96,14 +80,14 @@ function install() {
 }
 
 export function main(argv) {
-  const flag = argv.find(arg => arg.startsWith('--') && arg !== '--sides') ?? null;
+  const flag = argv.find(arg => arg.startsWith('--')) ?? null;
   const value = name => { const at = argv.indexOf(name); return at < 0 ? null : argv[at + 1]; };
-  const only = value('--only'), sidesAt = argv.indexOf('--sides');
+  const only = value('--only');
   if (only && !DERIVED.includes(only)) throw new Error(`--only 只接受派生物：${DERIVED.join('、')}`);
   if (flag === '--install') { install(); return 0; }
   // 再生之前就没有未暂存修改的派生物，才可以由 pre-commit 直接暂存。
   const clean = new Map(DERIVED.map(path => [path, git(['diff-files', '--quiet', '--', path]).status === 0]));
-  const texts = buildDerived({ packageSides: sidesAt < 0 ? undefined : argv.slice(sidesAt + 1, sidesAt + 4) });
+  const texts = buildDerived();
   const current = path => existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), 'utf8') : null;
   const stale = DERIVED.filter(path => current(path) !== texts[path]);
   if (flag === '--check') {
