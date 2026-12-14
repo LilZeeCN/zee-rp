@@ -428,7 +428,7 @@ const LIB_SCRIPTS = [
             "cwd": {
               "type": "string",
               "minLength": 1,
-              "description": "相对路径的基准，默认 process.cwd()"
+              "description": "相对路径基准，默认 cwd"
             },
             "projectDir": {
               "type": "string",
@@ -447,7 +447,7 @@ const LIB_SCRIPTS = [
                 9,
                 11
               ],
-              "description": "目标 Axure 版本，默认取源文件头版本"
+              "description": "目标 Axure 版本，默认取源版本"
             }
           },
           "required": [
