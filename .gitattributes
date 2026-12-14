@@ -10,3 +10,9 @@
 *.gif binary
 *.ico binary
 *.zip binary
+
+# 派生清单是源码树的纯函数：有合并驱动时直接再生，不做文本合并（npm run derived:install 或 prepare 写入本地配置）。
+/package.json merge=zee-derived
+/release-manifest.json merge=zee-derived
+/test/baseline-shas.json merge=zee-derived
+/references/rp-language.schema.json merge=zee-derived

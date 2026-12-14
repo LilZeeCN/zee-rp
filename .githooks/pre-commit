@@ -1,0 +1,4 @@
+#!/bin/sh
+# 派生清单随提交自动再生并一并暂存；npm test 与 CI 的 derived:check 负责复核。
+# 由 scripts/sync-derived.mjs --install 把 core.hooksPath 指到这里。
+node scripts/sync-derived.mjs --stage

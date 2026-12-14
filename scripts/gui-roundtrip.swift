@@ -214,8 +214,12 @@ do {
         guard !windowTitle.isEmpty else { return false }
         raiseWindow(app, window)
         Thread.sleep(forTimeInterval: 0.15)
-        // Swift 已用 AXDocument + 焦点确认归属；Axure 的 Mono 窗口在
-        // System Events 里重查 AXFocusedWindow 标题并不可靠，直接点当前应用菜单。
+        // 关闭菜单作用于最前面的文档：点击前最后一刻用 AX 元素身份确认焦点仍是目标窗口。
+        // Axure 的 Mono 窗口在 System Events 里重查 AXFocusedWindow 标题不可靠，所以不走 AppleScript。
+        guard windowIsFocused(app, window) else {
+            FileHandle.standardError.write(Data("AXURE_GUI_CLOSE_FAIL phase=focus-lost\n".utf8))
+            return false
+        }
         _ = tryScript("""
         tell application "System Events" to tell process "\(procName)"
           if exists menu bar item "文件" of menu bar 1 then

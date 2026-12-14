@@ -100,7 +100,14 @@ const driver = readFileSync(join(root, 'scripts/gui-roundtrip.swift'), 'utf8');
 check('driver: window close and menu close require an owned target', () => {
   assert.match(driver, /kAXCloseButtonAttribute/);
   assert.match(driver, /guard closeDocument\(app, path, title\)/);
-  assert.match(driver, /if name of value of attribute "AXFocusedWindow" is not .* then return false/);
+  // The Close menu acts on the front document: focus on the owned window must be confirmed
+  // immediately before the click, by AX element identity (a System Events title re-query is
+  // unreliable on Axure's Mono windows).
+  const menuPress = driver.slice(driver.indexOf('func pressFocusedFileMenu'));
+  const guardAt = menuPress.indexOf('guard windowIsFocused(app, window) else');
+  assert.ok(guardAt > 0 && guardAt < menuPress.indexOf('click menu item'),
+    'focus must be re-confirmed right before the Close menu is clicked');
+  assert.match(driver, /windowIsFocused\(app, window\),\s*AXUIElementPerformAction\(item, kAXPressAction/);
   assert.doesNotMatch(driver, /fileAction\("关闭", "Close"\)/);
 });
 check('driver: no per-window System Events probe', () => {

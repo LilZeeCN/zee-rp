@@ -12,10 +12,10 @@ const DIRS = ['bin', 'scripts', 'studio', 'test', 'references', 'examples', 'doc
 const EXTENSIONS = /\.(m?js|html|css|py|swift|md|json|rp1|svg|png|jpe?g|webp|gif|ya?ml|ttf|txt)$/;
 
 // Copy the public source without pruning implementations, tests, or rewriting their contents.
-export function releasePaths(root = ROOT) {
+export function releasePaths(root = ROOT, declaredTests = null) {
   const paths = TOP.filter(path => existsSync(join(root, path)));
   const packagePath = join(root, 'package.json');
-  const declared = existsSync(packagePath) ? JSON.parse(readFileSync(packagePath, 'utf8')).files : null;
+  const declared = declaredTests ?? (existsSync(packagePath) ? JSON.parse(readFileSync(packagePath, 'utf8')).files : null);
   const publicTests = Array.isArray(declared) ? new Set(declared.filter(path => path.startsWith('test/'))) : null;
   const walk = dir => {
     if (!existsSync(join(root, dir))) return;
@@ -33,20 +33,29 @@ export function releasePaths(root = ROOT) {
   return paths.sort();
 }
 
+// The manifest is a pure function of the release tree; scripts/sync-derived.mjs writes the same bytes
+// into the repository. `contents` substitutes in-memory bytes for files that are being regenerated.
+export function releaseManifest(root = ROOT, contents = {}) {
+  const files = {};
+  for (const path of releasePaths(root)) {
+    files[path] = createHash('sha256').update(contents[path] ?? readFileSync(join(root, path))).digest('hex');
+  }
+  return { version: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version,
+    commands: listCommands().length, mcpTools: listMcpTools({ profile: 'full' }).length + jobTools.length, files };
+}
+
 export function packRelease(destination) {
   const output = resolve(destination);
   assertWritable(output);
   if (existsSync(output)) throw new Error('Release directory must be a new directory');
-  const paths = releasePaths(), files = {};
+  const paths = releasePaths();
   mkdirSync(output);
   for (const path of paths) {
     const target = join(output, path);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(ROOT, path), target, constants.COPYFILE_EXCL);
-    files[path] = createHash('sha256').update(readFileSync(target)).digest('hex');
   }
-  const manifest = { version: JSON.parse(readFileSync(join(ROOT, 'package.json'))).version,
-    commands: listCommands().length, mcpTools: listMcpTools().length + jobTools.length, files };
+  const manifest = releaseManifest();
   writeFileSync(join(output, 'release-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
   return { output, files: paths.length, commands: manifest.commands, mcpTools: manifest.mcpTools };
 }

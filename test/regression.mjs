@@ -59,6 +59,10 @@ try {
     assert.equal(result.status, 0, result.stdout + result.stderr);
   });
   check('registry covers every production script', () => assert.equal(run('scripts/registry.mjs', ['validate']).status, 0));
+  check('derived manifests are regenerated from the source tree (npm run derived:sync)', () => {
+    const result = run('scripts/sync-derived.mjs', ['--check']);
+    assert.equal(result.status, 0, String(result.stderr));
+  });
   check('CLI and converged MCP rp_command expose the global-variable writer', () => {
     assert.ok(listCommands().some(c => c.command === 'create-global-variable'));
     assert.ok(listMcpTools().some(t => t.name === 'rp_command'));
