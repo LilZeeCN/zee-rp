@@ -75,7 +75,8 @@ function schema(source) {
     const run = spawnPythonSync(['-B', '-c', "import sys; sys.path.insert(0, 'scripts'); from rp_schema import dump_language_schema; sys.stdout.write(dump_language_schema())"],
       { cwd: source, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONHASHSEED: '0', PYTHONPYCACHEPREFIX: cache } });
     if (run.status !== 0) throw new Error(`rp-language.schema.json 生成失败：${(run.stderr || run.error?.message || '').trim()}`);
-    return run.stdout;
+    // Windows 的 Python 文本模式会把 stdout 写成 CRLF；入库文件统一 LF。
+    return run.stdout.replace(/\r\n/g, '\n');
   } finally { rmSync(cache, { recursive: true, force: true }); }
 }
 
