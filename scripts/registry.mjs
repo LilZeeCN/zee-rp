@@ -346,6 +346,7 @@ const LIB_SCRIPTS = [
   { script: "preview-compare.mjs", summary: "对比原生预览的相同操作序列", evidence: "internal" },
   { script: "preview-contract.mjs", summary: "官方与 Studio 两套预览共用的目标解析和引擎选择契约", evidence: "internal" },
   { script: "prototype-status.mjs", summary: "生成原型的成功状态表与两种 design 输入的形状判定", evidence: "internal" },
+  { script: "design-flow-contract.mjs", summary: "默认新设计流程（先自由 HTML → 冻结 → 映射原生）的唯一指令与描述契约", evidence: "internal" },
   { script: "preview-issue-client.mjs", summary: "预览问题的采集客户端", evidence: "internal" },
   { script: "preview-issue.mjs", summary: "预览问题的记录和回放", evidence: "internal" },
   { script: "release-candidate.mjs", summary: "本地构建并验证 npm 发布候选", evidence: "internal" },

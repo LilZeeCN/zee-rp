@@ -58,6 +58,7 @@
     "derived:check": "node scripts/sync-derived.mjs --check",
     "derived:install": "node scripts/sync-derived.mjs --install",
     "test:derived": "node --test test/merge-derived-check.mjs",
+    "test:design-flow": "node --test test/design-flow-lock-check.mjs",
     "prepare": "node scripts/sync-derived.mjs --install",
     "test:scopes": "node --test test/scoped-interactions-check.mjs",
     "test:mcp-export": "node --test test/mcp-export-check.mjs",
