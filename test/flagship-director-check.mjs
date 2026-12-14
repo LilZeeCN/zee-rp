@@ -18,8 +18,10 @@ test('fresh MCP retains the explicit legacy brief option and existing director w
   const client = new Client({ name: 'director-check', version: '1.0.0' });
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs'), '--profile=author'] }));
-    assert.match(client.getInstructions(), /generate_prototype\(\{brief\}\)/);
-    const call = async input => (await client.callTool({ name: 'generate_prototype', arguments: input })).structuredContent;
+    // 默认引导只允许 HTML-first 流程；brief/director 仍可由内部函数显式调用，但不再对外广告。
+    assert.match(client.getInstructions(), /first freely design ordinary HTML\/CSS\/SVG/);
+    assert.doesNotMatch(client.getInstructions(), /generate_prototype\(\{brief\}\)/);
+    const call = async input => generatePrototype(input);
     for (const brief of ['原创品牌官网', '商品库存后台', '校园活动 App']) {
       assert.equal((await call({ brief })).status, 'needs-design-decisions');
     }

@@ -129,12 +129,8 @@ export const verifyStepItemsSchema = {
   additionalProperties: false,
 };
 
-export const mcpInstructions = [
-  'For a new visual prototype, first freely design ordinary HTML/CSS/SVG. Submit it once with generate_prototype({output,design:{html or source,viewport}}) to freeze original bytes and measured geometry. Do not start from a gallery screen or plan the composition around Axure primitives. Honor explicit user native requirements with design.requiredNative; this does not prescribe the visual composition.',
-  'Only after the freeze, use the returned capability card and studio_describe(html-design,draft,name) to map genuinely required data and behavior to actual native widgets. Call the same tool with {output,design:{draft,mapping}}; use an explicit empty mapping only when there is no required native behavior. Keep the layout, verify the real interactions. Existing projects are edited in place; unsupported native requirements are errors, not drawings.',
-  'Use revise_prototype to edit an existing RP/1 project with its .rp; preserve the shared baseline for native edits.',
-  'Use export_prototype for official Axure HTML from an existing .rp, and verify_prototype to run real clicks, drags, swipes, fills, waits and geometry/state assertions in headless Chrome. Use gui_roundtrip when evidence must include editor open/save/reopen. Report structure, HTML export and browser behavior as separate results.',
-].join(' ');
+import { DESIGN_FLOW_INSTRUCTIONS } from './design-flow-contract.mjs';
+export const mcpInstructions = DESIGN_FLOW_INSTRUCTIONS.join(' ');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const fileHash = path => { assertNotProtected(path); return digest(readFileSync(path)); };
 const startedAt = new Date().toISOString();

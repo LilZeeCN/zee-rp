@@ -2,6 +2,7 @@ import { planDesignBrief, designDiagnostics, prepareDesignedSource } from './des
 import { loadDirector, prepareDirector, routeLegacyAuthoringBrief } from './flagship-director.mjs';
 import { nativeReferenceVerification } from './native-authoring-profiles.mjs';
 import { isTaskDecisionDesign } from './prototype-status.mjs';
+import { GENERATE_PROTOTYPE_DESCRIPTION } from './design-flow-contract.mjs';
 import { validateInput } from '../studio/schema-validation.mjs';
 export { validateInput } from '../studio/schema-validation.mjs';
 import { spawnSync } from 'node:child_process';
@@ -3947,12 +3948,9 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。',
+    description: GENERATE_PROTOTYPE_DESCRIPTION,
     inputSchema: { type: 'object', properties: {
-      brief: { type: 'string' },
       design: { type: 'object' },
-      legacyBrief: { type: 'boolean' },
-      director: { type: ['object', 'string'] },
       recipe: { type: 'string', description: '归档范例，仅按已知 ID 主动请求' },
       rp1: { type: 'string' },
       spec: { oneOf: [
@@ -3994,7 +3992,7 @@ export const sessionTools = [
       verifyViewport: { type: 'object' },
       virtualClock: { type: 'boolean' },
       includeStoryboard: { type: 'boolean' },
-    }, anyOf: [{ required: ['output'] }, { required: ['brief'] }, { required: ['director'] }, { required: ['design'] }], additionalProperties: false },
+    }, required: ['output'], additionalProperties: false },
     handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
       if(input.design!==undefined&&!isTaskDecisionDesign(input.design))return (async()=>{
         const { generateCreativeDesign }=await import('../studio/mcp-adapter.mjs');

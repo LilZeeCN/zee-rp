@@ -383,6 +383,7 @@
     "scripts/design-audition.mjs",
     "scripts/design-contract.mjs",
     "scripts/design-craft.json",
+    "scripts/design-flow-contract.mjs",
     "scripts/design-foundation.mjs",
     "scripts/design_craft.py",
     "scripts/diagnostics-i18n.mjs",
