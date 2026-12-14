@@ -111,6 +111,8 @@ test('real browser executes original aliases and compact MCP responses preserve 
   for(let i=0;i<4;i++){
    await studio.captureScreenshot({revision:studio.store.appliedRevision,pageId:'review'});
    const shot=await studio.captureScreenshot({revision:studio.store.appliedRevision,pageId:'home'});
+   assert.equal(shot.captureStability?.stable,true,`screenshot did not converge within retries: ${JSON.stringify(shot.captureStability)}`);
+   assert(shot.captureStability.attempts>=2 && shot.captureStability.attempts<=4);
    const png=decodePng(Buffer.from(shot.base64,'base64'));
    const bottom=pixelAt(png,20,(1660-10)*2);assert.deepEqual([bottom.r,bottom.g,bottom.b],[246,243,235],`long artboard must remain painted after a short page: ${JSON.stringify(bottom)}`);
   }

@@ -14,6 +14,8 @@ import { pythonInvocation } from './python.mjs';
 import { findChromeExecutable, launchChrome } from '../studio/cdp.mjs';
 import { decodePng, encodeRgbaPng } from '../studio/png-decode.mjs';
 import { readComputedWidgetStyle } from '../studio/prototype-runtime.mjs';
+import { previewCandidateNames, resolvePreviewSymbol, selectVerifyEngine } from './preview-contract.mjs';
+export { resolvePreviewSymbol, selectVerifyEngine } from './preview-contract.mjs';
 
 import { bindNativeSymbols, officialIdOf, readNativeWidgetMap } from './native-widget-identity.mjs';
 import { decodeAxureData, scanOfficialInteractions, officialWidgetMapFile } from './official-interactions.mjs';
@@ -335,6 +337,11 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   }
                 }
                 const input = el.matches('input,textarea,select') ? el : el.querySelector('input,textarea,select');
+                // Axure's checkbox/radio hit area is its visible glyph or label.
+                // The wrapper can be wider than both, especially in repeater rows.
+                const checkGlyph = ['checkbox', 'radio'].includes(input?.type)
+                  ? el.querySelector('label img')?.getBoundingClientRect() : null;
+                const hit = checkGlyph?.width && checkGlyph?.height ? checkGlyph : r;
                 let visible = r.width > 0 && r.height > 0;
                 for (let cur = el; cur; cur = cur.parentElement) {
                   const cs = w.getComputedStyle(cur);
@@ -358,6 +365,8 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 const y = typeof info?.y === 'number' ? info.y : r.top - (baseRect?.top ?? 0);
                 const width = typeof info?.width === 'number' && info.width > 0 ? info.width : r.width;
                 const height = typeof info?.height === 'number' && info.height > 0 ? info.height : r.height;
+                const clientX = hit.left + hit.width / 2, clientY = hit.top + hit.height / 2;
+                const receiver = d.elementFromPoint(clientX, clientY);
                 const textVal = input ? input.value : (el.innerText?.trim() ?? '');
                 return [{
                   id: el.id, officialId: officialId ?? null,
@@ -370,13 +379,14 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   visible,
                   enabled: !input?.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.classList.contains('disabled'),
                   checked: Boolean(input?.checked),
+                  hitTarget: Boolean(visible && receiver && el.contains(receiver)),
                   inputId: input?.id ?? null,
                   inputTag: input?.tagName?.toLowerCase() ?? null,
                   panelState,
                   x, y, left: x, top: y, right: x + width, bottom: y + height,
                   width, height,
-                  centerX: offX + r.left + r.width / 2,
-                  centerY: offY + r.top + r.height / 2,
+                  centerX: offX + hit.left + hit.width / 2,
+                  centerY: offY + hit.top + hit.height / 2,
                   ...(readStyle ? readStyle(el, {
                     shape: d.getElementById(el.id + '_div') || el,
                     textNode: el.querySelector('.text span, input, textarea, select') || el,
@@ -450,30 +460,6 @@ async function captureStableAxureInitial(observe, capture, timeoutMs) {
   throw Object.assign(new Error('Axure 初始显隐未在超时前稳定，无法采集一致的首帧。'), {
     code: 'E_VERIFY_INITIAL_UNSTABLE', actual: observation,
   });
-}
-
-export function resolvePreviewSymbol(map, target, { activePageName, activePageId } = {}) {
-  let found = (map.symbols ?? []).filter(s =>
-    [s.id, s.logicalId, s.name, s.display, s.label, s.pointer, ...(Array.isArray(s.aliases) ? s.aliases : [])]
-      .filter(Boolean)
-      .includes(target)
-    || (typeof s.id === 'string' && s.id.endsWith('/' + target))
-  );
-  if (found.length > 1 && !target.includes('/') && (activePageId || activePageName)) {
-    const local = found.filter(symbol => {
-      const pageId = symbol.pageId ?? symbol.id?.split('/')[0];
-      const pageName = symbol.pageName ?? symbol.page;
-      return activePageId ? pageId === activePageId : pageName === activePageName || (map.pages || []).some(p => p.id === pageId && p.name === activePageName);
-    });
-    if (local.length) found = local;
-  }
-  if (found.length !== 1) {
-    const msg = found.length > 1
-      ? `当前页目标「${target}」重名或存在多个匹配项（${found.map(s => s.id).join('、')}）。请用页面ID/元件ID（如 home/save_btn）或候选项定位。`
-      : `当前页未找到唯一目标「${target}」。请用页面ID/元件ID（如 home/save_btn）或候选项定位。外部 HTML 可使用 Axure 元件名（DOM 中的 data-label）。`;
-    throw Object.assign(new Error(msg), { code: 'E_PREVIEW_TARGET', candidates: found.map(s => s.id) });
-  }
-  return found[0];
 }
 
 export function clickObservedAxure({ url, id }) {
@@ -738,7 +724,7 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
       : (actualText.trim() === String(expText).trim() || normVerifyWs(actualText) === normVerifyWs(expText));
     if (!widget || !textMatched) failures.push({ field: 'text', expected: expText, actual: widget?.text ?? null });
   }
-  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState']) {
+  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState', 'hitTarget']) {
     const value = field === 'visible' && (widget || knownTarget) ? Boolean(widget?.visible) : widget?.[field];
     if (field in expected && value !== expected[field]) {
       failures.push({ field, expected: expected[field], actual: value ?? null });
@@ -871,9 +857,7 @@ function findWidgetMatch(observation, symbol, target, { allowHidden = false, row
   };
   const candidates = symbol?.officialId && observation.engine !== 'studio-html'
     ? pool.filter(w => w.officialId === symbol.officialId)
-    : symbol
-    ? lookupByName([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])])
-    : lookupByName([target]);
+    : lookupByName(previewCandidateNames(symbol, target));
   if (candidates.some(w => w.rowKey !== undefined)) {
     const rows = candidates.filter(w => w.rowVisible !== false);
     rows.sort((a, b) => observation.engine === 'studio-html'
@@ -1098,7 +1082,9 @@ function defaultProofDirectory(owner, workDir) {
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
   // In-process only: the comparison CLI may retain a finished browser for human review.
   const retainPreview = typeof input.retainPreview === 'function' ? input.retainPreview : null;
-  const engine = input.fast ? 'studio-html' : input.engine ?? 'auto';
+  // fast 只控制轮询节奏，不覆盖调用者显式选择的证据引擎。
+  // engine=official + fast=true 仍须产出官方 Axure HTML 的证据。
+  const engine = selectVerifyEngine(input);
   if (!['auto', 'official', 'studio-html'].includes(engine)) {
     throw Object.assign(new Error(`未知 verify 引擎 "${engine}"，可选 auto / official / studio-html`), { code: 'E_VERIFY_INPUT' });
   }

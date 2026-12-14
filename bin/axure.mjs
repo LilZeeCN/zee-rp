@@ -21,6 +21,7 @@ const directCommands = {
   'reuse-page': {load: () => import('../scripts/reuse-native-page.mjs'), run:'runReusePageCli', help:'用已有原生页面作为变体的起点'},
   'reuse-flow': {load: () => import('../scripts/reuse-native-flow.mjs'), run:'runReuseFlowCli', help:'用人工原生页面组装新流程并自动接好内部跳转'},
   'scoped-edit': {load: () => import('../scripts/scoped-native-edit.mjs'), run:'runScopedNativeEditCli', help:'只交付符合指定范围的原生改稿'},
+  'preview-review': {load: () => import('../scripts/preview-compare.mjs'), run:'runPreviewReviewCli', help:'用同一官方截图和断言复检返工'},
   'preview-compare': {load: () => import('../scripts/preview-compare.mjs'), run:'runPreviewCompareCli', help:'同一路径重放原版与改稿，生成对照'},
   'edit-benchmark': {load: () => import('../scripts/native-edit-benchmark.mjs'), run:'runNativeEditBenchmarkCli', help:'在已有工程实测改稿范围、耗时和行为'},
 };

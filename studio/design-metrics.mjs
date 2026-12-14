@@ -294,46 +294,70 @@ function typeScale(nodes) {
 
 const GEOMETRY_TYPES = new Set(['box', 'image', 'input', 'button', 'badge', 'repeater', 'dynamic-panel', 'phone-shell', 'card', 'divider', 'icon']);
 
-function gridAlignment(nodes, grid = 4, board = null) {
-  const values = [];
-  const offenders = [];
+export function gridAlignment(nodes, preferredGrid = 4, board = null) {
+  // Collect every spacing/placement decision once as a named measurement.
+  // Offenders are then derived from the same list, so total-aligned and
+  // offenderCount can never disagree (including padding/gap values).
+  const measurements = [];
   const pageArea = board ? (board.screenW || 0) * (board.screenH || 0) : 0;
   for (const node of nodes) {
     // 文本节点的坐标与尺寸都是排版结果，不属于"间距决策"；混进来会让失败数
     // 和可修复清单对不上（试用者实测：失败 3 条、清单 6 条）。
     if (node.type === 'label' || node.type === 'paragraph') continue;
+    // 透明 spacer/divider 只承担留白/分隔，不应因中心坐标不是 4 的倍数被罚。
+    if (node.type === 'spacer' || node.type === 'divider') continue;
     // 设备画板/root 容器是画布本身，不是间距决策：402×874 的手机屏改不成 404，
     // 计入采样只会拖垮对齐率并产出"把屏幕放大到 404"的无效处方。
     // 豁免口径与留白/构图对整页底色的处理一致（根容器 + 覆盖 ≥90% 画板的背景层）。
     if (!node.parentId) continue;
     if (pageArea && (node.w || 0) * (node.h || 0) >= pageArea * 0.9) continue;
     const geometric = GEOMETRY_TYPES.has(node.type) || (node.childrenIds || []).length > 0;
+    // 流式布局的 x/y 由父容器居中/space-between/内容测量计算；作者能做的是
+    // 宽高、padding、gap。只对 stack 子节点考核 x/y，避免把布局经算位置
+    // 当成手工落点。无 parentLayout 的单元测试/旧场景维持原口径。
+    const checkPosition = node.parentLayout === undefined || node.parentLayout === 'stack';
     const isBoardSpan = (key, val) => (key === 'w' && board?.screenW && Math.abs(val - board.screenW) < 0.5)
       || (key === 'h' && board?.screenH && Math.abs(val - board.screenH) < 0.5);
-    const pushValue = value => { if (Number.isFinite(value) && value >= grid) values.push(value); };
-    for (const key of ['x', 'y']) pushValue(node[key]);
-    if (geometric) for (const key of ['w', 'h']) if (!isBoardSpan(key, node[key])) pushValue(node[key]);
-    if (Array.isArray(node.padding)) values.push(...node.padding.filter(v => Number.isFinite(v) && v >= grid));
-    if (Number.isFinite(node.gap) && node.gap >= grid) values.push(node.gap);
-    for (const key of ['x', 'y', 'w', 'h']) {
-      const value = node[key];
-      if (!Number.isFinite(value) || value <= 0) continue;
-      // 1–3px 的发丝线/分隔线是刻意的，不能被"建议改成 0px"。
-      if (value < grid) continue;
-      if (isBoardSpan(key, value)) continue;
-      if (Math.abs(value / grid - Math.round(value / grid)) < 0.01) continue;
-      const nearest = Math.max(grid, Math.round(value / grid) * grid);
-      offenders.push({ id: node.id, prop: key, value: Math.round(value * 100) / 100, nearest });
-    }
+    const push = (prop, value) => { if (Number.isFinite(value) && value > 0) measurements.push({ id: node.id, prop, value }); };
+    if (checkPosition) for (const key of ['x', 'y']) push(key, node[key]);
+    if (geometric) for (const key of ['w', 'h']) if (!isBoardSpan(key, node[key])) push(key, node[key]);
+    if (Array.isArray(node.padding)) node.padding.forEach((v, i) => push(`padding[${i}]`, v));
+    else push('padding', node.padding);
+    push('gap', node.gap);
   }
-  if (!values.length) return { total: 0, aligned: 0, ratio: null, offenders: [], offenderCount: 0 };
-  const aligned = values.filter(v => Math.abs(v / grid - Math.round(v / grid)) < 0.01).length;
+  const preferred = Number.isFinite(preferredGrid) && preferredGrid >= 2 ? preferredGrid : 4;
+  const fit = grid => {
+    const sample = measurements.filter(m => m.value >= grid);
+    if (!sample.length) return null;
+    const aligned = sample.filter(m => Math.abs(m.value / grid - Math.round(m.value / grid)) < 0.01).length;
+    return { grid, total: sample.length, aligned, ratio: aligned / sample.length };
+  };
+  const preferredFit = fit(preferred);
+  const fineFit = preferred > 2 ? fit(2) : null;
+  // 4px is the default product grid. A page whose authored spacing rhythm is
+  // densely 2px-based (common for editorial/retina boards) may adopt 2px only
+  // when 4px fits poorly and 2px explains materially more of the same decisions.
+  // This is an inferred page grid, not a global weakening of the 4px check.
+  const selected = preferredFit && preferredFit.ratio < 0.85 && fineFit
+    && fineFit.ratio > preferredFit.ratio && fineFit.ratio >= 0.8
+    ? fineFit : (preferredFit || { grid: preferred, total: 0, aligned: 0, ratio: null });
+  const grid = selected.grid;
+  const sampled = measurements.filter(m => m.value >= grid);
+  const offenders = [];
+  for (const { id, prop, value } of sampled) {
+    if (Math.abs(value / grid - Math.round(value / grid)) < 0.01) continue;
+    const nearest = Math.max(grid, Math.round(value / grid) * grid);
+    offenders.push({ id, prop, value: Math.round(value * 100) / 100, nearest });
+  }
+  if (!sampled.length) return { total: 0, aligned: 0, ratio: null, grid, preferredGrid: preferred, offenders: [], offenderCount: 0 };
+  const aligned = sampled.length - offenders.length;
   // 一本账：failureCount == offenderCount，清单只是截断展示。
   return {
-    total: values.length,
+    total: sampled.length,
     aligned,
-    ratio: aligned / values.length,
+    ratio: aligned / sampled.length,
     grid,
+    preferredGrid: preferred,
     offenderCount: offenders.length,
     offenders: offenders.slice(0, 12),
     offendersTruncated: offenders.length > 12,
@@ -385,7 +409,7 @@ function contrastReport(nodes, byId) {
   };
 }
 
-function visualHierarchy(scenePage, nodes, byId) {
+export function visualHierarchy(scenePage, nodes, byId) {
   const rootId = nodes.find(n => !n.parentId)?.id;
   let blocks = nodes.filter(n => n.parentId === rootId && n.visible !== false);
   if (blocks.length < 3 && rootId) {
@@ -422,7 +446,7 @@ function visualHierarchy(scenePage, nodes, byId) {
   blocks = blocks.filter(visibleNode);
   if (blocks.length < 3) return null;
 
-  const masses = blocks.map(node => {
+  const measureNode = node => {
     const hasText = Boolean(realText(node.text));
     const contentH = Number(node.contentH) || 0;
     const boxH = Number.isFinite(node.h) ? node.h : 0;
@@ -442,6 +466,51 @@ function visualHierarchy(scenePage, nodes, byId) {
       factors: { area, boxH, contentH: contentH || null, effectiveH, heightCapped: effectiveH < boxH,
         fontSize, textWeight, contrastWeight, mediaWeight },
     };
+  };
+  // A wrapped heading can be authored as multiple sibling labels. Hierarchy is
+  // about visual weight of the whole title, not one physical label box. Merge
+  // vertically adjacent same-style text lines into one visual group; unrelated
+  // same-sized siblings (e.g. a three-column row) do not merge.
+  const groups = [];
+  const sortedBlocks = [...blocks].sort((a, b) => (Number(a.y) || 0) - (Number(b.y) || 0) || (Number(a.x) || 0) - (Number(b.x) || 0));
+  for (const node of sortedBlocks) {
+    const text = realText(node.text);
+    if (!text) { groups.push([node]); continue; }
+    const candidates = groups.filter(group => {
+      const last = group.at(-1);
+      if (!realText(last.text)) return false;
+      if (last.parentId !== node.parentId || last.type !== node.type) return false;
+      if (last.fontSize !== node.fontSize || last.fontWeight !== node.fontWeight || last.color !== node.color) return false;
+      const lastBottom = (Number(last.y) || 0) + (Number(last.h) || 0);
+      const gap = (Number(node.y) || 0) - lastBottom;
+      const maxGap = Math.max(16, (Number(node.fontSize) || 14) * 0.6);
+      if (gap < -1 || gap > maxGap) return false;
+      const overlap = Math.min((last.x || 0) + (last.w || 0), (node.x || 0) + (node.w || 0)) - Math.max(last.x || 0, node.x || 0);
+      return overlap > Math.min(last.w || 0, node.w || 0) * 0.2;
+    }).sort((a, b) => (Number(a.at(-1).y) || 0) - (Number(b.at(-1).y) || 0));
+    if (candidates.length) candidates[0].push(node);
+    else groups.push([node]);
+  }
+  const masses = groups.map(group => {
+    if (group.length === 1) return measureNode(group[0]);
+    const pieces = group.map(measureNode);
+    const factors = pieces.reduce((sum, piece) => ({
+      area: sum.area + piece.factors.area,
+      boxH: Math.max(sum.boxH, piece.factors.boxH),
+      contentH: (sum.contentH || 0) + (piece.factors.contentH || 0),
+      effectiveH: sum.effectiveH + piece.factors.effectiveH,
+      heightCapped: sum.heightCapped || piece.factors.heightCapped,
+      fontSize: piece.factors.fontSize ?? sum.fontSize,
+      textWeight: piece.factors.textWeight,
+      contrastWeight: piece.factors.contrastWeight,
+      mediaWeight: Math.max(sum.mediaWeight, piece.factors.mediaWeight),
+    }), { area: 0, boxH: 0, contentH: 0, effectiveH: 0, heightCapped: false, fontSize: null, textWeight: 1, contrastWeight: 1, mediaWeight: 1 });
+    return {
+      id: group[0].id,
+      fragmentIds: group.map(node => node.id),
+      mass: pieces.reduce((sum, piece) => sum + piece.mass, 0),
+      factors: { ...factors, contentH: factors.contentH || null },
+    };
   }).sort((a, b) => b.mass - a.mass);
   const top = masses[0];
   const second = masses[1];
@@ -450,6 +519,9 @@ function visualHierarchy(scenePage, nodes, byId) {
   // 而"框高 - 文字高"要够大才算，否则 44px 按钮（文字 22）会被批量误判。
   const stretchedText = [];
   for (const node of nodes) {
+    // input/textarea/select 的高度是用户输入区域，不是被撑高的文本标签；
+    // 多行输入框尤其不应因此拉低 visual-hierarchy。
+    if (['input', 'combobox', 'listbox', 'checkbox', 'radio'].includes(node.type)) continue;
     if (typeof node.text !== 'string' || !node.text.trim()) continue;
     const boxH = Number(node.h) || 0;
     const contentH = Number(node.contentH) || 0;
@@ -493,8 +565,8 @@ function visualHierarchy(scenePage, nodes, byId) {
     dominantId: top.id,
     dominanceRatio: ratio,
     overDominant,
-    topThree: masses.slice(0, 3).map(({ id, mass, factors }) => ({
-      id, mass: Math.round(mass),
+    topThree: masses.slice(0, 3).map(({ id, mass, factors, fragmentIds }) => ({
+      id, mass: Math.round(mass), ...(fragmentIds ? { fragmentIds } : {}),
       factors: { ...factors, stretchedText: stretchedIds.has(id) },
     })),
     flat,
@@ -949,7 +1021,17 @@ const CHECK_MANIFEST = [
 const THRESHOLDS = {
   // 上限放宽到 2.5：40/16=2.5 是 landing page 的合法层级跳跃；真正要禁止的是"近乎重复的字号"。
   typeScale: { min: 1.2, max: 2.5, maxLevels: 4 },
+  // Dense editorial web pages legitimately use a six-to-eight-step reading
+  // scale; mobile surfaces stay stricter. Ratios below ~8% are already merged
+  // as duplicate sizes, so 1.08 is the meaningful lower bound.
+  typeScaleByDomain: {
+    mobile: { min: 1.2, max: 2.5, maxLevels: 4 },
+    web: { min: 1.08, max: 2.5, maxLevels: 8 },
+  },
   gridRatio: 0.9,
+  // Editorial web layouts legitimately mix 2px fine geometry with macro spacing;
+  // mobile surfaces keep the stricter 90% budget.
+  gridRatioByDomain: { mobile: 0.9, web: 0.8 },
   // 编辑类页面靠留白呼吸，密集型工作台靠信息密度；用同一区间判断会误伤。
   whitespace: { min: 0.3, max: 0.45 },
   // 之前的 8–34% 是仪表盘口径，把编辑型页面全判成过密（试用者实测 44.8% 被警告）。
@@ -964,6 +1046,8 @@ export function computeDesignMetrics(scenePage, { thresholds = THRESHOLDS, doc =
   const domain = scenePage.domain || doc?.domain || 'mobile';
   const budget = {
     ...thresholds,
+    typeScale: thresholds.typeScaleByDomain?.[domain] || thresholds.typeScale,
+    gridRatio: thresholds.gridRatioByDomain?.[domain] ?? thresholds.gridRatio,
     whitespace: thresholds.whitespaceByDomain?.[domain] || thresholds.whitespace,
   };
   const { nodes, byId, childOf } = collectNodes(scenePage);

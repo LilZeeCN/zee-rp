@@ -140,7 +140,9 @@ export class CdpSession {
   }
 
   async screenshot({ clip = null, format = 'png', captureBeyondViewport = false } = {}) {
-    const params = { format, captureBeyondViewport };
+    // fromSurface keeps offscreen tiles backed by the compositor instead of
+    // letting large clipped captures race a partial backing-store readback.
+    const params = { format, captureBeyondViewport, fromSurface: true };
     if (clip) {
       params.clip = {
         x: Number(clip.x),

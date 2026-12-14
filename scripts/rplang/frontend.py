@@ -1967,8 +1967,8 @@ class Frontend:
             if kind not in ({"label", "paragraph", "button", "badge"} | TEXT_INPUT_KINDS):
                 fail("E_TARGET_TYPE", ptr(path, text_prop), "Runtime text bindings need label/paragraph/button/badge/input/textarea")
             self.value_bindings.append((logical, scope, runtime_text, ptr(path, text_prop)))
-        if self.row_context(scope)[1] is not None and kind in FORM_KINDS | {"dynamic-panel"}:
-            fail("E_ROW_CONTAINER", path, "Row templates currently support visual nodes and events")
+        if self.row_context(scope)[1] is not None and kind in (FORM_KINDS - {"checkbox"}) | {"dynamic-panel"}:
+            fail("E_ROW_CONTAINER", path, "Row templates support visual nodes, checkboxes and events")
         if "size" in source and "fontSize" not in source:
             source = {**source, "fontSize": source["size"]}
         if "weight" in source and "fontWeight" not in source:
@@ -3828,6 +3828,14 @@ class Frontend:
         ]
 
     def action(self, action, scope, path):
+        # Studio 的紧凑写法 set-var(name=...) 与完整 RP/1 的
+        # set-variable(variable=...) 指向同一语义，入口处归一化。
+        if isinstance(action, dict) and action.get("type") == "set-var":
+            action = copy.deepcopy(action)
+            action["type"] = "set-variable"
+            if "variable" not in action and "name" in action:
+                action["variable"] = action.pop("name")
+            action.pop("name", None)
         if isinstance(action, dict):
             if "type" not in action or action.get("type") in ("goto", "navigate") or (
                 action.get("type") == "link" and "target" in action and "page" not in action
