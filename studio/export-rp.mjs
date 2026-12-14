@@ -15,6 +15,7 @@ import { buildInteractiveRp, compilePrototype } from '../scripts/proto.mjs';
 import { pythonInvocation, spawnPythonSync } from '../scripts/python.mjs';
 import { setWidgetRichText } from '../scripts/set-widget-richtext.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
+import { applyNativeStatePass } from './native-state-pass.mjs';
 import { readRecords, encodeRecord, replaceRecords } from '../scripts/rp-records.mjs';
 import { parsePayload, encodePayload, field } from '../scripts/parse-payload.mjs';
 import { resolveFontDescriptor } from './typography.mjs';
@@ -24,9 +25,20 @@ const ROOT = resolve(HERE, '..');
 
 // 让导出的 interactions/actions 计数可自证：列出 .rp 内被统计的每个交互来源，
 // 并区分「Studio 源稿作者交互」与「导出器为初始隐藏生成的页面 OnLoad hide」。
-export function summarizeInteractionSources(rpSummary = {}, { crossPageTextState = [] } = {}) {
+export function summarizeInteractionSources(rpSummary = {}, { crossPageTextState = [], pageWidgetState = [] } = {}) {
   const rows = [];
-  const actionTypesOf = ix => (ix.cases || []).flatMap(c => (c.actions || []).map(a => a.type || a.human || 'unknown'));
+  const actionTypesOf = ix => {
+    const out = [];
+    const scan = value => {
+      if (Array.isArray(value)) { for (const item of value) scan(item); return; }
+      if (!value || typeof value !== 'object') return;
+      if (typeof value.type === 'string') out.push(value.type);
+      else if (typeof value.human === 'string') out.push(value.human);
+      for (const key of ['cases', 'actions', 'then', 'else']) if (value[key]) scan(value[key]);
+    };
+    scan(ix.cases);
+    return out;
+  };
   const add = (page, owner, ownerId, ix) => {
     const actionTypes = actionTypesOf(ix);
     rows.push({
@@ -40,7 +52,7 @@ export function summarizeInteractionSources(rpSummary = {}, { crossPageTextState
         ? 'export-input-rotation'
         : owner === 'page' && ix.event === 'OnLoad' && actionTypes.length > 0 && actionTypes.every(type => type === 'hide')
         ? 'export-initial-hidden'
-        : owner === 'page' && ix.event === 'OnLoad' && crossPageTextState.length && actionTypes.every(type => ['hide', 'set-text', 'set-rich-text-from-variable'].includes(type))
+        : owner === 'page' && ix.event === 'OnLoad' && (crossPageTextState.length || pageWidgetState.length) && actionTypes.length > 0 && actionTypes.every(type => ['hide', 'show', 'set-text', 'set-rich-text-from-variable'].includes(type))
           ? 'export-page-state' : 'authored',
     });
   };
@@ -71,7 +83,7 @@ export function summarizeInteractionSources(rpSummary = {}, { crossPageTextState
       authored: summaryOf(rows.filter(row => row.origin === 'authored')),
       exportGenerated: {
         ...summaryOf(rows.filter(row => row.origin.startsWith('export-'))),
-        reason: '导出器生成 OnLoad 动作，保持初始隐藏、跨页文字和原生输入框旋转；作者事件中的原生状态更新另见 crossPageTextState',
+        reason: '导出器生成 OnLoad 动作，保持初始隐藏、跨页文字/显隐和原生输入框旋转；作者事件中的原生状态更新另见 crossPageTextState / pageWidgetState',
       },
     },
   };
@@ -339,76 +351,6 @@ function normalizeExportOn(onObj, exportCtx = null) {
     if (norm) out[mappedEv] = norm;
   }
   return Object.keys(out).length > 0 ? out : undefined;
-}
-
-// Axure only has access to widgets on the loaded page. Keep text written from
-// another page in native global variables, then restore it on the target page.
-// Local writes to the same target update the backing value too.
-function preserveCrossPageText(spec) {
-  const nodes = new Map(), owners = [];
-  const walk = (node, page, scope = page.id, inRow = false) => {
-    if (!node) return;
-    const ref = `${scope}/${node.id}`;
-    nodes.set(ref, { node, page, inRow });
-    owners.push({ node, page, scope });
-    for (const child of node.children || []) walk(child, page, scope, inRow);
-    for (const state of node.states || []) walk(state.root, page, `${ref}/${state.id}`, inRow);
-    if (node.template) walk(node.template, page, `${ref}/item`, true);
-  };
-  for (const page of spec.pages) walk(page.root, page);
-  const resolveTarget = (target, owner) => {
-    if (typeof target !== 'string') return null;
-    return nodes.has(target) ? target : nodes.has(`${owner.scope}/${target}`) ? `${owner.scope}/${target}` : null;
-  };
-  const visit = (value, fn) => {
-    if (Array.isArray(value)) return value.flatMap(item => visit(item, fn));
-    if (!value || typeof value !== 'object') return value;
-    const out = { ...value };
-    for (const key of ['actions', 'then', 'else', 'cases']) {
-      if (out[key] && typeof out[key] === 'object') out[key] = visit(out[key], fn);
-    }
-    return fn(out);
-  };
-  const tracked = new Map();
-  for (const owner of owners) for (const event of Object.values(owner.node.on || {})) {
-    visit(event, action => {
-      const target = action.type === 'set-text' && resolveTarget(action.target, owner);
-      const entry = nodes.get(target);
-      if (entry && entry.page !== owner.page && !entry.inRow) {
-        const initial = entry.node.text ?? '';
-        if (!['label', 'paragraph', 'button', 'badge'].includes(entry.node.type) || typeof initial !== 'string' || initial.startsWith('=') || entry.node.spans?.length) {
-          throw Object.assign(new Error(`跨页改字目标 ${target} 需要普通文字元件；动态绑定、富文本、输入控件和行模板请用显式变量与目标页加载事件`), { code: 'E_EXPORT_CROSS_PAGE_TEXT', nodeId: target });
-        }
-        tracked.set(target, entry);
-      }
-      return action;
-    });
-  }
-  if (!tracked.size) return [];
-  spec.variables ||= {};
-  for (const [target, entry] of tracked) {
-    let variable = `studio_text_${sha256(target).slice(0, 12)}`;
-    while (Object.hasOwn(spec.variables, variable)) variable += '_';
-    spec.variables[variable] = entry.node.text ?? '';
-    entry.variable = variable;
-  }
-  for (const owner of owners) for (const [event, value] of Object.entries(owner.node.on || {})) {
-    owner.node.on[event] = visit(value, action => {
-      const target = action.type === 'set-text' && resolveTarget(action.target, owner);
-      const entry = tracked.get(target);
-      if (!entry) return action;
-      const write = { type: 'set-variable', variable: entry.variable, value: { fn: 'text', args: [action.text] } };
-      return entry.page === owner.page
-        ? [write, { ...action, text: { variable: entry.variable } }]
-        : [write];
-    });
-  }
-  for (const [target, entry] of tracked) {
-    entry.page.on ||= {};
-    entry.page.on.load ||= [];
-    entry.page.on.load.push({ type: 'set-text', target, text: { variable: entry.variable } });
-  }
-  return [...tracked].map(([target, entry]) => ({ target, variable: entry.variable, targetPageId: entry.page.id, strategy: 'native-global-variable-and-page-load' }));
 }
 
 export function findRpWidgetByNodeId(widgets, nodeId) {
@@ -1678,6 +1620,7 @@ export async function exportStudioDocumentToRp1(doc, { projectDir = null, outRp1
   const absOutRp1 = outRp1Path ? resolve(outRp1Path) : null;
   if (absOutRp1) assertNotProtected(absOutRp1);
   const { snapshotDoc, exportSpec, compatEntries } = buildStudioRp1Spec(doc, { projectDir });
+  applyNativeStatePass(exportSpec);
   if (projectDir) {
     const resolveAssets = node => {
       if (!node) return;
@@ -1780,7 +1723,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
       if(findings.length)throw Object.assign(Error('混合设计不能保真导出所声明的原生功能；请调整声明或选择完整 RP/1。'),
         {code:'E_DESIGN_NATIVE_COMPATIBILITY',diagnostics:findings});
     }
-    const crossPageTextState = preserveCrossPageText(exportSpec);
+    const { crossPageTextState, pageWidgetState } = applyNativeStatePass(exportSpec);
 
     // Copy project assets into workDir/assets so proto.py compile can package them
     const workAssetsDir = join(workDir, 'assets');
@@ -1923,7 +1866,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     const danglingRefs = rpSummary.counts?.danglingRefs ?? 0;
     const problems = Array.isArray(rpSummary.problems) ? rpSummary.problems.length : (rpSummary.problems ?? 0);
     const threeZerosPassed = unparseable === 0 && danglingRefs === 0 && problems === 0;
-    const interactionAudit = summarizeInteractionSources(rpSummary, { crossPageTextState });
+    const interactionAudit = summarizeInteractionSources(rpSummary, { crossPageTextState, pageWidgetState });
 
     const report = {
       schemaVersion: 1,
@@ -1964,6 +1907,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
       compatibilityCounts: counts,
       interactionSources: interactionAudit.sources,
       crossPageTextState,
+      pageWidgetState,
       interactionCounts: {
         ...interactionAudit.counts,
         rpSummary: { interactions: rpSummary.counts?.interactions ?? null, actions: rpSummary.counts?.actions ?? null },

@@ -27,6 +27,16 @@ export function verifyOfficialPreview(input, services = { runWorkflow, exportHtm
   }
   return import('./preview-runtime.mjs').then(runtime => runtime.verifyOfficialPreview(input, services));
 }
+
+export function resolveRp1WorkflowInput(values = {}, resolveInput = value => value, { pathPriority = ['source', 'spec', 'rp1'] } = {}) {
+  for (const key of ['rp1', 'source', 'spec']) {
+    if (isInlineRp1Text(values[key])) return { kind: 'inline', text: values[key] };
+  }
+  for (const key of pathPriority) {
+    if (values[key] !== undefined) return { kind: 'file', input: resolveInput(values[key]) };
+  }
+  return { kind: 'missing', input: null };
+}
 import { reviewImageStructure } from './image-structure.mjs';
 import { findChromeExecutable } from '../studio/cdp.mjs';
 import { listImplementationFiles, updateFileHash } from '../studio/source-fingerprint.mjs';
@@ -791,12 +801,11 @@ export function authoringTools({ generate, sync, listTools }) {
           if (!Array.isArray(expressions) || !expressions.length) {
             throw new Error('diagnose_prototype(mode="expression-probe") 需要提供非空 expressions 数组。');
           }
-          const inlineProbeRp1 = rp1 ?? (isInlineRp1Text(source) ? source : null);
-          if (inlineProbeRp1 !== null) {
-            return withTempRp1File(inlineProbeRp1, tempRp1 => runWorkflow('expression-probe', tempRp1, { expressions, cwd, projectDir }));
+          const probeInput = resolveRp1WorkflowInput({ rp1, source, spec }, resolveInput);
+          if (probeInput.kind === 'inline') {
+            return withTempRp1File(probeInput.text, tempRp1 => runWorkflow('expression-probe', tempRp1, { expressions, cwd, projectDir }));
           }
-          const probeSource = source !== undefined ? resolveInput(source) : (spec !== undefined ? resolveInput(spec) : null);
-          return runWorkflow('expression-probe', probeSource, { expressions, cwd, projectDir });
+          return runWorkflow('expression-probe', probeInput.input, { expressions, cwd, projectDir });
         }
         if (effectiveMode === 'image') {
           if (exemptReviewed) {
@@ -826,9 +835,9 @@ export function authoringTools({ generate, sync, listTools }) {
         if (rp1 !== undefined && (source !== undefined || spec !== undefined)) {
           throw new Error('diagnose_prototype 中 rp1 与 source/spec 不能同时提供。');
         }
-        const inlineRp1 = rp1 ?? (isInlineRp1Text(source) ? source : (isInlineRp1Text(spec) ? spec : null));
-        if (inlineRp1 !== null) {
-          return withTempRp1File(inlineRp1, tempRp1 => {
+        const resolvedRp1 = resolveRp1WorkflowInput({ rp1, source, spec }, resolveInput);
+        if (resolvedRp1.kind === 'inline') {
+          return withTempRp1File(resolvedRp1.text, tempRp1 => {
             if (effectiveMode === 'binding') {
               if (!target) throw new Error('diagnose_prototype(mode="binding") 需要提供 target（如 page/widget）。');
               return runWorkflow('binding', tempRp1, { target, cwd, projectDir });
@@ -836,7 +845,7 @@ export function authoringTools({ generate, sync, listTools }) {
             return runWorkflow('diagnose', tempRp1, { limit, cwd, projectDir });
           });
         }
-        const rpSource = resolveInput(source ?? spec);
+        const rpSource = resolvedRp1.input;
         if (rpSource === undefined) throw new Error('diagnose_prototype 需要提供 rp1、source（RP/1）或 spec（图片分层规格）。');
         if (effectiveMode === 'binding') {
           if (!target) throw new Error('diagnose_prototype(mode="binding") 需要提供 target（如 page/widget）。');

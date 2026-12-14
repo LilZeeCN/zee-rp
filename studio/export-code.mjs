@@ -227,7 +227,34 @@ export function analyzeDocumentInteractionsAndLayout(doc) {
   };
 }
 
-function serializePageNode(n, assetRewriteMap, nodeUnsupportedMap, nodeSupportedMap) {
+function ensureNodeInteractionSupport(n, nodeUnsupportedMap, nodeSupportedMap, layoutAnalysis) {
+  if (!n?.on || typeof n.on !== 'object') return;
+  if (nodeSupportedMap.has(n.scopedId) || nodeUnsupportedMap.has(n.scopedId)) return;
+  for (const [event, spec] of Object.entries(n.on)) {
+    if (spec === undefined || spec === null) continue;
+    const context = { pageId: n.pageId, nodeId: n.id, scopedId: n.scopedId, event };
+    if (!SUPPORTED_EVENTS.has(event)) {
+      const entry = { ...context, actionType: event, reason: `代码出口首版不支持事件触发器 "${event}"（仅支持 click / input / change）` };
+      layoutAnalysis.unsupported.push(entry);
+      if (!nodeUnsupportedMap.has(n.scopedId)) nodeUnsupportedMap.set(n.scopedId, []);
+      nodeUnsupportedMap.get(n.scopedId).push(entry);
+      continue;
+    }
+    const beforeSup = layoutAnalysis.supported.length;
+    const beforeUnsup = layoutAnalysis.unsupported.length;
+    inspectActionSpec(spec, layoutAnalysis.supported, layoutAnalysis.unsupported, context);
+    if (layoutAnalysis.supported.length > beforeSup) {
+      nodeSupportedMap.set(n.scopedId, (nodeSupportedMap.get(n.scopedId) || 0) + (layoutAnalysis.supported.length - beforeSup));
+    }
+    if (layoutAnalysis.unsupported.length > beforeUnsup) {
+      if (!nodeUnsupportedMap.has(n.scopedId)) nodeUnsupportedMap.set(n.scopedId, []);
+      nodeUnsupportedMap.get(n.scopedId).push(...layoutAnalysis.unsupported.slice(beforeUnsup));
+    }
+  }
+}
+
+function serializePageNode(n, assetRewriteMap, nodeUnsupportedMap, nodeSupportedMap, layoutAnalysis) {
+  ensureNodeInteractionSupport(n, nodeUnsupportedMap, nodeSupportedMap, layoutAnalysis);
   const rewrittenSrc = n.src && assetRewriteMap.has(n.src) ? assetRewriteMap.get(n.src) : (n.src || null);
   const unsupEntries = nodeUnsupportedMap.get(n.scopedId) || [];
   const supCount = nodeSupportedMap.get(n.scopedId) || 0;
@@ -264,9 +291,9 @@ function serializePageNode(n, assetRewriteMap, nodeUnsupportedMap, nodeSupported
     h: n.h,
     relX: n.relX ?? 0,
     relY: n.relY ?? 0,
-    text: n.text ?? '',
+    text: typeof n.text === 'string' ? n.text : '',
     ...(!n.truncated && n.spans?.length ? { spans: n.spans.map(span => ({ text: span.text, css: textSpanCss(span, n.fontStackCss) })) } : {}),
-    rawText: n.rawText ?? n.text ?? '',
+    rawText: n.rawText ?? (typeof n.text === 'string' ? n.text : ''),
     ...(n.when !== undefined ? { when: n.when } : {}),
     ...(n.logicalAlias ? { logicalAlias: n.logicalAlias } : {}),
     placeholder: n.placeholder || '',
@@ -2599,12 +2626,14 @@ export async function exportStudioDocumentToCode(
     const sourcePage = doc.pages.find(page => page.id === pg.id);
     const enrichNode = n => {
       const ownVisible = rawVisMap.has(n.scopedId) ? rawVisMap.get(n.scopedId) : Boolean(n.visible);
-      const rawText = rawVisMap.get(`rawText:${n.scopedId}`) || n.text || '';
+      const rawKey = `rawText:${n.scopedId}`;
+      const rawText = rawVisMap.has(rawKey) ? rawVisMap.get(rawKey) : (n.rawText ?? (typeof n.text === 'string' ? n.text : ''));
       return serializePageNode(
         { ...n, ownVisible, rawText, when: rawVisMap.get(`when:${n.scopedId}`), sourceSizing: rawVisMap.get(`sizing:${n.scopedId}`) },
         assetRewriteMap,
         layoutAnalysis.nodeUnsupportedMap,
-        layoutAnalysis.nodeSupportedMap
+        layoutAnalysis.nodeSupportedMap,
+        layoutAnalysis
       );
     };
 

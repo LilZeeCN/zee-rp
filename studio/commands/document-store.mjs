@@ -13,7 +13,7 @@ import { diffDocuments } from '../document-diff.mjs';
 import { computeCommandImpactAndDiff } from '../impact-diff.mjs';
 import { finalizeDesignDecisions } from '../design-decisions.mjs';
 import { SAFE_NODE_CACHE_COMMANDS, INTERACTION_MUTATING_COMMANDS, NON_STRUCTURAL_COMMANDS } from './taxonomy.mjs';
-import { cmdError, defineRecordEntry, stackUnplacedChildDiagnostics, validateInteractionAssignments } from './helpers.mjs';
+import { cmdError, defineRecordEntry, stackUnplacedChildDiagnostics, validateInteractionAssignments, validateInteractionScopes } from './helpers.mjs';
 import { applySingleCommand } from './apply.mjs';
 
 function boardOverflowDiagnostics(resolvedScene, affectedPageIds = null) {
@@ -181,6 +181,7 @@ export function applyCommandBatch(workingDoc, commands, { pageId = null, project
     }
   }
   for (const {spec, cmdIdx, nodeId} of interactionValidationQueue) validateInteractionAssignments(spec, workingDoc, cmdIdx, nodeId);
+  validateInteractionScopes(workingDoc, Math.max(0, commands.length - 1));
   if (needsInteractionNormalize) {
     for (const page of workingDoc.pages || []) normalizeNodeInteractions(page.root);
     for (const component of Object.values(workingDoc.components || {})) normalizeNodeInteractions(component.root);

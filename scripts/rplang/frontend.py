@@ -3840,6 +3840,14 @@ class Frontend:
         ]
 
     def action(self, action, scope, path):
+        # Studio 的紧凑写法 set-var(name=...) 与完整 RP/1 的
+        # set-variable(variable=...) 指向同一语义，入口处归一化。
+        if isinstance(action, dict) and action.get("type") == "set-var":
+            action = copy.deepcopy(action)
+            action["type"] = "set-variable"
+            if "variable" not in action and "name" in action:
+                action["variable"] = action.pop("name")
+            action.pop("name", None)
         if isinstance(action, dict):
             if "type" not in action or action.get("type") in ("goto", "navigate") or (
                 action.get("type") == "link" and "target" in action and "page" not in action

@@ -377,7 +377,13 @@ export async function _captureScreenshot(server, {
 
       // Device viewport changes and SSE renders commit asynchronously in Chromium.
       // Wait for compositor frames even when the document revision did not change.
-      await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      // Font/image readiness and two compositor frames must complete before
+      // measuring the clip; large boards on a cold managed renderer otherwise
+      // can be captured before lower tiles enter the compositor.
+      await page.evaluate(`(async () => {
+        if (document.fonts && document.fonts.ready) await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 16))));
+      })()`);
       const renderCheck = await page.evaluate(`(() => {
         const boardWrap = document.querySelector('.artboard-wrapper[data-artboard-id=${JSON.stringify(targetPageId)}]');
         const targetEl = (() => {
@@ -421,19 +427,39 @@ export async function _captureScreenshot(server, {
       // capture page hides them; document geometry and the human UI stay intact.
       await page.evaluate("document.body.classList.add('studio-capture')");
       let buf;
+      let captureStability = { attempts: 0, stable: false };
       try {
-        buf = await page.screenshot({
-          captureBeyondViewport: true,
-          clip: {
-            x: renderCheck.rect.x,
-            y: renderCheck.rect.y,
-            w: Math.max(10, renderCheck.rect.w),
-            h: Math.max(10, renderCheck.rect.h),
+        const clip = {
+          x: renderCheck.rect.x,
+          y: renderCheck.rect.y,
+          w: Math.max(10, renderCheck.rect.w),
+          h: Math.max(10, renderCheck.rect.h),
+          scale: 1,
+        };
+        // Warm the tile raster once on cold/large captures; discard this frame.
+        // A frame immediately after render confirmation can otherwise return
+        // a partially painted board on macOS headless Chromium.
+        if (!nodeId) {
+          await page.screenshot({ captureBeyondViewport: true, clip });
+          await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        }
+        const maxAttempts = 4;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const candidate = await page.screenshot({
+            captureBeyondViewport: true,
             // DPR already supplies the 2x pixels. Multiplying clip scale as well
             // produced 4x images (with incorrect metadata) and huge effect surfaces.
-            scale: 1,
-          },
-        });
+            clip,
+          });
+          captureStability.attempts = attempt;
+          if (buf && candidate.equals(buf)) {
+            captureStability.stable = true;
+            buf = candidate;
+            break;
+          }
+          buf = candidate;
+          await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        }
       } finally {
         await page.evaluate("document.body.classList.remove('studio-capture')");
       }
@@ -459,6 +485,7 @@ export async function _captureScreenshot(server, {
         width: renderCheck.rect.w * dpr,
         height: renderCheck.rect.h * dpr,
         sha256: imageSha,
+        captureStability,
         outPath: savedPath,
         base64: outPath ? undefined : buf.toString('base64'),
         ...(includeImage ? { mcpImages: [{ mimeType: 'image/png', data: buf.toString('base64') }], base64: undefined } : {}),

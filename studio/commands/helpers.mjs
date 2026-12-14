@@ -93,6 +93,54 @@ export function validateInteractionAssignments(spec, doc, cmdIdx, nodeId) {
         }
 }
 
+// Studio 运行态可以记住切页后的变量，但原生 Axure 控件动作只能作用于
+// 当前加载页。命令入口提前拒绝原生编译必然失败的跨页动作，避免“Studio
+// 接受、原生导出才报错”。普通文字元件的跨页 set-text 有导出桥接，保留。
+export function validateInteractionScopes(doc, cmdIdx = 0) {
+  const nodes = new Map();
+  const walk = (node, pageId, scope, inRow = false) => {
+    if (!node || typeof node !== 'object') return;
+    const scopedId = `${scope}/${node.id}`;
+    nodes.set(scopedId, { node, pageId, inRow });
+    for (const child of node.children || []) walk(child, pageId, scope, inRow);
+    for (const state of node.states || []) if (state?.root) walk(state.root, pageId, `${scopedId}/${state.id}`, inRow);
+    if (node.template) walk(node.template, pageId, `${scopedId}/item`, true);
+  };
+  for (const page of doc.pages || []) if (page?.root) walk(page.root, page.id, page.id);
+  const resolve = (target, owner) => {
+    if (typeof target !== 'string') return null;
+    return nodes.get(target) || nodes.get(`${owner.scope}/${target}`) || null;
+  };
+  const visit = (spec, owner) => {
+    if (Array.isArray(spec)) { for (const item of spec) visit(item, owner); return; }
+    if (!spec || typeof spec !== 'object') return;
+    for (const key of ['actions', 'then', 'else', 'cases']) if (spec[key]) visit(spec[key], owner);
+    if (!spec.type || spec.target === undefined) return;
+    const entry = resolve(spec.target, owner);
+    if (!entry || entry.pageId === owner.pageId) return;
+    const textTarget = ['label', 'paragraph', 'button', 'badge'].includes(entry.node.type) && !entry.inRow;
+    if (spec.type === 'set-text' && textTarget) return;
+    throw cmdError(
+      'E_ACTION_SCOPE',
+      `动作 ${spec.type} 的目标 "${spec.target}" 位于页面 ${entry.pageId}；控件动作必须指向当前页，跨页请改为页面跳转/变量，普通文字跨页更新请使用 set-text`,
+      { commandIndex: cmdIdx, nodeId: owner.nodeId, field: 'target', extra: { targetPageId: entry.pageId, ownerPageId: owner.pageId, actionType: spec.type } },
+    );
+  };
+  const walkOwners = (node, pageId, scope, inRow = false) => {
+    if (!node || typeof node !== 'object') return;
+    for (const eventSpec of Object.values(node.on || {})) visit(eventSpec, { pageId, scope, nodeId: node.id });
+    for (const child of node.children || []) walkOwners(child, pageId, scope, inRow);
+    for (const state of node.states || []) if (state?.root) walkOwners(state.root, pageId, `${scope}/${node.id}/${state.id}`, inRow);
+    if (node.template) walkOwners(node.template, pageId, `${scope}/${node.id}/item`, true);
+  };
+  for (const page of doc.pages || []) {
+    if (page?.root) walkOwners(page.root, page.id, page.id);
+    for (const interaction of page.interactions || []) {
+      for (const event of interaction.events || []) visit(event, { pageId: page.id, scope: page.id, nodeId: page.id });
+    }
+  }
+}
+
 export function validatePropertiesObject(props, nodeId, cmdIdx, {creation=false,historical=false}={}) {
   if (!props || typeof props !== 'object' || Array.isArray(props)) {
     throw cmdError('E_INVALID_PROPERTIES', `命令 #${cmdIdx} properties 必须是非空对象`, { commandIndex: cmdIdx, nodeId, field: 'properties' });

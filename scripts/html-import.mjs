@@ -198,10 +198,16 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       if (sides.length === 4 && sides.every(s => Math.abs(s[1] - sides[0][1]) < 0.6 && s[2] === sides[0][2])) {
         return { stroke: sides[0][2], strokeWidth: Math.max(1, Math.round(sides[0][1])) };
       }
+      // RP/1's compiler consumes per-side booleans (or a numeric mask);
+      // emitting a human-readable "bottom left" string here made the imported
+      // .rp1 fail later in layout with int("bottom"). Normalize at the source.
       return {
         stroke: sides[0][2],
         strokeWidth: Math.max(1, Math.round(sides[0][1])),
-        borderSides: sides.map(s => s[0]).join(' '),
+        borderTop: sides.some(s => s[0] === 'top'),
+        borderRight: sides.some(s => s[0] === 'right'),
+        borderBottom: sides.some(s => s[0] === 'bottom'),
+        borderLeft: sides.some(s => s[0] === 'left'),
       };
     };
 
@@ -500,6 +506,7 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
     && !cur.fill
     && !cur.stroke
     && !cur.borderSides
+    && !cur.borderTop && !cur.borderRight && !cur.borderBottom && !cur.borderLeft
     && !cur.shadow
     && cur.radius === undefined
     && cur.opacity === undefined
@@ -543,6 +550,10 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
   if (cur.stroke) out.stroke = cur.stroke;
   if (cur.strokeWidth) out.strokeWidth = cur.strokeWidth;
   if (cur.borderSides) out.borderSides = cur.borderSides;
+  if (cur.borderTop) out.borderTop = true;
+  if (cur.borderRight) out.borderRight = true;
+  if (cur.borderBottom) out.borderBottom = true;
+  if (cur.borderLeft) out.borderLeft = true;
   if (cur.shadow) out.shadow = cur.shadow;
   if (cur.opacity !== undefined) out.opacity = cur.opacity;
 

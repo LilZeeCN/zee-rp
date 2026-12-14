@@ -28,6 +28,7 @@ import { prepareMedia } from './media.mjs';
 import { reviewDesign } from './design-review.mjs';
 import { StudioVersions } from './versions.mjs';
 import { StudioOperations } from './operations.mjs';
+import { unknownVersionActionKeys } from './history-contract.mjs';
 import {errorDiagnostic} from './diagnostics.mjs';
 import {
   SCENARIO_TEMPLATES_12,
@@ -831,7 +832,7 @@ export class StudioServer {
 
   async routePostVersions(req, res, { parsedUrl, pathname }) {
         const body=await readJsonBody(req);
-        const unknown=Object.keys(body).filter(key=>!['action','name','versionId','baseRevision','previewHash','idempotencyKey','projectDir','url','port','simulateCrashStage'].includes(key));
+        const unknown=unknownVersionActionKeys(body);
         if(unknown.length) throw Object.assign(new Error(`版本操作不接受字段 ${unknown.join(', ')}`),{code:'E_VERSION_INPUT'});
         if(body.action==='list' || body.action===undefined)return sendJson(res,200,{ok:true,versions:this.versions.list(),revision:this.store.appliedRevision});
         if(body.action==='create')return sendJson(res,200,this.versions.create(this.store,body));
