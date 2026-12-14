@@ -73,6 +73,7 @@ jobs:
       - run: npm run test:downgrade-rp
       - run: npm run test:build-library
       - run: npm run test:mcp-budget
+      - run: npm run test:derived
       - run: npm run test:composition
       - run: npm run test:design-foundation
       - run: npm run test:flagship-director

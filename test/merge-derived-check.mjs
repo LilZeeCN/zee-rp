@@ -1,40 +1,29 @@
-// The post-merge step must amend exactly the commits git just created by merging: never a
-// fast-forwarded upstream commit, never an ordinary commit.
+// 派生清单的合并后补全只能改写 git 刚刚生成的合并提交：普通提交和快进来的上游提交都不行。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { isMergeCommit } from '../scripts/merge-derived.mjs';
 
-const source = readFileSync(new URL('../scripts/merge-derived.mjs', import.meta.url), 'utf8');
-const parentsOf = commit => spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { encoding: 'utf8' }).stdout.trim().split(' ');
+const fieldsOf = cwd => spawnSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { cwd, encoding: 'utf8' }).stdout.trim().split(' ');
 
-function repository() {
-  const dir = mkdtempSync(join(tmpdir(), 'zee-merge-probe-'));
-  const git = args => spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
-  for (const [key, value] of [['user.email', 'probe@test'], ['user.name', 'probe'], ['commit.gpgsign', 'false']]) git(['config', key, value]);
+test('only a merge commit is amended', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'zee-merge-probe-'));
+  const git = args => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } }); assert.equal(r.status, 0, r.stderr); };
+  for (const [key, value] of [['user.email', 'probe@test'], ['user.name', 'probe'], ['commit.gpgsign', 'false'], ['init.defaultBranch', 'main']]) git(['config', key, value]);
   git(['init', '-q']);
-  writeFileSync(join(dir, 'a'), 'a'); git(['add', 'a']); git(['commit', '-q', '-m', 'base']);
-  return { dir, git, head: () => git(['rev-parse', 'HEAD']).stdout.trim() };
-}
-
-test('a merge commit has three rev-list fields and an ordinary commit two', () => {
-  const r = repository();
-  const base = r.head();
-  r.git(['checkout', '-q', '-b', 'side']);
-  writeFileSync(join(r.dir, 'b'), 'b'); r.git(['add', 'b']); r.git(['commit', '-q', '-m', 'side']);
-  r.git(['checkout', '-q', 'master']); r.git(['checkout', '-q', '-b', 'other', base]);
-  writeFileSync(join(r.dir, 'c'), 'c'); r.git(['add', 'c']); r.git(['commit', '-q', '-m', 'other']);
-  assert.equal(parentsOf(r.head()).length, 2);
-  r.git(['merge', '-q', '--no-edit', 'side']);
-  assert.equal(parentsOf(r.head()).length, 3);
-  // A fast-forward leaves the upstream commit as HEAD with a single parent.
-  r.git(['checkout', '-q', 'master']); r.git(['merge', '-q', '--ff-only', 'side']);
-  assert.equal(parentsOf(r.head()).length, 2);
-});
-
-test('the finish step treats only three fields as a merge commit', () => {
-  assert.match(source, /head\.length !== 3/);
-  assert.doesNotMatch(source, /head\.length !== 2|head\.length === 2/);
+  writeFileSync(join(cwd, 'a'), 'a'); git(['add', 'a']); git(['commit', '-q', '-m', 'base']);
+  const base = fieldsOf(cwd);
+  git(['checkout', '-q', '-b', 'side']);
+  writeFileSync(join(cwd, 'b'), 'b'); git(['add', 'b']); git(['commit', '-q', '-m', 'side']);
+  git(['checkout', '-q', 'main']); git(['checkout', '-q', '-b', 'other', 'HEAD']);
+  writeFileSync(join(cwd, 'c'), 'c'); git(['add', 'c']); git(['commit', '-q', '-m', 'other']);
+  assert.equal(isMergeCommit(fieldsOf(cwd)), false, 'an ordinary commit must never be amended');
+  git(['merge', '-q', '--no-edit', 'side']);
+  assert.equal(isMergeCommit(fieldsOf(cwd)), true, 'the merge commit git just created is the one to amend');
+  git(['checkout', '-q', 'main']); git(['merge', '-q', '--ff-only', 'side']);
+  assert.equal(isMergeCommit(fieldsOf(cwd)), false, 'a fast-forward leaves an upstream commit at HEAD');
+  assert.deepEqual(fieldsOf(cwd).slice(1), base.slice(0, 1), 'and that upstream commit keeps its parent');
 });
