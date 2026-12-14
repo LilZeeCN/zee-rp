@@ -3947,7 +3947,7 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。brief 取任务决策表，design 校验任务决策，再配 spec 或 director 生成 RP9。',
+    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。',
     inputSchema: { type: 'object', properties: {
       brief: { type: 'string' },
       design: { type: 'object' },
