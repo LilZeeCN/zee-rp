@@ -106,7 +106,11 @@ do {
     func documentWindows(_ app: NSRunningApplication) -> [String] {
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         let axTitles = ((axAttr(axApp, kAXWindowsAttribute as String) as? [AXUIElement]) ?? []).map { axTitle($0) }
-        let all = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+        // `.optionAll` retains hidden ghost windows after Axure closes a document,
+        // so a successful close would never be observable and later jobs would
+        // misread the ghost as an already-open owner. Opening via LaunchServices
+        // brings the target to the current Space, so on-screen + AX is authoritative.
+        let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
         let cgTitles = all.compactMap { item -> String? in
             let bounds = item[kCGWindowBounds as String] as? [String: Any] ?? [:]
             let candidate = (item[kCGWindowOwnerPID as String] as? Int) == Int(app.processIdentifier)
@@ -189,27 +193,45 @@ do {
         return CFEqual(window, focused)
     }
 
+    func bringAppForward(_ app: NSRunningApplication) {
+        _ = tryScript("tell application id \"\(bundleId)\" to activate")
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        app.activate(options: [.activateAllWindows])
+    }
+
     func raiseWindow(_ app: NSRunningApplication, _ window: AXUIElement) {
         if windowIsFocused(app, window) { return }
-        app.activate(options: [.activateAllWindows])
+        bringAppForward(app)
         _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        _ = AXUIElementSetAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, window)
     }
 
     func pressFocusedFileMenu(_ app: NSRunningApplication, _ window: AXUIElement, _ chinese: String, _ english: String) -> Bool {
         let windowTitle = axTitle(window)
-        guard !windowTitle.isEmpty, windowIsFocused(app, window) else { return false }
-        return tryScript("""
+        guard !windowTitle.isEmpty else { return false }
+        raiseWindow(app, window)
+        Thread.sleep(forTimeInterval: 0.15)
+        // Swift 已用 AXDocument + 焦点确认归属；Axure 的 Mono 窗口在
+        // System Events 里重查 AXFocusedWindow 标题并不可靠，直接点当前应用菜单。
+        _ = tryScript("""
         tell application "System Events" to tell process "\(procName)"
-          if name of value of attribute "AXFocusedWindow" is not \(literal(windowTitle)) then return false
           if exists menu bar item "文件" of menu bar 1 then
             click menu item \(literal(chinese)) of menu "文件" of menu bar item "文件" of menu bar 1
-          else
+          else if exists menu bar item "File" of menu bar 1 then
             click menu item \(literal(english)) of menu "File" of menu bar item "File" of menu bar 1
+          else
+            return false
           end if
-          return true
         end tell
-        """)?.booleanValue == true
+        """, timeout: 10)
+        return windowIsFocused(app, window) || tryScript("""
+        tell application "System Events" to tell process "\(procName)"
+          return exists menu bar item "File" of menu bar 1
+        end tell
+        """) != nil
     }
 
     func axMenuItem(_ app: NSRunningApplication, _ menuNames: [String], _ itemNames: [String]) -> AXUIElement? {
@@ -227,33 +249,67 @@ do {
     /// 并排打开两个作业时，另一个既不在 AXWindows 里也不在 System Events 的窗口列表里。
     /// 用 LaunchServices 再投递一次同一路径：宿主会把已有窗口抬起来，而不是开第二份。
     func raiseDocument(_ app: NSRunningApplication, _ path: String, _ docTitle: String) -> Bool {
-        // 仅在窗口服务器已看到这份文档、AX 尚未暴露它时重新投递路径。
-        guard path.hasPrefix("/"), documentWindows(app).contains(docTitle),
-              !axWindowList(app).contains(where: { documentKey(axTitle($0)) == docTitle }) else { return false }
+        // 多窗口分散在不同 Space 时，AXWindows 只暴露前台 Space 的窗口。
+        // 先真正激活应用并投递目标路径，再按 AXDocument 路径重新确认归属，
+        // 不能因为列表里已存在另一份“未命名”文档就提前放弃。
+        if ownedWindow(app, path: path, title: docTitle) != nil { return true }
+        guard path.hasPrefix("/") else { return false }
+        // LaunchServices 的 open 本身会把既有文档窗口带到前台；其后不要再
+        // 调用 activate(first-window)，否则 Mono 宿主会把焦点切回 Untitled。
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         proc.arguments = ["-b", bundleId, path]
-        guard (try? proc.run()) != nil else { return false }
-        proc.waitUntilExit()
-        return proc.terminationStatus == 0 && pollUntil(5) { ownedWindow(app, path: path, title: docTitle) != nil }
+        if (try? proc.run()) != nil {
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 {
+                if pollUntil(8, { ownedWindow(app, path: path, title: docTitle) != nil }) { return true }
+            }
+        }
+        // 某些已在前台运行的 Mono 宿主会忽略重复 open 路径；Apple event
+        // 会唤回既有窗口，而不是创建第二份。
+        _ = tryScript("tell application id \"\(bundleId)\" to open POSIX file \(literal(path))", timeout: 8)
+        return pollUntil(8) { ownedWindow(app, path: path, title: docTitle) != nil }
     }
 
     /// 关闭后同时检查 AX 和窗口服务器，只有目标标题消失才返回成功。
     func closeDocument(_ app: NSRunningApplication, _ path: String, _ docTitle: String) -> Bool {
         if ownedWindow(app, path: path, title: docTitle) == nil {
-            _ = raiseDocument(app, path, docTitle)
+            guard raiseDocument(app, path, docTitle) else {
+                FileHandle.standardError.write(Data("AXURE_GUI_CLOSE_FAIL phase=raise windows=\(documentWindows(app).joined(separator: " | "))\n".utf8))
+                return false
+            }
         }
-        guard let window = ownedWindow(app, path: path, title: docTitle) else { return false }
+        guard var window = ownedWindow(app, path: path, title: docTitle) else {
+            FileHandle.standardError.write(Data("AXURE_GUI_CLOSE_FAIL phase=owned\n".utf8))
+            return false
+        }
         if versionArg == "9" {
             raiseWindow(app, window)
-            guard pollUntil(3, { windowIsFocused(app, window) }) else { return false }
+            if !pollUntil(5, { windowIsFocused(app, window) }) {
+                guard raiseDocument(app, path, docTitle),
+                      let refreshed = ownedWindow(app, path: path, title: docTitle) else { return false }
+                window = refreshed
+                raiseWindow(app, window)
+            }
+            guard pollUntil(5, { windowIsFocused(app, window) }) else {
+                FileHandle.standardError.write(Data("AXURE_GUI_CLOSE_FAIL phase=focus\n".utf8))
+                return false
+            }
             if let item = axMenuItem(app, ["文件", "File"], ["关闭", "Close"]),
                (axAttr(item, kAXEnabledAttribute as String) as? Bool) != false,
                windowIsFocused(app, window),
                AXUIElementPerformAction(item, kAXPressAction as CFString) == .success,
-               pollUntil(2, { !documentWindows(app).contains(docTitle) }) { return true }
-            guard pressFocusedFileMenu(app, window, "关闭", "Close") else { return false }
-            return pollUntil(8) { !documentWindows(app).contains(docTitle) }
+               pollUntil(5, { !documentWindows(app).contains(docTitle) }) { return true }
+            guard pressFocusedFileMenu(app, window, "关闭", "Close") else {
+                FileHandle.standardError.write(Data("AXURE_GUI_CLOSE_FAIL phase=file-menu\n".utf8))
+                return false
+            }
+            if pollUntil(8, { !documentWindows(app).contains(docTitle) }) { return true }
+            // 保存成功后，窗口按钮是次优但可靠的关闭路径；只对已确认归属
+            // 且已聚焦的目标窗口执行，避免误关其它文档。
+            if pressCloseButton(window) && pollUntil(8, { !documentWindows(app).contains(docTitle) }) { return true }
+            FileHandle.standardError.write(Data("AXURE_GUI_CLOSE_FAIL phase=post-menu windows=\(documentWindows(app).joined(separator: " | "))\n".utf8))
+            return false
         }
         if pressCloseButton(window), pollUntil(2, { !documentWindows(app).contains(docTitle) }) { return true }
         if ownedWindow(app, path: path, title: docTitle) == nil {

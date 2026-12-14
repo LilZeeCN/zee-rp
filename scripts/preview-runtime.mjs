@@ -14,6 +14,8 @@ import { pythonInvocation } from './python.mjs';
 import { findChromeExecutable, launchChrome } from '../studio/cdp.mjs';
 import { decodePng, encodeRgbaPng } from '../studio/png-decode.mjs';
 import { readComputedWidgetStyle } from '../studio/prototype-runtime.mjs';
+import { previewCandidateNames, resolvePreviewSymbol, selectVerifyEngine } from './preview-contract.mjs';
+export { resolvePreviewSymbol, selectVerifyEngine } from './preview-contract.mjs';
 
 import { bindNativeSymbols, officialIdOf, readNativeWidgetMap } from './native-widget-identity.mjs';
 import { decodeAxureData, scanOfficialInteractions, officialWidgetMapFile } from './official-interactions.mjs';
@@ -452,30 +454,6 @@ async function captureStableAxureInitial(observe, capture, timeoutMs) {
   });
 }
 
-export function resolvePreviewSymbol(map, target, { activePageName, activePageId } = {}) {
-  let found = (map.symbols ?? []).filter(s =>
-    [s.id, s.logicalId, s.name, s.display, s.label, s.pointer, ...(Array.isArray(s.aliases) ? s.aliases : [])]
-      .filter(Boolean)
-      .includes(target)
-    || (typeof s.id === 'string' && s.id.endsWith('/' + target))
-  );
-  if (found.length > 1 && !target.includes('/') && (activePageId || activePageName)) {
-    const local = found.filter(symbol => {
-      const pageId = symbol.pageId ?? symbol.id?.split('/')[0];
-      const pageName = symbol.pageName ?? symbol.page;
-      return activePageId ? pageId === activePageId : pageName === activePageName || (map.pages || []).some(p => p.id === pageId && p.name === activePageName);
-    });
-    if (local.length) found = local;
-  }
-  if (found.length !== 1) {
-    const msg = found.length > 1
-      ? `当前页目标「${target}」重名或存在多个匹配项（${found.map(s => s.id).join('、')}）。请用页面ID/元件ID（如 home/save_btn）或候选项定位。`
-      : `当前页未找到唯一目标「${target}」。请用页面ID/元件ID（如 home/save_btn）或候选项定位。外部 HTML 可使用 Axure 元件名（DOM 中的 data-label）。`;
-    throw Object.assign(new Error(msg), { code: 'E_PREVIEW_TARGET', candidates: found.map(s => s.id) });
-  }
-  return found[0];
-}
-
 export function clickObservedAxure({ url, id }) {
   const windows = [window];
   for (let i = 0; i < windows.length && i < 20; i++) {
@@ -871,9 +849,7 @@ function findWidgetMatch(observation, symbol, target, { allowHidden = false, row
   };
   const candidates = symbol?.officialId && observation.engine !== 'studio-html'
     ? pool.filter(w => w.officialId === symbol.officialId)
-    : symbol
-    ? lookupByName([symbol.name, symbol.display, symbol.label, symbol.id, symbol.logicalId, ...(Array.isArray(symbol.aliases) ? symbol.aliases : [])])
-    : lookupByName([target]);
+    : lookupByName(previewCandidateNames(symbol, target));
   if (candidates.some(w => w.rowKey !== undefined)) {
     const rows = candidates.filter(w => w.rowVisible !== false);
     rows.sort((a, b) => observation.engine === 'studio-html'
@@ -1098,7 +1074,7 @@ function defaultProofDirectory(owner, workDir) {
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
   // In-process only: the comparison CLI may retain a finished browser for human review.
   const retainPreview = typeof input.retainPreview === 'function' ? input.retainPreview : null;
-  const engine = input.fast ? 'studio-html' : input.engine ?? 'auto';
+  const engine = selectVerifyEngine(input);
   if (!['auto', 'official', 'studio-html'].includes(engine)) {
     throw Object.assign(new Error(`未知 verify 引擎 "${engine}"，可选 auto / official / studio-html`), { code: 'E_VERIFY_INPUT' });
   }

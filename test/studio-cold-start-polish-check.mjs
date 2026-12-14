@@ -34,7 +34,7 @@ test('合约发现与端口 Schema：port:0 校验、节点语法别名与批量
   assert.equal(textareaDesc.ok, true);
   assert.equal(textareaDesc.type, 'input');
   assert.equal(textareaDesc.aliasOf, 'input');
-  assert.match(textareaDesc.note, /TextBox/);
+  assert.match(textareaDesc.note, /TextArea/);
 
   const batchDesc = await studioHandlers.studio_describe({
     topic: 'node',
@@ -171,11 +171,12 @@ column #summary_body [fillxhug] gap=12
     );
     assert.deepEqual(nonEmptyStateBlocking, [], `内置宏默认参数不应产生对比度/热区/越界阻塞: ${JSON.stringify(nonEmptyStateBlocking)}`);
 
-    // P1 #5: 非激活面板状态 (:state prefs) 内的 textarea (input.multiline) 在 review.nativeReadiness 中提前检出
-    assert.equal(review.nativeReadiness.fullyNativeEditable, false);
-    assert.ok(
+    // 非激活面板状态内的 textarea 现在直接导出为原生可编辑 TextArea。
+    assert.equal(review.nativeReadiness.fullyNativeEditable, true, JSON.stringify(review.nativeReadiness));
+    assert.equal(
       review.nativeReadiness.nonNativeItems.some(item => item.nodeId === 'txt_intent' && item.feature === 'input.multiline'),
-      `nativeReadiness 应提前扫描非激活状态内的 txt_intent: ${JSON.stringify(review.nativeReadiness)}`
+      false,
+      `原生 TextArea 不应再出现在非原生清单: ${JSON.stringify(review.nativeReadiness)}`
     );
 
     // P1 #3: studio_design(fix_plan) 在含 stat-row 虚拟子节点的页面上试跑成功，不报 E_NODE_NOT_FOUND

@@ -7,6 +7,7 @@ import { INSTANCE_REGISTRY_PATH } from './instance-registry-path.mjs';
 import { studioSourceFingerprint } from './source-fingerprint.mjs';
 import { describeAuthoring, AUTHORING_ENTRY } from './authoring-help.mjs';
 import { StudioOperations } from './operations.mjs';
+import { pickVersionActionInput } from './history-contract.mjs';
 
 /** projectDir(绝对路径) -> { kind: 'local', studio } | { kind: 'remote', url } */
 const inProcessServers = new Map();
@@ -777,7 +778,9 @@ export const studioHandlers = {
       return projectPayload(body, { verbose: args.verbose, includeDoc: args.includeDoc, includeScene: args.includeScene, maxBytes: args.maxBytes });
     }
     if (['list', 'create', 'preview', 'restore'].includes(action)) {
-      const body = await callServerJson(await resolveServerUrl(args), '/api/versions', 'POST', { ...args, action }, { readOnly: !action || ['list', 'preview'].includes(action) });
+      // MCP 的通用投影参数不属于 /api/versions 契约；只转发版本接口字段。
+      const versionArgs = pickVersionActionInput({ ...args, action });
+      const body = await callServerJson(await resolveServerUrl(args), '/api/versions', 'POST', versionArgs, { readOnly: !action || ['list', 'preview'].includes(action) });
       if (body.diff) {
         const summary = value => { const raw = typeof value === 'string' ? value : JSON.stringify(value); return raw === undefined ? null : { preview: raw.slice(0, 160), length: raw.length, truncated: raw.length > 160 }; };
         const changes = body.diff.changes.slice(0, 12).map(({ before, after, ...change }) => ({ ...change, beforeSummary: summary(before), afterSummary: summary(after) }));
