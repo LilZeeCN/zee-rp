@@ -923,11 +923,10 @@ export function classifyNodeCompatibility(node, pageId, entries) {
     });
   }
   if (node.type === 'input' && node.rotation) entries.push({ ...baseInfo, classification: 'native-init-action', feature: 'input.rotation', browserPreserved: true, nativePreviewPreserved: true, reason: 'RP9 TextBox 静态旋转不参与预览；导出保留角度，并生成原生 OnLoad 绝对旋转动作，输入框仍可编辑', strategy: 'native-widget-onload-rotate', editorStaticRotationSupported: false });
-  if (node.type === 'input' && node.multiline && Number.isInteger(node.maxLength)) entries.push({
-    ...baseInfo, classification:'unsupported', feature:'input.multiline', browserPreserved:true,
-    reason:'原生多行 TextArea 的当前编译契约不支持 maxLength；不能同时保留两项',
-    fallback:'普通 Studio 导出维持原生单行 TextBox；要求多行时请移除长度限制并重新检查，不静默降级严格交付',
-  });
+  if (node.type === 'input' && node.multiline && Number.isInteger(node.maxLength) && node.maxLength >= 0) {
+    entries.push({ ...baseInfo, classification: 'unsupported', feature: 'input.multiline.maxLength', browserPreserved: true, reason: '原生多行 TextArea 可编辑，但 RP9 TextArea 不支持 MaxLength；长度限制保留在浏览器/Studio 运行态', fallback: '导出为原生可编辑 TextArea，省略原生 MaxLength' });
+  }
+
   if(node.type==='repeater')for(const key of ['filter','sort','pageSize','page','on']){
     const value=key==='on'?nodeEvents(node):node[key];
     const hasValue=value!==undefined&&value!==null&&(typeof value!=='object'||Object.keys(value).length>0);
@@ -1408,9 +1407,42 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
       if (node.placeholder !== undefined) out.placeholder = node.placeholder;
       if (node.value !== undefined) out.value = node.value;
       else if (node.text !== undefined) out.value = node.text;
-      if (Number.isInteger(node.maxLength) && node.maxLength >= 0) out.maxLength = node.maxLength;
-      else if (node.multiline) out.multiline = true;
+      if (node.multiline) {
+        // 完整 RP/1 会按 multiline 降低为原生可编辑 TextArea。
+        // native=true 选择完整原生表单出口，不再叠加透明 TextBox 覆盖层。
+        out.multiline = true;
+        out.native = true;
+      }
+      if (!node.multiline && Number.isInteger(node.maxLength) && node.maxLength >= 0) out.maxLength = node.maxLength;
       if (node.readOnly) out.readOnly = true;
+      if (typeof node.textPaddingX === 'number') out.textPaddingX = Number(node.textPaddingX);
+    } else if (node._textMetrics?.truncated) {
+      out.text = node._textMetrics.displayText;
+    } else if (typeof node.text === 'string' && /^=\s*(?:dataset\.|text\()/.test(node.text)) {
+      out.text = node._textMetrics?.displayText ?? node.text;
+    } else if (node.text !== undefined) {
+      out.text = node.text;
+    } else if (Array.isArray(node.spans) && node.spans.length > 0) {
+      out.text = node._textMetrics?.text || node.spans.map(s => s?.text ?? '').join('');
+    }
+
+    if (node._resolvedColor) out.color = node._resolvedColor;
+    else if (node.color) out.color = node.color;
+
+    if (node.fontSize !== undefined) out.fontSize = Number(node.fontSize);
+    if (node.fontWeight !== undefined) out.fontWeight = Number(node.fontWeight);
+    if (['label', 'paragraph', 'button', 'badge'].includes(out.type)) {
+      out.align = nativeTextAlign(node);
+      if (node.letterSpacing !== undefined) out.letterSpacing = Number(node.letterSpacing);
+      if (node.italic) out.italic = true;
+      if (node.underline) out.underline = true;
+      if (node.strikethrough) out.strikethrough = true;
+      if (typeof node.selected === 'boolean') out.selected = node.selected;
+      if (node.disabled) out.disabled = true;
+      if (node.selectionGroup) out.selectionGroup = node.selectionGroup;
+      if (out.type === 'paragraph' && typeof node.textPaddingX === 'number' && out.padding === undefined) {
+        out.padding = Number(node.textPaddingX);
+      }      if (node.readOnly) out.readOnly = true;
       if (typeof node.textPaddingX === 'number') out.textPaddingX = Number(node.textPaddingX);
     } else if (node._textMetrics?.truncated) {
       out.text = node._textMetrics.displayText;

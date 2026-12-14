@@ -171,12 +171,12 @@ column #summary_body [fillxhug] gap=12
     );
     assert.deepEqual(nonEmptyStateBlocking, [], `内置宏默认参数不应产生对比度/热区/越界阻塞: ${JSON.stringify(nonEmptyStateBlocking)}`);
 
-    // 非激活面板状态内的 textarea 现在直接导出为原生可编辑 TextArea。
-    assert.equal(review.nativeReadiness.fullyNativeEditable, true, JSON.stringify(review.nativeReadiness));
-    assert.equal(
-      review.nativeReadiness.nonNativeItems.some(item => item.nodeId === 'txt_intent' && item.feature === 'input.multiline'),
-      false,
-      `原生 TextArea 不应再出现在非原生清单: ${JSON.stringify(review.nativeReadiness)}`
+    // 非激活面板状态内的 textarea 导出为原生可编辑 TextArea。RP9 TextArea 没有 MaxLength，
+    // 所以带长度限制的多行输入“可编辑但约束未落地”，必须提前出现在非原生清单里。
+    assert.equal(review.nativeReadiness.fullyNativeEditable, false, JSON.stringify(review.nativeReadiness));
+    assert.ok(
+      review.nativeReadiness.nonNativeItems.some(item => item.nodeId === 'txt_intent' && item.feature === 'input.multiline.maxLength'),
+      `nativeReadiness 应提前扫描非激活状态内带 maxLength 的 txt_intent: ${JSON.stringify(review.nativeReadiness)}`
     );
 
     // P1 #3: studio_design(fix_plan) 在含 stat-row 虚拟子节点的页面上试跑成功，不报 E_NODE_NOT_FOUND

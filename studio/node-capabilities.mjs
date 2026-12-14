@@ -321,7 +321,7 @@ function buildNodePropertyCapability(type, field, { operation = 'edit', node = n
       result.surfaces.native = fact('implemented', '导出为 Axure 原生 TextBox/TextArea ReadOnly (tag 0x19 bool) 并在预览中生成 readonly 属性', 'scripts/native-widget-synthesizer.mjs');
     }
     if (field === 'multiline') {
-      result.surfaces.native = fact('partial', '通常导出为原生可编辑 TextArea；多行与 maxLength 同时指定时会在兼容报告标出，不属于严格支持', 'studio/export-rp.mjs:resolvedTreeToRp1Node');
+      result.surfaces.native = fact('implemented', '导出为 Axure RP9 原生可编辑 TextArea；MaxLength 仅浏览器/Studio 侧保留', 'studio/export-rp.mjs:resolvedTreeToRp1Node + scripts/native-widget-synthesizer.mjs');
     }
   }
   if (type === 'checkbox' || type === 'radio') {
