@@ -704,7 +704,7 @@ export function authoringTools({ generate, sync, listTools }) {
         baseline: { type: 'string', minLength: 1 },
         includeWidgetMap: { type: 'boolean' },
         // 对外只广告紧凑形态：prepareWebFonts 在运行时逐项校验并返回 E_WEB_FONT。
-        webFonts: { type: 'array', maxItems: 24, description: '[{family,src,weight?,style?}] 本地字体' },
+        webFonts: { type: 'array', maxItems: 24, description: '[{family,src,weight?,style?}]' },
         cwd: { type: 'string', minLength: 1 },
         projectDir: { type: 'string', minLength: 1 },
       }, required: ['rp'], additionalProperties: false },
