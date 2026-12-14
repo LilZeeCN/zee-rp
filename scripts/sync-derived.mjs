@@ -11,7 +11,8 @@
 //       node scripts/sync-derived.mjs --install            把“提交时自动再生、合并冲突时自动再生”写入本仓库的本地 git 配置
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnPythonSync } from './python.mjs';
@@ -42,12 +43,15 @@ function baseline(root) {
 }
 
 function schema(root) {
-  // -B：不往 scripts/ 写 __pycache__。PYTHONHASHSEED=0：schema 的键序来自 set 迭代，
-  // 不固定种子则每次进程的字节都不同，字节级核对永远无法稳定。
-  const run = spawnPythonSync(['-B', '-c', "import sys; sys.path.insert(0, 'scripts'); from rp_schema import dump_language_schema; sys.stdout.write(dump_language_schema())"],
-    { cwd: root, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONHASHSEED: '0' } });
-  if (run.status !== 0) throw new Error(`rp-language.schema.json 生成失败：${(run.stderr || run.error?.message || '').trim()}`);
-  return run.stdout;
+  // -B + 独立的空字节码前缀：不读也不写 scripts/**/__pycache__。集合字面量的迭代序会随编译
+  // 进程的哈希种子变化并烤进 .pyc，读别人的缓存就会得到另一种键序。这里固定种子并永远从源码编译。
+  const cache = mkdtempSync(join(tmpdir(), 'zee-schema-'));
+  try {
+    const run = spawnPythonSync(['-B', '-c', "import sys; sys.path.insert(0, 'scripts'); from rp_schema import dump_language_schema; sys.stdout.write(dump_language_schema())"],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONHASHSEED: '0', PYTHONPYCACHEPREFIX: cache } });
+    if (run.status !== 0) throw new Error(`rp-language.schema.json 生成失败：${(run.stderr || run.error?.message || '').trim()}`);
+    return run.stdout;
+  } finally { rmSync(cache, { recursive: true, force: true }); }
 }
 
 // files[] 里的测试部分是人工决定（哪些测试公开），原样保留；其余路径由发布树推出。

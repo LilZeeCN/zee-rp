@@ -29,6 +29,8 @@ def authoring_token_catalog():
                                                for key, device in DEVICE_CANVAS_PRESETS.items()})
 
 
+# 键序必须显式确定：references/rp-language.schema.json 逐字节入库，
+# 而 set 的迭代序会随编译进程的哈希种子变化（并烤进 __pycache__）。
 def language_schema():
     def ref(name):
         return {"$ref": "#/$defs/" + name}
@@ -119,7 +121,7 @@ def language_schema():
               "goto": ident, "link": ident, "navigate": ident,
               "size": ref("sizePair"),
               **{k: event_value for k, event in EVENT_SHORTHANDS.items() if event not in PANEL_GESTURES and event != "itemload"},
-              **{k: ref("size") if k in {"w", "h"} else string_expr if k == "anchor" else ref("coordExpr") if k in {"x", "y", "right", "bottom"} else numeric for k in GEOMETRY}}
+              **{k: ref("size") if k in {"w", "h"} else string_expr if k == "anchor" else ref("coordExpr") if k in {"x", "y", "right", "bottom"} else numeric for k in sorted(GEOMETRY)}}
     position_ratio = {"type": "number", "minimum": 0, "maximum": 1}
     defs["imageFocus"] = obj({"x": position_ratio, "y": position_ratio})
     defs["panelBackdrop"] = obj({"fill": string_expr, "src": ref("src")})
@@ -290,10 +292,10 @@ def language_schema():
     panel_alias_props = {**common, **{k: property_shape(k) for k in NODE_PROPS["dynamic-panel"]}}
     panel_alias_props.pop("font", None)
     add_variants("panel", node_variants("panel", panel_alias_props, ["states"]))
-    repeat_props = {k: common[k] for k in {"id", "size"} | GEOMETRY}
+    repeat_props = {k: common[k] for k in sorted({"id", "size"} | GEOMETRY)}
     repeat_props.update({k: special[k] for k in ("dataset", "as", "key", "template")})
     add_variants("repeat", node_variants("repeat", repeat_props, ["dataset", "template"]))
-    when_props = {k: common[k] for k in {"id", "size"} | GEOMETRY}
+    when_props = {k: common[k] for k in sorted({"id", "size"} | GEOMETRY)}
     when_props.update({"condition": ref("value"), "then": ref("node"), "else": ref("node"), "layout": special["layout"], "gap": numeric})
     add_variants("when", node_variants("when", when_props, ["condition", "then"]))
     # Inline component argument names are declared by the source's components map.
