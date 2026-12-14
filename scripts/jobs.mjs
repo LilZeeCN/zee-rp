@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, readFileSync, statSync, lstatSync, unlinkSync
 import { dirname, basename, join, extname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
+import { PROTOTYPE_SUCCESS_STATUSES } from './prototype-status.mjs';
 import { readRp } from './rp-read.mjs';
 import { readManifest } from './rp-records.mjs';
 import { resolvePasteTarget } from './version.mjs';
@@ -96,7 +97,7 @@ export class JobManager {
           job.validation = job.result.verification ?? null;
           job.completedAt = new Date().toISOString();
           job.stdout = '';
-          this.complete(job, code, code === 0 && !['completed', 'merged', 'planned', 'awaiting-mapping', 'needs-design-decisions', 'design-valid', 'needs-storyboard', 'needs-business-source', 'storyboard-valid'].includes(job.result.status) ? '工作进程未返回成功状态' : '');
+          this.complete(job, code, code === 0 && !PROTOTYPE_SUCCESS_STATUSES.includes(job.result.status) ? '工作进程未返回成功状态' : '');
         } catch { this.complete(job, code ?? 1, '生成子进程未返回完整结果；请查看 stderr 和保留的构建现场。'); }
       });
       child.stdin.end(JSON.stringify({ type: job.type, arguments: job.input, inputHashes: job.inputHashes }));

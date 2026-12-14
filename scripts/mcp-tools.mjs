@@ -1,6 +1,7 @@
 import { planDesignBrief, designDiagnostics, prepareDesignedSource } from './design-foundation.mjs';
 import { loadDirector, prepareDirector, routeLegacyAuthoringBrief } from './flagship-director.mjs';
 import { nativeReferenceVerification } from './native-authoring-profiles.mjs';
+import { isTaskDecisionDesign } from './prototype-status.mjs';
 import { validateInput } from '../studio/schema-validation.mjs';
 export { validateInput } from '../studio/schema-validation.mjs';
 import { spawnSync } from 'node:child_process';
@@ -48,9 +49,6 @@ const visualRelationsSchema = JSON.parse(readFileSync(new URL('./rplang/visual-r
 // `design` carries two unrelated contracts: an ordinary-HTML draft for the freeze-first route,
 // or per-page task decisions for the brief route. They differ only in shape: an HTML draft always
 // brings html/source/draft or an array of pages; task decisions key pages by page ID.
-const isTaskDecisionDesign = design => Boolean(design) && typeof design === 'object' && design.draft === undefined
-  && design.html === undefined && design.source === undefined && !Array.isArray(design.pages);
-
 // Keep the advertised tool compact. Final validation still runs through the
 // full RP/1 source contract and compiler, where scene bounds and IDs are known.
 const visualRelationsToolSchema = { type: visualRelationsSchema.type, required: visualRelationsSchema.required };
@@ -3949,7 +3947,7 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。brief 开启任务决策流：先用 {brief} 取决策表，校验 design 任务决策后配合 spec 或 director 生成可编辑 RP9。',
+    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。brief 取任务决策表，design 校验任务决策，再配 spec 或 director 生成 RP9。',
     inputSchema: { type: 'object', properties: {
       brief: { type: 'string' },
       design: { type: 'object' },

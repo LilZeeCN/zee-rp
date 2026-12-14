@@ -345,6 +345,7 @@ const LIB_SCRIPTS = [
   { script: "native-edit-benchmark.mjs", summary: "比较原生编辑结果与指定基准", evidence: "internal" },
   { script: "preview-compare.mjs", summary: "对比原生预览的相同操作序列", evidence: "internal" },
   { script: "preview-contract.mjs", summary: "官方与 Studio 两套预览共用的目标解析和引擎选择契约", evidence: "internal" },
+  { script: "prototype-status.mjs", summary: "生成原型的成功状态表与两种 design 输入的形状判定", evidence: "internal" },
   { script: "preview-issue-client.mjs", summary: "预览问题的采集客户端", evidence: "internal" },
   { script: "preview-issue.mjs", summary: "预览问题的记录和回放", evidence: "internal" },
   { script: "release-candidate.mjs", summary: "本地构建并验证 npm 发布候选", evidence: "internal" },
@@ -410,7 +411,7 @@ const LIB_SCRIPTS = [
     "tools": [
       {
         "name": "gui_roundtrip",
-        "description": "复制到新文件后在 Axure RP 9 或 RP 11 保存、关闭、重开（宿主按 version 或源文件版本绑定）；可选传 preview=true 在重开后触发菜单「发布 -> 预览」。默认立即返回 job 句柄。",
+        "description": "复制到新文件后在 Axure RP 9/11 保存、关闭、重开（宿主按 version 或源文件版本绑定）；preview=true 在重开后触发「发布 -> 预览」。默认返回 job 句柄。",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -421,24 +422,23 @@ const LIB_SCRIPTS = [
             "output": {
               "type": "string",
               "minLength": 1,
-              "description": "输出 .rp 路径（传 \"auto\" 或省略时自动按源名生成 -gui.rp 新文件；相对路径基于 cwd 或当前工作目录解析）"
+              "description": "输出 .rp；省略或 \"auto\" 按源名生成 -gui.rp；相对路径按 cwd 解析"
             },
             "cwd": {
               "type": "string",
               "minLength": 1,
-              "description": "可选工作目录；用于解析相对路径（默认 process.cwd()）"
+              "description": "相对路径的基准，默认 process.cwd()"
             },
             "projectDir": {
               "type": "string",
               "minLength": 1,
-              "description": "可选工作目录（同 cwd）"
+              "description": "同 cwd"
             },
             "wait": {
               "type": "boolean"
             },
             "preview": {
               "type": "boolean",
-              "description": "可选：重开后是否触发 Axure 原生菜单「发布 -> 预览 / Publish -> Preview」启动本地预览，默认 false"
             },
             "version": {
               "type": "integer",
@@ -446,7 +446,7 @@ const LIB_SCRIPTS = [
                 9,
                 11
               ],
-              "description": "目标 Axure 版本；省略时用源文件头版本"
+              "description": "目标 Axure 版本，默认取源文件头版本"
             }
           },
           "required": [

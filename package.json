@@ -451,6 +451,7 @@
     "scripts/proto_engine/tokens.py",
     "scripts/proto_engine/vector_icons.py",
     "scripts/prototype-compiler-worker.py",
+    "scripts/prototype-status.mjs",
     "scripts/prototype-worker.mjs",
     "scripts/py.mjs",
     "scripts/python.mjs",

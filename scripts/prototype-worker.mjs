@@ -1,5 +1,6 @@
 // A generation job has its own process, keeping the stdio MCP responsive.
 import { generatePrototype, callCommandTool } from './mcp-tools.mjs';
+import { isTaskDecisionDesign, PROTOTYPE_SUCCESS_STATUSES } from './prototype-status.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { assertNotProtected } from './engine.mjs';
@@ -20,11 +21,11 @@ try {
   unchanged();
   const result = type === 'revise-prototype'
     ? callCommandTool('revise_prototype', args).structuredContent
-    : args.design!==undefined
+    : args.design!==undefined && !isTaskDecisionDesign(args.design)
       ? await (await import('../studio/mcp-adapter.mjs')).generateCreativeDesign(args,{beforePublish:unchanged})
       : generatePrototype(args, { beforePublish: unchanged });
   process.stdout.write(JSON.stringify(result));
-  process.exitCode = ['completed', 'merged', 'planned', 'needs-design-decisions', 'design-valid', 'needs-storyboard', 'needs-business-source', 'storyboard-valid'].includes(result.status) ? 0 : 1;
+  process.exitCode = PROTOTYPE_SUCCESS_STATUSES.includes(result.status) ? 0 : 1;
 } catch (error) {
   process.stdout.write(JSON.stringify({ status: 'failed', diagnostics: [{ code: error.code ?? 'E_GENERATION_WORKER',
     message: error.message, nextAction: '保留失败现场，检查源码与环境后重试。' }] }));

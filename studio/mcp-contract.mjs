@@ -7,7 +7,7 @@ const connectionProperties = { url: { type: 'string' }, port: { type: 'integer' 
 export const studioTools = [
   {
     name: 'studio_open_project',
-    description: '打开既有工程（sourcePath），或用 design 在新目录初始化原创可编辑稿。',
+    description: '打开既有工程（sourcePath），或以 design 在新目录初始化可编辑稿。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -221,7 +221,7 @@ export const studioTools = [
   },
   {
     name: 'studio_scenario',
-    description: '验证交互剧本；默认不做遮挡/hitTest校验；hitTest:true 用真实浏览器指针。',
+    description: '验证交互剧本；默认不校验遮挡；hitTest:true 用真实浏览器指针。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -298,7 +298,7 @@ export const studioTools = [
   },
   {
     name: 'studio_operations',
-    description: '查询、列出或取消 Studio 长操作。',
+    description: '查询或取消 Studio 长操作。',
     inputSchema: { type: 'object', properties: { ...connectionProperties, action: { enum: ['get', 'list', 'cancel'] }, id: { type: 'string' }, requestKey: { type: 'string', minLength: 1, maxLength: 200 }, includeResult: { type: 'boolean' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
   },
 ].map(tool => ({

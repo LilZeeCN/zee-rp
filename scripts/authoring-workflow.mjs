@@ -701,25 +701,20 @@ const compactVerifyStepSchema = {
 
 export function authoringTools({ generate, sync, listTools }) {
   return [
-    { name: 'export_prototype', description: '按版本无头导出 RP9/RP11 .rp 为 Axure 官方 HTML。',
+    { name: 'export_prototype', description: '无头导出 RP9/RP11 .rp 为 Axure 官方 HTML。',
       inputSchema: { type: 'object', properties: {
         rp: { type: 'string', minLength: 1 },
         output: { type: 'string', minLength: 1 },
         expectedRpSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         baseline: { type: 'string', minLength: 1 },
         includeWidgetMap: { type: 'boolean' },
-        webFonts: { type: 'array', maxItems: 24, items: {
-          type: 'object', required: ['family', 'src'], additionalProperties: false, properties: {
-            family: { type: 'string' }, src: { type: 'string' },
-            weight: { anyOf: [{ type: 'integer' }, { type: 'array', minItems: 2, maxItems: 2, items: { type: 'integer' } }] },
-            style: { enum: ['normal', 'italic', 'oblique'] },
-          },
-        } },
+        // 对外只广告紧凑形态：prepareWebFonts 在运行时逐项校验并返回 E_WEB_FONT。
+        webFonts: { type: 'array', maxItems: 24, description: '[{family,src,weight?,style?}] 本地字体' },
         cwd: { type: 'string', minLength: 1 },
         projectDir: { type: 'string', minLength: 1 },
       }, required: ['rp'], additionalProperties: false },
       handler: exportPrototype, readOnly: false },
-    { name: 'verify_prototype', description: '真实 Chrome 原型验收（Axure 官方 HTML / Studio）。',
+    { name: 'verify_prototype', description: '真实 Chrome 验收原型（官方 Axure HTML/Studio）。',
       inputSchema: { type: 'object', properties: {
         rp: { type: 'string', minLength: 1 },
         html: { type: 'string', minLength: 1 },
@@ -858,7 +853,7 @@ export function authoringTools({ generate, sync, listTools }) {
         }
         return runWorkflow('diagnose', rpSource, { limit, cwd, projectDir });
       }, readOnly: false },
-    { name: 'runtime_info', description: '读取 MCP 版本、实现指纹与本机 Axure 宿主发现结果。',
+    { name: 'runtime_info', description: '读取 MCP 版本、实现指纹与本机 Axure 宿主。',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false }, handler: () => runtimeInfo(listTools()), readOnly: true },
     { name: 'revise_prototype', description: '最小源码改稿、漂移检查、三方合并并重编 .rp 与共同基线。',
       inputSchema: { type: 'object', properties: {
