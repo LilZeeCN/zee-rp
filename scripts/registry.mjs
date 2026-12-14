@@ -364,6 +364,10 @@ const LIB_SCRIPTS = [
   { "script": "official-interactions.mjs", "summary": "静态解码 Axure 官方 HTML 页数据并定位 STO 编译错误", "evidence": "preview" },
   { "script": "native-program-patch.mjs", "summary": "在既有 RP9 文档中增量编译并绑定交互程序", "evidence": "structure" },
   { "script": "native-widget-identity.mjs", "summary": "原生 GUID、RP/1 源码映射及官方播放器元件 ID 的对应", "evidence": "structure" },
+  { "script": "flagship-director.mjs", "summary": "验证展示章节、镜头规格并生成原生构图", "evidence": "structure" },
+  { "script": "design-assets.mjs", "summary": "共享的素材获取、焦点裁切和来源记录", "evidence": "structure" },
+  { "script": "design-foundation.mjs", "summary": "统一的任务决策、视觉约束和原生创作准备", "evidence": "structure" },
+  { "script": "preview-final-file.mjs", "summary": "绑定最终 RP 字节与官方 HTML 并验证回放输入", "evidence": "preview" },
   { "script": "authoring-workflow.mjs", "summary": "创作范例、只读诊断、绑定解释、活动版本指纹与受保护改稿闭环", "evidence": "structure" },
   { "script": "native-authoring-profiles.mjs", "summary": "根据已验证的原生范例与回放契约路由创作需求，不是 CLI 命令", "evidence": "structure" },
   {

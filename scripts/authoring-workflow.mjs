@@ -1,3 +1,5 @@
+import { bindFinalExport, checkRpHash } from './preview-final-file.mjs';
+export { planDesignBrief, designDiagnostics, prepareDesignedSource } from './design-foundation.mjs';
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from 'node:fs';
@@ -66,12 +68,13 @@ export function withTempRp1File(rp1Text, fn) {
 export const verifyStepItemsSchema = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['click', 'fill', 'input', 'drag', 'swipe', 'wait', 'advanceTime', 'navigate', 'expect', 'assert'] },
+    action: { type: 'string', enum: ['click', 'press', 'fill', 'input', 'drag', 'swipe', 'wait', 'advanceTime', 'navigate', 'expect', 'assert'] },
     target: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'object', anyOf: [
       { required: ['logicalId'] }, { required: ['guid'] }, { required: ['record', 'id'] },
     ], properties: { logicalId: { type: 'string', minLength: 1 }, guid: { type: 'string', pattern: '^[0-9a-fA-F]{32}$' },
       record: { type: 'integer' }, id: { type: 'integer' } }, additionalProperties: false }] },
     value: { anyOf:[{type:'string'},{type:'array',maxItems:100,items:{type:'string'}}] },
+    key: { anyOf: [{ enum: ['Tab','Enter','Escape','ArrowDown','ArrowUp','Home','End'] }, { type: 'string', pattern: '^[a-z㐀-鿿]$' }] },
     rowIndex: { type: 'integer', minimum: 0 },
     dx: { type: 'number' },
     dy: { type: 'number' },
@@ -85,7 +88,14 @@ export const verifyStepItemsSchema = {
       type: 'object',
       properties: {
         text: { anyOf: [{ type: 'string' }, { type: 'object' }] }, value: { type: 'string' }, visible: { anyOf: [{ type: 'boolean' }, { type: 'object' }] },
-        enabled: { type: 'boolean' }, hitTarget: { type: 'boolean' }, checked: { anyOf: [{ type: 'boolean' }, { type: 'object' }] }, panelState: { anyOf: [{ type: 'string' }, { type: 'object' }] },
+        hitTarget: { type: 'boolean' }, assetLoaded: { type: 'boolean' }, textFits: { type: 'boolean' },
+        vectorRendered: { type: 'boolean' }, minWidth: { type:'number', minimum:0 }, minHeight: { type:'number', minimum:0 },
+        verticalCenter: { type:'object', properties:{relative:{type:'string'},tolerance:{type:'number',minimum:0}},
+          required:['relative'],additionalProperties:false },
+        inkGap: { type:'object', properties:{after:{type:'string'},minimum:{type:'number',minimum:0}},
+          required:['after','minimum'],additionalProperties:false },
+        inViewport: { type: 'boolean' }, focused: { type: 'boolean' }, domWidth: { type: 'number' },
+        enabled: { type: 'boolean' }, checked: { anyOf: [{ type: 'boolean' }, { type: 'object' }] }, panelState: { anyOf: [{ type: 'string' }, { type: 'object' }] },
         selectedOptions:{type:'array',items:{type:'string'}}, variables: { type: 'object' },
         width: { type: 'number', minimum: 0 }, height: { type: 'number', minimum: 0 },
         x: { type: 'number' }, y: { type: 'number' }, left: { type: 'number' }, right: { type: 'number' },
@@ -107,6 +117,7 @@ export const verifyStepItemsSchema = {
 export const mcpInstructions = [
   'For a new visual prototype, first freely design ordinary HTML/CSS/SVG. Submit it once with generate_prototype({output,design:{html or source,viewport}}) to freeze original bytes and measured geometry. Do not start from a gallery screen or plan the composition around Axure primitives. Honor explicit user native requirements with design.requiredNative; this does not prescribe the visual composition.',
   'Only after the freeze, use the returned capability card and studio_describe(html-design,draft,name) to map genuinely required data and behavior to actual native widgets. Call the same tool with {output,design:{draft,mapping}}; use an explicit empty mapping only when there is no required native behavior. Keep the layout, verify the real interactions. Existing projects are edited in place; unsupported native requirements are errors, not drawings.',
+  'For every new product brief use generate_prototype({brief}) to start the same workflow. Compare two task-based structures for each key page, select one focus and declare essential imagery, then set the visual direction. Validate with {design}, then compile {design, spec, output} or {design, director, output} to native RP/1. Use source/rp1/recipe directly to rebuild existing projects.',
   'Use revise_prototype to edit an existing RP/1 project with its .rp; preserve the shared baseline for native edits.',
   'Use export_prototype for official Axure HTML from an existing .rp, and verify_prototype to run real clicks, drags, swipes, fills, waits and geometry/state assertions in headless Chrome. Use gui_roundtrip when evidence must include editor open/save/reopen. Report structure, HTML export and browser behavior as separate results.',
 ].join(' ');
@@ -118,7 +129,7 @@ function implementation() {
   const sourceDirs = ['scripts', 'bin', 'studio', 'examples/authoring'];
   const files = ['package.json', 'references/rp-language.schema.json', ...sourceDirs.flatMap(listImplementationFiles),
     ...nativeAuthoringProfiles.filter(item => item.state === 'official-reference-passed').map(item => item.file),
-    ...['scripts/surface-capabilities.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
+    ...['scripts/surface-capabilities.json', 'scripts/design-craft.json', 'scripts/flagship-design.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
       'examples/rp-language/native-gestures.rp1', 'examples/rp-language/carousel-slider-captcha.rp1'].filter(path => existsSync(join(ROOT, path)))];
   const packsRoot = join(ROOT, 'examples/studio/reference-packs');
   if (existsSync(packsRoot)) for (const name of readdirSync(packsRoot)) {
@@ -518,7 +529,46 @@ export function revisePrototype(input, { generate, sync }) {
   }
 }
 
-export async function exportPrototype({ rp, output, cwd, projectDir, baseline, includeWidgetMap = true }) {
+function prepareWebFonts(webFonts, workDir) {
+  if (!Array.isArray(webFonts) || webFonts.length > 24) {
+    throw Object.assign(new Error('webFonts 需要至多 24 个字体映射。'), { code: 'E_WEB_FONT' });
+  }
+  const invalid = (index, message) => {
+    throw Object.assign(new Error(`webFonts[${index}] ${message}`), { code: 'E_WEB_FONT' });
+  };
+  return webFonts.map((face, index) => {
+    const { family, src, weight = 400, style = 'normal' } = face ?? {};
+    if (typeof family !== 'string' || !/^[\p{L}\p{N} _.-]{1,100}$/u.test(family) || !family.trim()) {
+      invalid(index, 'family 需要与 Axure 文本的字体族同名。');
+    }
+    const weights = Array.isArray(weight) ? weight : [weight];
+    if ((Array.isArray(weight) && weights.length !== 2) || weights.some(w => !Number.isInteger(w) || w < 1 || w > 1000)
+        || weights[0] > weights.at(-1) || !['normal', 'italic', 'oblique'].includes(style)) {
+      invalid(index, 'weight 需要是 1–1000 的整数或范围，style 需要是 normal、italic 或 oblique。');
+    }
+    if (typeof src !== 'string' || !src.trim()) invalid(index, 'src 需要是本地字体文件或 HTTPS URL。');
+    let relative, file, url;
+    const formats = { '.woff2': 'woff2', '.woff': 'woff', '.ttf': 'truetype', '.otf': 'opentype' };
+    if (/^https:\/\//i.test(src)) {
+      let remote;
+      try { remote = new URL(src); }
+      catch { invalid(index, 'HTTPS URL 无效。'); }
+      if (remote.username || remote.password || /[<>'"\\]/.test(remote.href)) invalid(index, 'HTTPS URL 含不支持的字符。');
+      url = remote.href;
+    } else {
+      const path = resolve(workDir, src);
+      assertNotProtected(path);
+      const ext = extname(path).toLowerCase();
+      if (!formats[ext] || !existsSync(path) || !lstatSync(path).isFile()) invalid(index, '字体文件需要是 WOFF2、WOFF、TTF 或 OTF。');
+      file = readFileSync(path);
+      relative = `resources/fonts/rp1/${digest(file).slice(0, 24)}${ext}`;
+      url = relative;
+    }
+    return { relative, file, css: `font-family:'${family}';src:url('${url}');font-style:${style};font-weight:${weights.join(' ')};font-display:swap;` };
+  });
+}
+
+export async function exportPrototype({ rp, output, cwd, projectDir, baseline, includeWidgetMap = true, webFonts = [], expectedRpSha256 }) {
   const workDir = resolveWorkDir(cwd ?? projectDir);
   const source = resolve(workDir, rp);
   let rpVersion;
@@ -540,6 +590,7 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
     if (!rpVersion) {
       throw Object.assign(new Error('无法识别 RP9 或 RP11 的文件头。'), { code: 'E_HTML_RP' });
     }
+    if (expectedRpSha256 !== undefined) checkRpHash(source, expectedRpSha256);
     stage = 'output';
     const target = output === undefined ? source.slice(0, -3) + '-html' : resolve(workDir, output);
     assertWritable(target);
@@ -549,12 +600,15 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
     if (lstatSync(target, { throwIfNoEntry: false })) {
       throw Object.assign(new Error('输出路径已存在。'), { code: 'E_HTML_OUTPUT_EXISTS' });
     }
+    stage = 'web-fonts';
+    const fonts = prepareWebFonts(webFonts, workDir);
     stage = 'assembly';
     const { runAssemblyBridgeAsync } = await import('../tools/native-assembly/bridge.mjs');
     const { output: htmlDir, entry, identity, generatorSettings } = await runAssemblyBridgeAsync({
       command: 'export',
       version: Number(rpVersion),
       args: [source, target],
+      webFonts: fonts,
     });
     let widgetMap = null, mappingDiagnostic;
     try {
@@ -576,8 +630,9 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
         mappingDiagnostic = { code: 'W_AXURE_WIDGET_MAP', severity: 'warning', message: error.message };
       }
     }
+    const finalFile = expectedRpSha256 === undefined ? null : bindFinalExport(source, htmlDir, expectedRpSha256);
     return {
-      status: 'completed', rp: source, rpVersion, output: htmlDir, entry, axureBuild: identity.build, generatorSettings,
+      status: 'completed', rp: source, rpVersion, ...(finalFile ? { finalFile } : {}), output: htmlDir, entry, axureBuild: identity.build, generatorSettings,
       interactionCompilation,
       ...(widgetMapPath ? { widgetMap: widgetMapPath } : {}),
       ...(mappingDiagnostic || interactionCompilation.diagnostics.length ? { diagnostics: [
@@ -593,8 +648,8 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
     if (error.stderr) {
       try { nativeError = JSON.parse(error.stderr.trim()); } catch { /* Keep the original error. */ }
     }
-    const code = nativeError?.code ?? (typeof error.code === 'string' && (error.code.startsWith('E_HTML_') || error.code.startsWith('E_ASSEMBLY_'))
-      ? error.code : { input: 'E_HTML_RP', output: 'E_HTML_OUTPUT', assembly: 'E_HTML_EXPORT' }[stage]);
+    const code = nativeError?.code ?? (typeof error.code === 'string' && (error.code.startsWith('E_HTML_') || error.code.startsWith('E_ASSEMBLY_') || error.code === 'E_WEB_FONT')
+      ? error.code : { input: 'E_HTML_RP', output: 'E_HTML_OUTPUT', 'web-fonts': 'E_WEB_FONT', assembly: 'E_HTML_EXPORT' }[stage]);
     const nextAction = stage === 'input' ? '使用 generate_prototype 返回的 output，或指定一份可读取的 RP9/RP11 .rp。'
       : stage === 'output' || code === 'E_ASSEMBLY_OUTPUT' ? '为 output 指定一个父目录已存在、尚未创建的输出目录。'
       : '用 runtime_info 查看宿主，检查对应 Axure 安装、已验证构建和本机 .NET。';
@@ -635,8 +690,16 @@ export function authoringTools({ generate, sync, listTools }) {
       inputSchema: { type: 'object', properties: {
         rp: { type: 'string', minLength: 1 },
         output: { type: 'string', minLength: 1 },
+        expectedRpSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         baseline: { type: 'string', minLength: 1 },
         includeWidgetMap: { type: 'boolean' },
+        webFonts: { type: 'array', maxItems: 24, items: {
+          type: 'object', required: ['family', 'src'], additionalProperties: false, properties: {
+            family: { type: 'string' }, src: { type: 'string' },
+            weight: { anyOf: [{ type: 'integer' }, { type: 'array', minItems: 2, maxItems: 2, items: { type: 'integer' } }] },
+            style: { enum: ['normal', 'italic', 'oblique'] },
+          },
+        } },
         cwd: { type: 'string', minLength: 1 },
         projectDir: { type: 'string', minLength: 1 },
       }, required: ['rp'], additionalProperties: false },
@@ -647,6 +710,7 @@ export function authoringTools({ generate, sync, listTools }) {
         html: { type: 'string', minLength: 1 },
         engine: { type: 'string', enum: ['auto', 'official', 'studio-html'] },
         frame: { type: 'string', enum: ['viewport', 'artboard'] },
+        expectedRpSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         baseline: { type: 'string', minLength: 1 },
         source: { type: 'string', minLength: 1 },
         page: { type: 'string', minLength: 1 },

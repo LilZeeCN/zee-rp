@@ -1,3 +1,5 @@
+import { planDesignBrief, designDiagnostics, prepareDesignedSource } from './design-foundation.mjs';
+import { loadDirector, prepareDirector, routeLegacyAuthoringBrief } from './flagship-director.mjs';
 import { nativeReferenceVerification } from './native-authoring-profiles.mjs';
 import { validateInput } from '../studio/schema-validation.mjs';
 export { validateInput } from '../studio/schema-validation.mjs';
@@ -43,13 +45,20 @@ const TRACE_PY = join(SCRIPTS_DIR, 'trace.py');
 const PROTO_PY = join(SCRIPTS_DIR, 'proto.py');
 const RP_LANG_CLI = join(SCRIPTS_DIR, 'rp_language_cli.py');
 const visualRelationsSchema = JSON.parse(readFileSync(new URL('./rplang/visual-relations-contract.json', import.meta.url), 'utf8'));
+// `design` carries two unrelated contracts: an ordinary-HTML draft for the freeze-first route,
+// or per-page task decisions for the brief route. They differ only in shape: an HTML draft always
+// brings html/source/draft or an array of pages; task decisions key pages by page ID.
+const isTaskDecisionDesign = design => Boolean(design) && typeof design === 'object' && design.draft === undefined
+  && design.html === undefined && design.source === undefined && !Array.isArray(design.pages);
+
 // Keep the advertised tool compact. Final validation still runs through the
 // full RP/1 source contract and compiler, where scene bounds and IDs are known.
 const visualRelationsToolSchema = { type: visualRelationsSchema.type, required: visualRelationsSchema.required };
 const comparisonSchema=JSON.parse(readFileSync(new URL('./rplang/comparison-contract.json',import.meta.url),'utf8'));
 const semanticCompositionSchema = { type: 'object', required: ['title', 'blocks'],
   properties: { visual: visualRelationsToolSchema,
-    comparison: {type:comparisonSchema.type,required:comparisonSchema.required} },
+    comparison: {type:comparisonSchema.type,required:comparisonSchema.required},
+    layout: { type: "string" }, displayFont: { type: "string" } },
   description: 'Native layout. visual binds a scene to a numeric input; comparison encodes one table as paired readings and signed change. Full shape: RP/1 source schema.' };
 const resolveInWork = (p, explicitDir) => {
   if (typeof p !== 'string' || !p) return p;
@@ -78,7 +87,7 @@ export function listMcpTools({ profile } = {}) {
   const all = sessionTools.map(({ name, description, inputSchema, readOnly }) => ({
     name,
     description,
-    inputSchema: stripSchemaDescriptions(inputSchema),
+    inputSchema: publicInputSchema(name, inputSchema),
     annotations: { readOnlyHint: Boolean(readOnly), destructiveHint: false, openWorldHint: false },
   }));
   return allow ? all.filter(t => allow.has(t.name)) : all;
@@ -1657,18 +1666,41 @@ export async function generatePrototypeWithCompiler(args, compiler, hooks) {
   return job.next(compiled).value;
 }
 
-function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
+function* prototypeBuild({ brief, design, legacyBrief, director, rp1: inlineRp1Arg, spec: inputSpec, program, programs, sharedRoutines, verifySteps: programSteps, source: sourcePathArg, sourcePath: sourcePathAlias, recipe, output: requestedOutput, cwd, projectDir, strictAudit = false, autoHeal = false, variants, overwrite = false, compact = true, template, baseRp, prefer = 'fail', resolutions, verifyMode, noCache = false, nativeHandoff }, { beforePublish, cacheRoot } = {}) {
   let spec = { language: 'rp/1', target: 9 };
-  let unlock = null;
+  let unlock = null, directorPlan = null, directorReport = null, designReport = null;
   let stage = 'validation', output, artifactDir, source, resolvedSourceFile = null, inlineCompilePath = null, plan;
   let publishedCompanionSource = null, publishedRecipeOutput = null, publishedInteractions = null;
   const replaced = new Map();
   try {
     const explicitWorkDir = cwd ?? projectDir;
     const workDir = resolveWorkDir(explicitWorkDir);
+    if ([brief, director, inlineRp1Arg, inputSpec, sourcePathArg, sourcePathAlias, recipe].filter(v => v !== undefined).length > 1)
+      throw new Error('brief、director、rp1、recipe、spec、source、sourcePath 只能选择一个输入入口。');
+    if (brief !== undefined) {
+      if (brief.length > 12_000) throw new Error('brief 最多 12000 字符。');
+      if (design !== undefined || requestedOutput !== undefined) {
+        throw Object.assign(new Error('先取得任务决策表，再用 design 与原型源码提交生成。'), { code: 'E_DESIGN_DECISION', pointer: '/brief' });
+      }
+      return legacyBrief === true ? routeLegacyAuthoringBrief(brief) : planDesignBrief(brief);
+    }
+    if (design !== undefined) {
+      const diagnostics = designDiagnostics(design);
+      if (diagnostics.length) return { status: 'failed', stage: 'design', diagnostics };
+      if (!requestedOutput && [director, inlineRp1Arg, inputSpec, sourcePathArg, sourcePathAlias, recipe].every(value => value === undefined)) {
+        return { status: 'design-valid', nextAction: '添加 spec 或 director 与 output 生成 RP9。' };
+      }
+      if (baseRp !== undefined) throw new Error('新设计生成使用独立输出。有原生改稿的存量文件请用同步入口。');
+    }
+    if (director !== undefined) {
+      if (program || programs || sharedRoutines || baseRp || variants?.length)
+        throw new Error('导演剧本使用章节定义交互；后续修改请用生成的 RP/1 源码。');
+      directorPlan = loadDirector(director, workDir);
+      if (!requestedOutput) return { status: 'storyboard-valid', route: 'flagship-director',
+        chapters: directorPlan.plan.chapters.length, slots: directorPlan.slots.map(({ shot, frame, safeSide }) => ({ shot, frame, safeSide })),
+        nextAction: '确认剧本后传入 {director, output} 生成素材和可编辑 RP9。' };
+    }
     if (typeof inputSpec === 'string' && inputSpec.trimStart().startsWith('{')) inputSpec = JSON.parse(inputSpec);
-    if ([inlineRp1Arg, inputSpec, sourcePathArg, sourcePathAlias, recipe].filter(v => v !== undefined).length > 1)
-      throw new Error('rp1、recipe、spec、source、sourcePath 只能选择一个输入入口。');
     const inlineRp1Text = typeof inlineRp1Arg === 'string'
       ? inlineRp1Arg
       : (isInlineRp1Text(inputSpec) ? inputSpec : (isInlineRp1Text(sourcePathArg ?? sourcePathAlias) ? (sourcePathArg ?? sourcePathAlias) : null));
@@ -1776,10 +1808,31 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
       : ((inputSpec && typeof inputSpec === 'object' && !Array.isArray(inputSpec))
           ? inputSpec
           : (resolvedSourceFile ? loadSpecObjectFromSource(resolvedSourceFile) : null));
-    if (!rawSpecObj) {
+    let authored = rawSpecObj;
+    if (directorPlan) {
+      stage = 'director-assets';
+      const prepared = prepareDirector(directorPlan, { stage: artifactDir,
+        cacheDir: join(dirname(output), '.zee-cache', 'director'), noCache });
+      authored = prepared.spec;
+      directorReport = prepared.report;
+      const script = join(artifactDir, 'storyboard.json');
+      writeFileSync(script, JSON.stringify(directorPlan.plan, null, 2) + '\n', { flag: 'wx' });
+      directorReport.storyboard = script;
+    }
+    if (!authored) {
       throw new Error('arguments.spec 必须是对象（或通过 rp1/source 提供 RP/1 源码）');
     }
-    spec = { language: 'rp/1', target: 9, ...rawSpecObj };
+    if (design !== undefined) {
+      stage = 'design';
+      if (!Array.isArray(authored.pages)) throw new Error('需要有效的 RP/1 页面。');
+      const prepared = prepareDesignedSource(authored, design, { stage: artifactDir, base: workDir,
+        sourceBase: resolvedSourceFile ? dirname(resolvedSourceFile) : directorPlan ? null : workDir,
+        cacheDir: join(dirname(output), '.zee-cache', 'director'), noCache });
+      authored = prepared.authored;
+      designReport = prepared.report;
+      writeFileSync(designReport.decision, JSON.stringify(design, null, 2) + '\n', { flag: 'wx' });
+    }
+    spec = { language: 'rp/1', target: 9, ...authored };
     if (!Array.isArray(spec.pages) || spec.pages.length < 1) {
       throw new Error('arguments.spec.pages 至少需要 1 项');
     }
@@ -1795,7 +1848,7 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     reportPrototypeProgress('compile', 0, 1);
     const buildCacheRoot = !noCache && (cacheRoot ?? join(dirname(output), '.zee-cache'));
     const compileStarted = performance.now();
-    const compiled = yield [resolvedSourceFile ?? inlineCompilePath ?? source, artifactDir, {
+    const compiled = yield [design === undefined ? (resolvedSourceFile ?? inlineCompilePath ?? source) : source, artifactDir, {
       strictAudit, autoHeal: Boolean(autoHeal), nativeProgram: nativeInteractions?.program || nativeInteractions?.programs ? nativeInteractions.path : undefined,
       skipPreviews: verifyMode === 'fast',
       pageCacheDir: buildCacheRoot ? cacheDirectory(buildCacheRoot, 'pages') : undefined,
@@ -1827,7 +1880,10 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     }
     stage = 'native';
     const staged = join(artifactDir, 'prototype.rp');
-    const handoffMode = nativeHandoff ?? (spec.pages?.some?.(p => p.composition) ? 'strict' : 'off');
+    const usesViewportReveal = spec.pages?.some?.(page => page.reveal?.length
+      || (page.composition?.layout === 'flagship' && page.composition.blocks?.some(block => block.reveal)));
+    const handoffMode = nativeHandoff ?? (usesViewportReveal ? 'report'
+      : spec.pages?.some?.(p => p.composition) ? 'strict' : 'off');
     if (!['off', 'report', 'strict'].includes(handoffMode))
       throw new Error('nativeHandoff 仅接受 off / report / strict');
     const inspectHandoff = handoffMode !== 'off';
@@ -1993,6 +2049,8 @@ function* prototypeBuild({ rp1: inlineRp1Arg, spec: inputSpec, program, programs
     const flowScenarios = Object.values(plan.boundFlows ?? {}).flatMap(flow => flow.scenarios);
     if (flowPlan) writeFileSync(flowPlan, JSON.stringify(plan.boundFlows, null, 2) + '\n', { flag: 'wx' });
     const summary = { source: resolvedSourceFile ?? source, baseline: outputBaseline, verification,
+      ...(directorReport ? { director: directorReport } : {}),
+      ...(designReport ? { design: designReport } : {}),
       ...(editorHandoff ? { editorHandoff: { ...editorHandoff, mode: handoffMode } } : {}),
       ...(flowPlan ? { flowVerification: { plan: flowPlan,
         ready: flowScenarios.filter(s => s.status === 'ready-to-run').length, total: flowScenarios.length } } : {}),
@@ -3787,6 +3845,17 @@ function stripSchemaDescriptions(node) {
   return out;
 }
 
+function publicInputSchema(name, schema) {
+  const shape = stripSchemaDescriptions(schema);
+  if (name === 'generate_prototype') {
+    // Full RP/1 vocabulary is documented by the language schema; runtime
+    // still validates these optional fields against the original tool contract.
+    const spec = shape.properties.spec.oneOf.find(branch => branch.type === 'object');
+    for (const key of ['palette', 'tokens', 'components', 'statecharts', 'variables']) delete spec.properties[key];
+  }
+  return shape;
+}
+
 const paragraphSchema = {
   type: 'object',
   properties: {
@@ -3880,9 +3949,12 @@ export const sessionTools = [
   } }),
   {
     name: 'generate_prototype',
-    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。',
+    description: '新稿默认 design（HTML/SVG → 可编辑 Axure，含原生槽位）；原生 RP/1 用 spec/rp1，旧稿用 revise_prototype。brief 开启任务决策流：先用 {brief} 取决策表，校验 design 任务决策后配合 spec 或 director 生成可编辑 RP9。',
     inputSchema: { type: 'object', properties: {
-      design: DESIGN_INPUT_SCHEMA,
+      brief: { type: 'string' },
+      design: { type: 'object' },
+      legacyBrief: { type: 'boolean' },
+      director: { type: ['object', 'string'] },
       recipe: { type: 'string', description: '归档范例，仅按已知 ID 主动请求' },
       rp1: { type: 'string' },
       spec: { oneOf: [
@@ -3924,9 +3996,9 @@ export const sessionTools = [
       verifyViewport: { type: 'object' },
       virtualClock: { type: 'boolean' },
       includeStoryboard: { type: 'boolean' },
-    }, required: ['output'], additionalProperties: false },
+    }, anyOf: [{ required: ['output'] }, { required: ['brief'] }, { required: ['director'] }, { required: ['design'] }], additionalProperties: false },
     handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
-      if(input.design!==undefined)return (async()=>{
+      if(input.design!==undefined&&!isTaskDecisionDesign(input.design))return (async()=>{
         const { generateCreativeDesign }=await import('../studio/mcp-adapter.mjs');
         const preview=includeImage ?? (!verify && input.verifyMode!=='fast');
         return generateCreativeDesign({...input,verify}, {

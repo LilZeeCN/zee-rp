@@ -5,8 +5,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generatePrototype } from '../scripts/mcp-tools.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
-import { verifyOfficialPreview } from '../scripts/authoring-workflow.mjs';
+import { exportPrototype, verifyOfficialPreview } from '../scripts/authoring-workflow.mjs';
 import { nativeCheck } from '../scripts/native-check.mjs';
+import { field, parsePayload } from '../scripts/parse-payload.mjs';
+import { readRecords } from '../scripts/rp-records.mjs';
+import { fileURLToPath } from 'node:url';
 
 const read = name => JSON.parse(readFileSync(new URL('../examples/composition/' + name + '.json', import.meta.url)));
 const click = target => ({action:'click',target});
@@ -137,4 +140,65 @@ test('coordinate-free pages accept an independent state flow without a duplicate
   assert.equal(built.editorHandoff.status,'passed');
   assert.equal(built.flowVerification.ready,5);
   assert.equal(readRp(readFileSync(rp)).pages[0].widgets.find(w=>w.name==='上报故障').interactions.length,1);
+});
+
+test('flagship assembles fixed/full-width dynamic panels, native chapter reveals and editable material', {timeout:90000}, async () => {
+  const wd = join(work, 'flagship');
+  mkdirSync(wd, {recursive:true});
+  const image = fileURLToPath(new URL('./fixtures/g7-transparent.png', import.meta.url));
+  const source = {language:'rp/1', domain:'web', name:'Flagship proof', pages:[{
+    id:'launch', name:'Launch', canvas:{w:1440,h:900}, composition:{
+      layout:'flagship', brand:'Orbits', title:'Orbits', displayFont:'Studio Test Sans',
+      navigation:[{label:'Finishes',target:'finishes'}],
+      blocks:[
+        {id:'hero',role:'hero',image,body:'Crafted for daylight.',cta:{label:'Choose a color',target:'finishes'}},
+        {id:'finishes',role:'configurator',title:'Two finishes.',body:'Explore the details.',reveal:'rise',options:[
+          {id:'silver',label:'Silver',image}, {id:'black',label:'Black',image},
+        ]},
+      ],
+    },
+  }]};
+  const output = join(wd,'launch.rp');
+  const built = generatePrototype({spec:source,cwd:wd,output,noCache:true});
+  assert.equal(built.status,'completed',JSON.stringify(built.diagnostics));
+  assert.equal(built.editorHandoff.mode,'report');
+  const bytes = readFileSync(output);
+  const model = readRp(bytes);
+  assert.equal(model.counts.problems,0);
+  assert.ok(model.containedWidgets.some(widget => widget.name.endsWith('Outer shadow 2')));
+  const scroll = model.pages[0].interactions.find(event => event.event === 'OnScroll');
+  assert.ok(scroll.cases[0].actions.some(action => action.className.includes('FadeWidgetAction')));
+  assert.ok(scroll.cases[0].actions.some(action => action.className.includes('MoveWidgetAction')));
+  const graphs = readRecords(bytes).filter(record => /:(Page|PanelState)$/.test(record.className)).map(parsePayload);
+  const objects = graphs.flatMap(graph => [...graph.objects.values()]);
+  const panels = objects.filter(object => object.className.endsWith(':DynamicPanel'));
+  const header = panels.find(panel => field(panel.body,'is-fixed')?.value);
+  assert.equal(field(header.body,'is-percent-width').value,true);
+  assert.equal(field(header.body,'horizontal-pin-alignment').value,1);
+  const props = objects.flatMap(object => field(object.body,'PropList')?.items ?? []);
+  assert.ok(props.some(prop => field(field(prop,'Value'),'fill-type')?.text === 'radial-gradient'));
+  for (const key of [72,73]) {
+    assert.ok(props.some(prop => field(prop,'DOAName').value === 0xc0000000 + key && field(field(prop,'Value'),'On')?.value));
+  }
+  if (process.env.ZEE_VERIFY_COMPOSITION_OFFICIAL === '1') {
+    const font = fileURLToPath(new URL('./fixtures/fonts/studio-test-sans.ttf', import.meta.url));
+    const html = await exportPrototype({rp:output,cwd:wd,webFonts:[{family:'Studio Test Sans',src:font,weight:700}]});
+    assert.equal(html.status,'completed',JSON.stringify(html.diagnostics));
+    assert.equal(html.generatorSettings,'web-fonts');
+    const pageHtml=readFileSync(join(html.output,'launch.html'),'utf8');
+    const exportedFont=pageHtml.match(/resources\/fonts\/rp1\/[a-f0-9]+\.ttf/)?.[0];
+    assert.ok(exportedFont);
+    assert.deepEqual(readFileSync(join(html.output,exportedFont)),readFileSync(font));
+    const verified=await verifyOfficialPreview({html:html.output,page:'Launch',engine:'official',
+      viewport:{width:1200,height:900},proofDirectory:false,steps:[
+        {action:'expect',target:'Fixed navigation',expect:{width:1200,top:0,tolerance:1}},
+        {action:'expect',target:'Orbits',expect:{width:1200,tolerance:1}},
+        {action:'expect',target:'Two finishes.',expect:{visible:false}},
+        click('Finishes'),{action:'wait',ms:1100},
+        {action:'expect',target:'Two finishes.',expect:{visible:true}},
+        click('Black'),{action:'wait',ms:450},
+        {action:'expect',target:'Two finishes. · Product views',expect:{panelState:'black'}},
+      ]});
+    assert.equal(verified.status,'completed',JSON.stringify(verified.failedSteps??verified.diagnostics));
+  }
 });

@@ -1,0 +1,70 @@
+{
+  "themes": {
+    "warm-hardware": {
+      "lightBackground": "#F4F0EA", "lightText": "#211916", "lightMuted": "#6A5A50",
+      "darkBackground": "#17110F", "darkText": "#F7EEE4", "darkMuted": "#DBC5B4",
+      "lightSurface": "#F7EEE4", "darkSurface": "#30241F", "lightBorder": "#D9C5B6", "darkBorder": "#765F52",
+      "accent": "#9B542F", "accentText": "#FFFFFF",
+      "navBackground": "#17110F", "navText": "#F7EEE4", "navButton": "#30241F", "navBorder": "#765F52", "navStyle": "pill",
+      "cardRadius": 24, "imageRadius": 28, "buttonRadius": 21,
+      "heroSize": 92, "headingSize": 56, "bodySize": 18, "tracking": -2.1, "heroTracking": -4.8,
+      "overlayStart": "#21150A00", "overlayEnd": "#130B06EA", "overlayText": "#FFFFFF", "overlayMuted": "#F8EDE4",
+      "buttonStyle": "surface", "lightButton": "#F4E2D2"
+    },
+    "cold-white": {
+      "lightBackground": "#FFFFFF", "lightText": "#121827", "lightMuted": "#4D5B73",
+      "darkBackground": "#121827", "darkText": "#FFFFFF", "darkMuted": "#B5C5E2",
+      "lightSurface": "#F3F6FB", "darkSurface": "#202D46", "lightBorder": "#DDE5F2", "darkBorder": "#394F74",
+      "accent": "#214DE8", "accentText": "#FFFFFF",
+      "navBackground": "#FFFFFF", "navText": "#17233B", "navButton": "#F3F6FB", "navBorder": "#DDE5F2", "navStyle": "text",
+      "cardRadius": 16, "imageRadius": 14, "buttonRadius": 8,
+      "heroSize": 76, "headingSize": 51, "bodySize": 18, "tracking": -1.8, "heroTracking": -3.4,
+      "buttonStyle": "solid", "lightButton": "#E7ECFF"
+    },
+    "deep-space": {
+      "lightBackground": "#EDF5FC", "lightText": "#081B31", "lightMuted": "#36536E",
+      "darkBackground": "#07111F", "darkText": "#E9F5FF", "darkMuted": "#A6BCD6",
+      "lightSurface": "#DAEBF9", "darkSurface": "#10243A", "lightBorder": "#A7C5DD", "darkBorder": "#285071",
+      "accent": "#55D6FF", "accentText": "#06101B",
+      "navBackground": "#07111F", "navText": "#E9F5FF", "navButton": "#10243A", "navBorder": "#6BBECC", "navStyle": "outline",
+      "cardRadius": 12, "imageRadius": 10, "buttonRadius": 10,
+      "heroSize": 84, "headingSize": 55, "bodySize": 18, "tracking": -1.7, "heroTracking": -3.6,
+      "buttonStyle": "solid", "lightButton": "#DAEBF9"
+    },
+    "editorial": {
+      "lightBackground": "#E9E7DD", "lightText": "#181913", "lightMuted": "#515446",
+      "darkBackground": "#191A14", "darkText": "#F8F5E5", "darkMuted": "#C4C2AC",
+      "lightSurface": "#F2F0E6", "darkSurface": "#282A1F", "lightBorder": "#9D9F8E", "darkBorder": "#7C8068",
+      "accent": "#D7FF3F", "accentText": "#16180D",
+      "navBackground": "#D7FF3F", "navText": "#16180D", "navButton": "#D7FF3F", "navBorder": "#16180D", "navStyle": "outline",
+      "cardRadius": 0, "imageRadius": 0, "buttonRadius": 0,
+      "heroSize": 112, "headingSize": 65, "bodySize": 19, "tracking": -2.6, "heroTracking": -4.5,
+      "buttonStyle": "outline", "lightButton": "#D7FF3F"
+    }
+  },
+  "themeRanges": {
+    "cardRadius": [0, 64], "imageRadius": [0, 64], "buttonRadius": [0, 28],
+    "heroSize": [44, 128], "headingSize": [26, 76], "bodySize": [13, 22],
+    "tracking": [-8, 8], "heroTracking": [-8, 8]
+  },
+  "themeChoices": {
+    "navStyle": ["text", "outline", "pill"], "buttonStyle": ["solid", "outline", "surface"]
+  },
+  "hero": {
+    "split-left": {"frame": [560, 520], "safeSide": "left", "contain": true},
+    "split-right": {"frame": [560, 520], "safeSide": "right", "contain": true},
+    "centered": {"frame": [944, 416], "safeSide": "none"},
+    "editorial": {"frame": [1920, 820], "safeSide": "center"}
+  },
+  "bento": {
+    "left-large": [[0, 0, 576, 484], [592, 0, 352, 234], [592, 250, 352, 234]],
+    "right-large": [[368, 0, 576, 484], [0, 0, 352, 234], [0, 250, 352, 234]],
+    "two-wide": [[0, 0, 464, 360], [480, 0, 464, 360]],
+    "three-across": [[0, 0, 304, 334], [320, 0, 304, 334], [640, 0, 304, 334]],
+    "asymmetric": [[0, 0, 544, 318], [560, 0, 384, 318], [0, 334, 384, 292], [400, 334, 544, 292]]
+  },
+  "detail": {"compact": [472, 402], "standard": [472, 502], "airy": [472, 558]},
+  "configurator": [642, 428],
+  "showcase": [944, 416],
+  "tileCaption": 112
+}

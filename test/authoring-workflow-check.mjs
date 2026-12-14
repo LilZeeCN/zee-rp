@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { spawnPythonSync } from '../scripts/python.mjs';
+import { packRelease } from '../scripts/pack-release.mjs';
 
 const root = process.env.AXURE_TEST_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.env.AXURE_AUTHORING_OUTPUT;
@@ -198,11 +199,8 @@ try {
     assert.equal(result.ok, false); assert(result.diagnostics.every(d => !d.pointer.includes('diagnostic-stub')));
   });
   await check('runtime detects changed disk in an isolated checkout, without editing the working implementation', async () => {
-    const isolated = join(work, 'isolated'); mkdirSync(isolated);
-    for (const dir of ['scripts', 'bin', 'studio']) cpSync(join(root, dir), join(isolated, dir), { recursive: true });
-    cpSync(join(root, 'package.json'), join(isolated, 'package.json'));
-    mkdirSync(join(isolated, 'references'));
-    cpSync(join(root, 'references/rp-language.schema.json'), join(isolated, 'references/rp-language.schema.json'));
+    const isolated = join(work, 'isolated');
+    packRelease(isolated);
     const code = `import {runtimeInfo} from ${JSON.stringify('file://' + join(isolated, 'scripts/authoring-workflow.mjs'))};
       import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(join(isolated, 'scripts/fingerprint-probe.py'))},'# probe');
       writeFileSync(${JSON.stringify(join(isolated, 'studio/runtime.mjs'))},'// changed runtime');

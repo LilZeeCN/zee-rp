@@ -177,13 +177,25 @@ internal static class Worker
         }
     }
 
-    private static void Export(object file, string destination)
+    private static void Export(object file, string destination, string[] cssFonts)
     {
         var doc = Document(file);
         var config = Construct(Pick("lOc0.fOcS", "UIGf.dIGM"), doc);
         using ((IDisposable)config)
         {
             Call(config, Pick("EOco", "qIGp"), destination);
+            if (cssFonts.Length > 0)
+            {
+                var fonts = (IList)Call(config, Pick("NO3P", "LI7J"));
+                for (int i = 0; i < cssFonts.Length; i++)
+                {
+                    object webFont = Construct(Pick("lOJc.wOJA", "kbtK.qbtg"), config, "RP1 font " + (i + 1));
+                    Set(webFont, "FontFace", true);
+                    Set(webFont, "Text", cssFonts[i]);
+                    fonts.Add(webFont);
+                }
+                Call(config, Pick("sO38", "CI7O"), fonts);
+            }
             object generator = Construct(Pick("IFrW.pFr1", "SiGn.WiGF"), config);
             object styles = Get(doc, "StyleSheet");
 
@@ -258,7 +270,7 @@ internal static class Worker
                             break;
                         case "export":
                             Load(file, reqArgs[0]);
-                            Export(file, reqArgs[1]);
+                            Export(file, reqArgs[1], reqArgs.Skip(2).ToArray());
                             break;
                         default:
                             throw new ArgumentException("Unsupported daemon operation: " + op);
@@ -330,7 +342,7 @@ internal static class Worker
                         break;
                     case "export":
                         Load(file, args[5]);
-                        Export(file, args[6]);
+                        Export(file, args[6], args.Skip(7).ToArray());
                         break;
                     default:
                         throw new ArgumentException("Unsupported operation: " + command);

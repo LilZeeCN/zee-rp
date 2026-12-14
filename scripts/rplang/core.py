@@ -565,23 +565,23 @@ GEOMETRY = {"x", "y", "w", "h", "flex", "colSpan", "rowSpan", "right", "bottom",
             "after", "afterGap", "alignX", "pin", "pinGap"}
 STYLE_EXTRAS = {"rotation", "opacity", "strokeWidth", "borderSides", "borderTop", "borderBottom", "borderLeft", "borderRight",
                 "backdropBlur", "shadow", "gradient", "aurora", "noise", "innerGlow"}
-TEXT = {"text", "fontFamily", "fontSize", "size", "fontWeight", "weight", "color", "align", "letterSpacing", "italic", "underline", "strikethrough", "spans"}
+TEXT = {"text", "fontFamily", "fontSize", "size", "fontWeight", "weight", "color", "align", "verticalAlignment", "letterSpacing", "italic", "underline", "strikethrough", "spans"}
 BOX = {"layout", "padding", "gap", "align", "justify", "wrap", "equalHeight", "columns",
-       "columnGap", "rowGap", "children", "fill", "stroke", "radius"} | STYLE_EXTRAS
+       "columnGap", "rowGap", "children", "fill", "stroke", "radius", "corners"} | STYLE_EXTRAS
 NODE_PROPS = {
     "box": BOX,
     "card": BOX | {"variant"},
-    "label": TEXT | {"wrap", "lineGap", "lineHeight", "maxLines", "fill", "stroke", "radius", "textPaddingX"} | STYLE_EXTRAS,
+    "label": TEXT | {"wrap", "lineGap", "lineHeight", "maxLines", "fill", "stroke", "radius", "corners", "textPaddingX"} | STYLE_EXTRAS,
     "paragraph": TEXT | {"lineGap", "lineHeight", "maxLines", "padding", "fill", "stroke", "radius", "textPaddingX"} | STYLE_EXTRAS,
-    "button": TEXT | {"variant", "fill", "stroke", "radius", "icon"} | STYLE_EXTRAS,
-    "badge": TEXT | {"variant", "fill", "stroke", "radius", "icon"} | STYLE_EXTRAS,
+    "button": TEXT | {"variant", "fill", "stroke", "radius", "icon", "iconSize"} | STYLE_EXTRAS,
+    "badge": TEXT | {"variant", "fill", "stroke", "radius", "icon", "iconSize"} | STYLE_EXTRAS,
     "input": {"value", "placeholder", "maxLength", "multiline", "readOnly", "native", "fill", "stroke", "radius", "fontSize", "fontFamily", "size", "fontWeight", "weight", "color", "align", "textPaddingX"} | STYLE_EXTRAS,
     "textarea": {"value", "placeholder", "readOnly", "native", "fill", "stroke", "radius", "fontSize", "fontFamily", "size", "fontWeight", "weight", "color", "align", "textPaddingX"} | STYLE_EXTRAS,
     "divider": {"direction", "color", "fill", "opacity"},
-    "image": {"src", "radius", "opacity", "shadow", "rotation"},
-    "icon": {"icon", "color", "fill", "stroke", "radius", "strokeWidth"} | STYLE_EXTRAS,
+    "image": {"src", "radius", "opacity", "shadow", "rotation", "fit", "focus"},
+    "icon": {"icon", "vector", "color", "fill", "stroke", "radius", "strokeWidth"} | STYLE_EXTRAS,
     "sparkline": {"points", "color", "fill", "stroke", "radius", "smooth", "strokeWidth"} | STYLE_EXTRAS,
-    "dynamic-panel": {"states"},
+    "dynamic-panel": {"states", "fullWidth", "fixed"},
     "repeater": {"dataset", "key", "template", "rowGap", "rowHeight", "pageSize", "where"},
     "when": {"condition", "then", "else", "layout", "gap"},
 }
@@ -661,7 +661,7 @@ ACTION_PROPS = {
     "send-to-back": {"target"},
     "set-image": {"target", "image", "mouseover", "mousedown", "selected", "disabled"},
     "close-current": set(),
-    "show": {"target"}, "hide": {"target"}, "toggle": {"target"},
+    "show": {"target", "animation", "duration"}, "hide": {"target", "animation", "duration"}, "toggle": {"target"},
     "enable": {"target"}, "disable": {"target"}, "focus": {"target"},
     "link": {"page"}, "open-link": {"url", "window"}, "wait": {"ms"},
     "raise-event": {"target", "event"}, "scroll-to": {"target", "direction", "duration", "easing"},

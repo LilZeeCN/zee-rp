@@ -49,6 +49,11 @@ def _state_id(level):
     return f"v{level}"
 
 
+def _state_frame(state, w, h, children):
+    return {"id": state, "root": {"type": "box", "layout": "stack", "id": "frame", "w": w, "h": h,
+                                 "children": children}}
+
+
 def _panel(node, rects, initial):
     left, top = min(t["x"] for t in rects), min(t["y"] for t in rects)
     w = max(t["x"] + t["w"] for t in rects) - left
@@ -59,9 +64,7 @@ def _panel(node, rects, initial):
     for i in order:
         t = rects[i]
         shape = {**node, **t, "id": "mark", "x": t["x"] - left, "y": t["y"] - top}
-        states.append({"id": _state_id(i), "root": {
-            "type": "box", "layout": "stack", "id": "frame", "w": w, "h": h, "children": [shape],
-        }})
+        states.append(_state_frame(_state_id(i), w, h, [shape]))
     return {
         "id": node["id"], "name": node.get("name", node["id"]), "type": "dynamic-panel",
         "x": left, "y": top, "w": w, "h": h, "states": states,
@@ -269,3 +272,67 @@ def attach_visual_relation(root, source_id, cases, path):
         if "change" in events or "onChange" in sources[0]:
             fail("E_VISUAL_RELATION", ptr(path, "from"), "The source change event already has an owner")
         events["change"] = {"cases": cases}
+
+
+def compile_bar_chart(node, path):
+    """Represent same-unit snapshots in one native panel with a shared zero origin."""
+    fields(node, {"type", "id", "name", "x", "y", "w", "h", "categories", "series",
+                  "maximum", "unit", "accent", "track", "ink", "axisColor", "ticks"}, path)
+    wid = ident(node.get("id"), ptr(path, "id"))
+    w = _integer(node.get("w"), 360, 2048, ptr(path, "w"))
+    h = _integer(node.get("h"), 100, 1200, ptr(path, "h"))
+    labels, series, unit = node.get("categories"), node.get("series"), node.get("unit")
+    ceiling = _integer(node.get("maximum"), 1, 1_000_000, ptr(path, "maximum"))
+    if not isinstance(labels, list) or not 1 <= len(labels) <= 12 or not all(isinstance(v, str) and v.strip() for v in labels):
+        fail("E_VISUAL_RELATION", ptr(path, "categories"), "Use 1–12 category labels")
+    if not isinstance(unit, str) or not unit.strip():
+        fail("E_VISUAL_RELATION", ptr(path, "unit"), "Declare the shared unit of every series")
+    if not isinstance(series, dict) or not 2 <= len(series) <= 12:
+        fail("E_VISUAL_RELATION", ptr(path, "series"), "Use 2–12 named chart states")
+    divisions = _integer(node.get("ticks", 0), 0, 10, ptr(path, "ticks"))
+    graph_height = h - (31 if divisions else 0)
+    pitch = graph_height // len(labels)
+    if pitch < 30:
+        fail("E_VISUAL_RELATION", ptr(path, "h"), "Give each bar at least 30 px")
+    origin, value_room = 148, 104
+    plot = w - origin - value_room
+    states = []
+    for state, values in series.items():
+        sp = ptr(ptr(path, "series"), state)
+        ident(state, sp)
+        if not isinstance(values, list) or len(values) != len(labels):
+            fail("E_VISUAL_RELATION", sp, "Each categories entry requires one numeric value")
+        children = []
+        if divisions:
+            line_color = node.get("axisColor", "#E6E9EF")
+            for i in range(divisions + 1):
+                tick_x = origin + round(plot * i / divisions)
+                tick_value = round(ceiling * i / divisions)
+                children.extend([
+                    {"type":"box", "id":f"{state}Grid{i}", "fill":line_color,
+                     "x":tick_x, "y":0, "w":1, "h":graph_height},
+                    {"type":"label", "id":f"{state}Tick{i}", "text":str(tick_value),
+                     "x":tick_x - 18, "y":graph_height + 3, "w":36, "h":22,
+                     "fontSize":11, "align":"center", "verticalAlignment":"middle",
+                     "color":node.get("ink", "#43525A")},
+                ])
+        for i, (category, value) in enumerate(zip(labels, values)):
+            value = _integer(value, 0, ceiling, ptr(sp, i))
+            y = pitch * i
+            label_style = {"fontSize": 14, "color": node.get("ink", "#43525A"),
+                           **({"verticalAlignment": "middle"} if divisions else {})}
+            children.extend([
+                {"type": "label", "id": f"{state}Category{i}", "text": category,
+                 "x": 0, "y": y, "w": origin - 12, "h": 28, **label_style},
+                *([] if divisions else [{"type":"box", "id":f"{state}Track{i}", "fill":node.get("track", "#E7ECEA"),
+                                         "x":origin, "y":y + 7, "w":plot, "h":14, "radius":6}]),
+                {"type": "label", "id": f"{state}Value{i}", "text": f"{value} {unit}",
+                 "x": origin + plot + 14, "y": y, "w": value_room - 14, "h": 28, "align": "right", **label_style},
+            ])
+            width = (2 * value * plot + ceiling) // (2 * ceiling)
+            if width:
+                children.append({"type": "box", "id": f"{state}Bar{i}", "fill": node.get("accent", "#286454"),
+                                 "x": origin, "y": y + 7, "w": width, "h": 14, "radius": 6})
+        states.append(_state_frame(state, w, h, children))
+    return {"type": "dynamic-panel", "id": wid, "name": node.get("name", wid), "w": w, "h": h,
+            **{key: node[key] for key in ("x", "y") if key in node}, "states": states}

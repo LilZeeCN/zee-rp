@@ -48,6 +48,7 @@ export class JobManager {
       ...(input.source ? { source: resolveInWork(input.source) } : {}),
       ...(input.sourcePath ? { sourcePath: resolveInWork(input.sourcePath) } : {}),
       ...(typeof input.spec === 'string' && !input.spec.trimStart().startsWith('{') ? { spec: resolveInWork(input.spec) } : {}),
+      ...(typeof input.director === 'string' ? { director: resolveInWork(input.director) } : {}),
       ...(input.rp ? { rp: resolveInWork(input.rp) } : {}),
       ...(input.baseRp ? { baseRp: resolveInWork(input.baseRp) } : {}),
       ...(input.template ? { template: resolveInWork(input.template) } : {}),
@@ -57,7 +58,7 @@ export class JobManager {
     delete args.async;
     const inputHashes = {};
     const designSources=Array.isArray(args.design?.pages)?args.design.pages.map(p=>p?.source):[args.design?.source];
-    for (const file of [...designSources.map(resolveInWork),resolveInWork(args.design?.draft?.path),args.source, args.sourcePath,
+    for (const file of [...designSources.map(resolveInWork),resolveInWork(args.design?.draft?.path),args.source, args.sourcePath, typeof args.director === 'string' ? args.director : null,
       typeof args.spec === 'string' && !args.spec.trimStart().startsWith('{') ? args.spec : null,
       args.baseRp, args.template, ...(type === 'revise-prototype' ? [args.rp, `${args.rp}.baseline.json`] : [])].filter(Boolean)) {
       const path = resolve(file);
@@ -95,7 +96,7 @@ export class JobManager {
           job.validation = job.result.verification ?? null;
           job.completedAt = new Date().toISOString();
           job.stdout = '';
-          this.complete(job, code, code === 0 && !['completed', 'merged', 'planned', 'awaiting-mapping'].includes(job.result.status) ? '工作进程未返回成功状态' : '');
+          this.complete(job, code, code === 0 && !['completed', 'merged', 'planned', 'awaiting-mapping', 'needs-design-decisions', 'design-valid', 'needs-storyboard', 'needs-business-source', 'storyboard-valid'].includes(job.result.status) ? '工作进程未返回成功状态' : '');
         } catch { this.complete(job, code ?? 1, '生成子进程未返回完整结果；请查看 stderr 和保留的构建现场。'); }
       });
       child.stdin.end(JSON.stringify({ type: job.type, arguments: job.input, inputHashes: job.inputHashes }));

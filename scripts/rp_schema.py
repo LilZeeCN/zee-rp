@@ -120,11 +120,14 @@ def language_schema():
               "size": ref("sizePair"),
               **{k: event_value for k, event in EVENT_SHORTHANDS.items() if event not in PANEL_GESTURES and event != "itemload"},
               **{k: ref("size") if k in {"w", "h"} else string_expr if k == "anchor" else ref("coordExpr") if k in {"x", "y", "right", "bottom"} else numeric for k in GEOMETRY}}
+    position_ratio = {"type": "number", "minimum": 0, "maximum": 1}
+    defs["imageFocus"] = obj({"x": position_ratio, "y": position_ratio})
+    defs["panelBackdrop"] = obj({"fill": string_expr, "src": ref("src")})
     defs["panelState"] = {
         "type": "object",
         "properties": {
             "id": ident, "state": ident, "name": text, "title": text, "label": text,
-            "root": ref("node"), "children": ref("children"),
+            "root": ref("node"), "children": ref("children"), "backdrop": ref("panelBackdrop"),
             "layout": ref("layout"),
             "w": ref("size"), "h": ref("size"), "gap": numeric, "padding": padding,
             "align": ref("alignBox"),
@@ -161,6 +164,14 @@ def language_schema():
         "spans": array({"type": "object"}), "points": array(number),
         "borderSides": ref("borderSides"), "shadow": ref("dataValue"),
         "direction": ref("direction"), "src": ref("src"),
+        "fullWidth": boolean_t, "fit": {"enum": ["stretch", "cover"]}, "focus": ref("imageFocus"),
+        "fixed": obj({"horizontal": {"enum": ["left", "center", "right"]},
+                      "vertical": {"enum": ["top", "center", "bottom"]}, "keepInFront": boolean_t,
+                      "marginX": numeric, "marginY": numeric}),
+        "corners": {**array({"enum": ["topLeft", "topRight", "bottomRight", "bottomLeft"]}), "uniqueItems": True},
+        "gradient": either(string_expr, obj({"type": {"enum": ["linear", "radial"]}, "angle": numeric,
+                           "center": ref("imageFocus"), "from": string_expr, "to": string_expr,
+                           "stops": array(either(string_expr, obj({"color": string_expr, "offset": position_ratio}, ["color"])), 2)})),
     }
     numeric_fields = {"x", "y", "flex", "gap", "columnGap", "fontSize", "fontWeight", "lineGap", "lineHeight", "radius", "headerHeight", "headerRadius", "rowRadius", "tableGap", "inputHeight", "inputRadius", "titleFontSize", "submitHeight", "labelWidth", "headerFontSize", "headerFontWeight", "width", "listWidth", "masterWidth", "bodyHeight"}
 
@@ -556,15 +567,74 @@ def language_schema():
     ]
     defs["compositionVisual"] = json.loads(Path(__file__).with_name("rplang").joinpath("visual-relations-contract.json").read_text(encoding="utf-8"))
     defs["compositionComparison"] = COMPARISON_CONTRACT
-    defs["composition"] = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
+    ordinary_composition = obj({"look": {"enum": sorted(COMPOSITION_CONTRACT["lookDescriptions"])}, "brand": nonempty,
         "visual": ref("compositionVisual"), "comparison": ref("compositionComparison"),
         "title": nonempty, "layout": {"enum": COMPOSITION_CONTRACT["layouts"]},
         "navigation": obj({"id": ident, "label": nonempty, "goto": ident}, ["id", "label", "goto"]),
         "blocks": {**array({"oneOf": block_shapes}), "maxItems": 48}}, ["title", "blocks"])
+    reveal_effect = {"enum": ["fade", "rise"]}
+    route = obj({"label": nonempty, "target": ident}, ["label", "target"])
+    design = json.loads(Path(__file__).with_name("flagship-design.json").read_text(encoding="utf-8"))
+    names = {"enum": list(design["themes"])}
+    tokens = {"preset": names}
+    for token in design["themes"]["warm-hardware"]:
+        if token in design["themeRanges"]:
+            low, high = design["themeRanges"][token]
+            tokens[token] = {"type": "number", "minimum": low, "maximum": high}
+        elif token in design["themeChoices"]:
+            tokens[token] = {"enum": design["themeChoices"][token]}
+        else:
+            suffix = "([0-9a-fA-F]{2})?" if token in {"overlayStart", "overlayEnd"} else ""
+            tokens[token] = {"type": "string", "pattern": "^#[0-9a-fA-F]{6}" + suffix + "$"}
+    theme = either(names, obj(tokens))
+    tile = obj({"id": ident, "title": nonempty, "body": text, "image": ref("src"),
+                "focus": ref("imageFocus"), "icon": text}, ["id", "title"])
+    finish = obj({"id": ident, "label": nonempty, "image": ref("src")}, ["id", "label", "image"])
+    stage = obj({"id": ident, "label": nonempty, "body": text, "image": ref("src")}, ["id", "label", "image"])
+    metric = obj({"value": nonempty, "label": nonempty}, ["value", "label"])
+    tier = obj({"id": ident, "title": nonempty, "body": text, "price": text,
+                "items": {**array(nonempty, 1), "maxItems": 5}, "featured": {"type": "boolean"}},
+               ["id", "title", "items"])
+    align = {"enum": ["left", "center", "right"]}
+    chapter_types = {
+        "hero": ({"image": ref("src"), "imagePlacement": {"const": "product"}, "cta": route,
+                  "variant": {"enum": list(design["hero"])},
+                  "textSide": {"enum": ["left", "right", "top", "bottom", "center", "none"]}}, ["image"]),
+        "bento": ({"tiles": {**array(tile, 2), "maxItems": 4}, "variant": {"enum": list(design["bento"])},
+                   "treatment": {"enum": ["overlay", "surface"]}}, ["tiles"]),
+        "detail": ({"image": ref("src"), "imageSide": {"enum": ["left", "right"]},
+                    "spacing": {"enum": list(design["detail"])}}, ["image"]),
+        "configurator": ({"titleLines": {"type": "integer", "minimum": 1, "maximum": 3},
+                          "options": {**array(finish, 2), "maxItems": 4}}, ["options"]),
+        "statement": ({"align": align}, []),
+        "metrics": ({"align": align, "metrics": {**array(metric, 2), "maxItems": 4}}, ["metrics"]),
+        **{role: ({"options": {**array(stage, 2), "maxItems": 6}}, ["options"]) for role in ("showcase", "tabs")},
+        **{role: ({"tiers": {**array(tier, 2), "maxItems": 4}}, ["tiers"]) for role in ("comparison", "tiers")},
+    }
+    chapters = [obj({"id": ident, "role": {"const": role}, "title": nonempty, "eyebrow": text, "body": text,
+                     "tone": {"enum": ["light", "dark"]}, "reveal": reveal_effect, **props}, ["id", "role", *required])
+                for role, (props, required) in chapter_types.items()]
+    bento = chapters[list(chapter_types).index("bento")]
+    bento["allOf"] = [
+        {"if": {"properties": {"variant": {"const": variant}},
+                **({"required": ["variant"]} if variant != "left-large" else {})},
+         "then": {"properties": {"tiles": {"minItems": len(rects), "maxItems": len(rects)}}}}
+        for variant, rects in design["bento"].items()
+    ] + [{"if": {"not": {"properties": {"treatment": {"const": "surface"}}, "required": ["treatment"]}},
+          "then": {"properties": {"tiles": {"items": {"required": ["image"]}}}}}]
+    flagship = obj({"layout": {"const": "flagship"}, "brand": nonempty, "title": nonempty, "displayFont": nonempty,
+                    "theme": theme, "artDirection": theme, "navigation": {**array(route), "maxItems": 4},
+                    "blocks": {**array({"oneOf": chapters}, 1), "maxItems": 12}},
+                   ["layout", "brand", "title", "blocks"])
+    flagship["not"] = {"required": ["theme", "artDirection"]}
+    defs["composition"] = either(ordinary_composition, flagship)
+    reveal = obj({"target": ref("reference"), "effect": reveal_effect,
+                  "duration": nonnegative_int, "offset": nonnegative_int}, ["target"])
     page = obj({"id": ident, "name": text, "device": {"enum": sorted(DEVICE_CANVAS_PRESETS)}, "shell": {"enum": sorted(DEVICE_CANVAS_PRESETS)},
                 "domain": {"enum": ["web", "mobile", "doc", "test"]},
                 "canvas": either(obj({"w": {"type": "number", "exclusiveMinimum": 0}, "h": {"type": "number", "exclusiveMinimum": 0}}, ["w", "h"]), {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2}),
                 "root": ref("node"), "composition": ref("composition"), "on": ref("events"), "onLoad": event_value,
+                "alignment": {"enum": ["left", "center"]}, "reveal": array(reveal),
                 "reflow": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"enum": ["row", "column"]}}},
                 "layout": either(ref("node"), array(ref("node"))), "slot": special["slots"], "views": selection_views,
                 "master": master_ref, "masters": either(ident, array(master_ref)),

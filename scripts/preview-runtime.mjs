@@ -1,3 +1,4 @@
+import { checkFinalExport } from './preview-final-file.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -292,6 +293,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
           const labels = new Set(names.map(labelKey));
           const baseRect = d.getElementById('base')?.getBoundingClientRect();
           const probe = w.__zeeRpPreviewProbe;
+          const textMeasure = d.createElement('canvas').getContext('2d');
           const widgets = [...new Set([...labelElements, ...nativeElements])]
             .filter(el => el.tagName !== 'SCRIPT' && !el.classList.contains('panel_state'))
             .flatMap(el => {
@@ -367,6 +369,56 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                 const clientX = hit.left + hit.width / 2, clientY = hit.top + hit.height / 2;
                 const receiver = d.elementFromPoint(clientX, clientY);
                 const textVal = input ? input.value : (el.innerText?.trim() ?? '');
+                const activeState = panelState && [...el.children].find(child => child.classList.contains('panel_state')
+                  && child.getAttribute('data-label') === panelState && w.getComputedStyle(child).display !== 'none');
+                const cssBackdrop = activeState && w.getComputedStyle(activeState).backgroundImage;
+                const backgroundUrl = cssBackdrop && /^url\(["']?(.*?)["']?\)$/.exec(cssBackdrop)?.[1];
+                probe.loadedBackdrops ??= new Map();
+                if (backgroundUrl && !probe.loadedBackdrops.has(backgroundUrl)) {
+                  const asset = new w.Image();
+                  asset.src = backgroundUrl;
+                  probe.loadedBackdrops.set(backgroundUrl, asset);
+                }
+                const image = el.matches('img') ? el : (el.querySelector('img[id$="_img"]') ?? probe.loadedBackdrops.get(backgroundUrl));
+                const textBox = el.querySelector('.text');
+                let textFits = null, textInk = null;
+                if (textBox && visible && textVal) {
+                  const range = d.createRange();
+                  const walker = d.createTreeWalker(textBox, w.NodeFilter.SHOW_TEXT);
+                  const lines = [];
+                  for (let textNode = walker.nextNode(); textNode; textNode = walker.nextNode()) {
+                    if (!textNode.textContent.trim()) continue;
+                    const style = w.getComputedStyle(textNode.parentElement);
+                    textMeasure.font = [style.fontStyle,style.fontWeight,style.fontSize,style.fontFamily].join(' ');
+                    const metrics = textMeasure.measureText(textNode.textContent);
+                    range.selectNodeContents(textNode);
+                    for (const rect of range.getClientRects()) {
+                      if (!rect.width || !rect.height) continue;
+                      const baseline = rect.top + metrics.fontBoundingBoxAscent;
+                      lines.push({ left:rect.left, right:rect.right, top:baseline - metrics.actualBoundingBoxAscent,
+                        bottom:baseline + metrics.actualBoundingBoxDescent });
+                    }
+                  }
+                  if (lines.length) textInk = {
+                    y1: offY + Math.min(...lines.map(line => line.top)),
+                    y2: offY + Math.max(...lines.map(line => line.bottom)),
+                  };
+                  textFits = lines.length > 0 && lines.every(rect => rect.left >= r.left - 1.5 && rect.right <= r.right + 1.5
+                    && rect.top >= r.top - 1.5 && rect.bottom <= r.bottom + 1.5);
+                }
+                const vectorParts = [...el.querySelectorAll('[data-label*="--vector-"]')];
+                const vectorRendered = visible && vectorParts.length > 0 && vectorParts.every(part => {
+                  const bounds = part.getBoundingClientRect();
+                  const surface = part.querySelector(':scope > div[id$="_div"]');
+                  const style = surface && w.getComputedStyle(surface);
+                  const svg = part.querySelector('img[id$="_img"]');
+                  const exportedShape = svg && /\.svg(?:[?#]|$)/i.test(svg.currentSrc) && svg.complete && svg.naturalWidth > 0;
+                  const styledShape = style && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'
+                    && (style.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+                      ['Top','Right','Bottom','Left'].some(side => parseFloat(style['border' + side + 'Width']) > 0));
+                  return bounds.width > 0 && bounds.height > 0 && w.getComputedStyle(part).visibility !== 'hidden'
+                    && (exportedShape || styledShape);
+                });
                 return [{
                   id: el.id, officialId: officialId ?? null,
                   ...(clone ? { domRowSuffix: Number(clone[2]), rowKey: clone[2], repeaterOwnerScope,
@@ -380,6 +432,13 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   ...(input?.type === 'checkbox' || input?.type === 'radio' ? {checked:Boolean(input.checked)} : {}),
                   ...(input?.tagName === 'SELECT' ? {selectedOptions:Array.from(input.selectedOptions,option=>option.value)} : {}),
                   hitTarget: Boolean(visible && receiver && el.contains(receiver)),
+                  assetLoaded: Boolean(visible && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0),
+                  textFits, textInk, domTop: offY + r.top, domBottom: offY + r.bottom, domHeight:r.height,
+                  vectorRendered: Boolean(vectorRendered),
+                  inViewport: Boolean(visible && r.left + offX >= -1 && r.right + offX <= window.innerWidth + 1
+                    && r.top + offY >= -1 && r.bottom + offY <= window.innerHeight + 1),
+                  focused: Boolean(input && d.activeElement === input),
+                  domWidth: r.width,
                   inputId: input?.id ?? null,
                   inputTag: input?.tagName?.toLowerCase() ?? null,
                   panelState,
@@ -750,7 +809,7 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
       : (actualText.trim() === String(expText).trim() || normVerifyWs(actualText) === normVerifyWs(expText));
     if (!widget || !textMatched) failures.push({ field: 'text', expected: expText, actual: widget?.text ?? null });
   }
-  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState', 'hitTarget']) {
+  for (const field of ['value', 'visible', 'enabled', 'checked', 'panelState', 'hitTarget', 'assetLoaded', 'textFits', 'inViewport', 'focused', 'vectorRendered']) {
     const value = field === 'visible' && (widget || knownTarget) ? Boolean(widget?.visible) : widget?.[field];
     if (field in expected && value !== expected[field]) {
       failures.push({ field, expected: expected[field], actual: value ?? null });
@@ -760,9 +819,38 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
       || JSON.stringify(widget.selectedOptions)!==JSON.stringify(expected.selectedOptions))) {
     failures.push({field:'selectedOptions',expected:expected.selectedOptions,actual:widget?.selectedOptions??null});
   }
-  for (const field of ['width', 'height', 'x', 'y', 'left', 'right', 'top', 'bottom']) {
+  for (const field of ['domWidth', 'width', 'height', 'x', 'y', 'left', 'right', 'top', 'bottom']) {
     if (field in expected && (typeof widget?.[field] !== 'number' || Math.abs(widget[field] - expected[field]) > (['width', 'height'].includes(field) ? 0.5 : tol))) {
       failures.push({ field, expected: expected[field], actual: widget?.[field] ?? null });
+    }
+  }
+  for (const [field, measured] of [['minWidth','domWidth'],['minHeight','domHeight']]) {
+    if (field in expected && (!widget || !(widget[measured] >= expected[field]))) {
+      failures.push({ field, expected: expected[field], actual: widget?.[measured] ?? null });
+    }
+  }
+  const referenceWidget = target => {
+    let symbol;
+    try { symbol = map?.symbols?.length ? resolvePreviewSymbol(map,target,{activePageName:observation.page}) : null; }
+    catch { /* External preview IDs may be addressed directly. */ }
+    return findWidgetMatch(observation,symbol,target,{rowIndex:step.rowIndex}).widget;
+  };
+  if (expected.verticalCenter) {
+    const {relative,tolerance = 3} = expected.verticalCenter;
+    const container = referenceWidget(relative);
+    const ink = widget?.textInk;
+    const insets = ink && container ? [ink.y1 - container.domTop, container.domBottom - ink.y2] : null;
+    const delta = insets ? Math.abs(insets[0] - insets[1]) / 2 : null;
+    if (delta === null || !insets.every(Number.isFinite) || delta > tolerance || Math.min(...insets) < 3) {
+      failures.push({field:'verticalCenter',expected:{relative,tolerance},actual:{delta,insets}});
+    }
+  }
+  if (expected.inkGap) {
+    const {after,minimum} = expected.inkGap;
+    const previous = referenceWidget(after)?.textInk;
+    const actual = previous && widget?.textInk ? widget.textInk.y1 - previous.y2 : null;
+    if (!Number.isFinite(actual) || actual < minimum) {
+      failures.push({field:'inkGap',expected:{after,minimum},actual});
     }
   }
   if ('dx' in expected) {
@@ -1143,6 +1231,15 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
   if (rpPath) assertNotProtected(rpPath);
   if (baselinePath) assertNotProtected(baselinePath);
   const rpHash = rpPath ? createHash('sha256').update(readFileSync(rpPath)).digest('hex') : null;
+  let finalFile;
+  if (input.expectedRpSha256 !== undefined) {
+    try {
+      if (engine !== 'official') throw Object.assign(new Error('最终文件回放需要 engine: official。'), { code: 'E_HTML_FINAL_INPUT' });
+      finalFile = checkFinalExport(rpPath, htmlInputDir, input.expectedRpSha256);
+    } catch (error) {
+      return { status: 'failed', code: error.code, diagnostics: [{ code: error.code, message: error.message }] };
+    }
+  }
   if (sourcePath) assertNotProtected(sourcePath);
   if (htmlInputDir) assertNotProtected(htmlInputDir);
   for (const [kind, p] of [['screenshot', screenshotPath], ['storyboard', storyboardPath]]) {
@@ -1296,7 +1393,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
     }
   }
   timings.prepareHtmlMs = Math.round(performance.now() - htmlStarted);
-  const extraNames = steps.flatMap(s => typeof s.target === 'string' ? [s.target] : []);
+  const extraNames = steps.flatMap(s => [s.target,s.expect?.verticalCenter?.relative,s.expect?.inkGap?.after]
+    .filter(target => typeof target === 'string'));
   const mapNames = map ? map.symbols.flatMap(s => [s.name, s.display, s.label]).filter(Boolean) : [];
   const officialIds = (map?.symbols ?? []).map(s => s.officialId).filter(Boolean);
   for (const step of steps) {
@@ -1612,8 +1710,30 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
 
         if (step.action === 'click') {
           if (!widget.enabled) throw Object.assign(new Error(`目标 "${step.target}" 当前被禁用。`), { code: 'E_PREVIEW_DISABLED', stepIndex: i });
-          await page.mouseClick(widget.centerX, widget.centerY);
+          const x = widget.centerX + (step.dx ?? 0);
+          const y = widget.centerY + (step.dy ?? 0);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || outsideViewport({ centerX:x, centerY:y })) {
+            throw Object.assign(new Error('点击位置超出当前预览视口。'), { code:'E_PREVIEW_OUTSIDE_VIEWPORT', stepIndex:i });
+          }
+          await page.mouseClick(x, y);
           if (!input.fast || activeEngine === 'official') await new Promise(r => setTimeout(r, 60));
+        } else if (step.action === 'press') {
+          const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, Home: 36, End: 35 };
+          const key = step.key;
+          const ascii = typeof key === 'string' && /^[a-z]$/.test(key);
+          const unicode = typeof key === 'string' && /^[㐀-鿿]$/u.test(key);
+          if (!ascii && !unicode && !Object.hasOwn(codes, key)) {
+            throw Object.assign(new Error('不支持的键盘验收按键。'), { code: 'E_VERIFY_INPUT', stepIndex: i });
+          }
+          if (unicode) {
+            await page.send('Input.dispatchKeyEvent', { type:'char', key, text:key, unmodifiedText:key });
+          } else {
+            const upper = ascii ? key.toUpperCase() : null;
+            const args = { key, code: upper ? 'Key' + upper : key, windowsVirtualKeyCode: upper ? upper.charCodeAt(0) : codes[key] };
+            await page.send('Input.dispatchKeyEvent', { ...args, type: ascii ? 'keyDown' : 'rawKeyDown',
+              ...(ascii ? { text:key, unmodifiedText:key } : {}) });
+            await page.send('Input.dispatchKeyEvent', { ...args, type:'keyUp' });
+          }
         } else if (step.action === 'fill') {
           if (!widget.enabled) throw Object.assign(new Error(`目标 "${step.target}" 当前被禁用。`), { code: 'E_PREVIEW_DISABLED', stepIndex: i });
           if (!widget.inputId) throw Object.assign(new Error(`目标 "${step.target}" 不含原生表单输入控件。`), { code: 'E_PREVIEW_INPUT', stepIndex: i });
@@ -1789,6 +1909,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
             y: finalMatch.widget.y,
             width: finalMatch.widget.width,
             height: finalMatch.widget.height,
+            ...Object.fromEntries(['domWidth','domHeight','textInk','domTop','domBottom','vectorRendered','assetLoaded']
+              .filter(key => key in finalMatch.widget).map(key => [key, finalMatch.widget[key]])),
             ...Object.fromEntries(STYLE_EXPECT_FIELDS.filter(key => key in (step.expect || {})).map(key => [key, finalMatch.widget[key]])),
           };
         }
@@ -1916,6 +2038,14 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
       }), { flag: 'wx' });
       pruneBuildCache(join(workDir, '.zee-cache'));
     } catch { /* Verification still uses the fresh browser result. */ }
+  }
+  if (finalFile) {
+    try { result.finalFile = checkFinalExport(rpPath, htmlInputDir, input.expectedRpSha256); }
+    catch (error) {
+      result.status = 'failed';
+      result.verification.behaviorVerified = false;
+      result.diagnostics = [...(result.diagnostics ?? []), { code: error.code, message: error.message }];
+    }
   }
   return finishVerification(result, { proofDirectory, rpPath, rpHash, sourcePath, map, steps, stepDetail });
 }
