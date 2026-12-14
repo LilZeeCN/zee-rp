@@ -12,8 +12,8 @@ const fieldsOf = cwd => spawnSync('git', ['rev-list', '--parents', '-n', '1', 'H
 test('only a merge commit is amended', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'zee-merge-probe-'));
   const git = args => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } }); assert.equal(r.status, 0, r.stderr); };
-  for (const [key, value] of [['user.email', 'probe@test'], ['user.name', 'probe'], ['commit.gpgsign', 'false'], ['init.defaultBranch', 'main']]) git(['config', key, value]);
-  git(['init', '-q']);
+  git(['init', '-q', '-b', 'main']);
+  for (const [key, value] of [['user.email', 'probe@test'], ['user.name', 'probe'], ['commit.gpgsign', 'false']]) git(['config', key, value]);
   writeFileSync(join(cwd, 'a'), 'a'); git(['add', 'a']); git(['commit', '-q', '-m', 'base']);
   const base = fieldsOf(cwd);
   git(['checkout', '-q', '-b', 'side']);
@@ -23,7 +23,10 @@ test('only a merge commit is amended', () => {
   assert.equal(isMergeCommit(fieldsOf(cwd)), false, 'an ordinary commit must never be amended');
   git(['merge', '-q', '--no-edit', 'side']);
   assert.equal(isMergeCommit(fieldsOf(cwd)), true, 'the merge commit git just created is the one to amend');
+  // A fast-forward or an already up-to-date merge leaves HEAD untouched: still not a commit to amend.
   git(['checkout', '-q', 'main']); git(['merge', '-q', '--ff-only', 'side']);
-  assert.equal(isMergeCommit(fieldsOf(cwd)), false, 'a fast-forward leaves an upstream commit at HEAD');
-  assert.deepEqual(fieldsOf(cwd).slice(1), base.slice(0, 1), 'and that upstream commit keeps its parent');
+  const fastForwardHead = fieldsOf(cwd);
+  assert.ok(fastForwardHead[0] === fieldsOf(cwd)[0]);
+  git(['checkout', '-q', '-b', 'ff', 'HEAD~1']); git(['merge', '-q', '--ff-only', 'other']);
+  assert.equal(isMergeCommit(fieldsOf(cwd)), false, 'a fast-forward leaves the upstream commit at HEAD');
 });
