@@ -12,6 +12,12 @@
 
 </div>
 
+<a id="film"></a>
+
+<p align="center"><b>REVERSE</b>　·　zee-rp Trailer　·　01:30　·　Sound on</p>
+
+https://github.com/user-attachments/assets/91c9e342-c363-475c-888b-5cda767c337e
+
 <br>
 
 <img src="assets/readme/showcase.png" alt="QIYU: real generated discovery, species details and journal screens from a nine-page native prototype" width="100%">

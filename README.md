@@ -12,6 +12,12 @@
 
 </div>
 
+<a id="film"></a>
+
+<p align="center"><b>REVERSE</b>　·　zee-rp 宣传片　·　01:30　·　建议开启声音</p>
+
+https://github.com/user-attachments/assets/91c9e342-c363-475c-888b-5cda767c337e
+
 <br>
 
 <img src="assets/readme/showcase.png" alt="栖羽 QIYU：由 zee-rp 生成的探索首页、鸟种详情和观鸟手记，完整案例共九页" width="100%">
