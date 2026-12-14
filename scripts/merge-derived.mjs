@@ -22,7 +22,15 @@ const fail = text => { console.error(text); process.exit(1); };
 // three fields for a merge commit, two for an ordinary one.
 export const isMergeCommit = fields => fields.length === 3;
 
+// git 在 post-merge 钩子返回之后才清理合并状态，在那之前既不能改写提交，索引也还不算定稿。
+function merging() {
+  return git(['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status === 0;
+}
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 export function finish() {
+  for (let waited = 0; merging() && waited < 15000; waited += 100) sleep(100);
+  if (merging()) fail('合并状态迟迟没有结束，派生清单未补写；稍后运行 npm run derived:sync。');
   // 只补进“刚刚由本次合并生成”的本地合并提交。快进合并的 HEAD 是上游提交，不能改写。
   const head = git(['rev-list', '--parents', '-n', '1', 'HEAD']).stdout.trim().split(' ');
   const regenerated = spawnSync(process.execPath, [join(scripts, 'sync-derived.mjs'), '--stage'], { stdio: 'inherit' });

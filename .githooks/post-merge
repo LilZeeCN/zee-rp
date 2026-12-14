@@ -1,5 +1,6 @@
 #!/bin/sh
-# 合并完成后按完整的合并结果再生派生清单，并补进刚生成的本地合并提交。
-# 合并提交的内容在任何钩子运行前就已确定，所以这件事只能放在合并之后做。
+# 合并完成后按完整的合并结果再生派生清单，并补进刚生成的本地合并提交。合并提交的内容在任何钩子运行前就已确定，
+# 所以只能放在合并之后做；而 post-merge 运行期间 git 仍处于合并状态、不允许 amend，因此脱离钩子异步执行，
+# 由脚本自己等合并状态结束后再补写。
 # 由 scripts/sync-derived.mjs --install 把 core.hooksPath 指到这里。
-node scripts/merge-derived.mjs --finish
+nohup node scripts/merge-derived.mjs --finish >/dev/null 2>&1 &
