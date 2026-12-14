@@ -1,0 +1,5 @@
+#!/bin/sh
+# 合并完成后按完整的合并结果再生派生清单，并补进刚生成的本地合并提交。
+# 合并提交的内容在任何钩子运行前就已确定，所以这件事只能放在合并之后做。
+# 由 scripts/sync-derived.mjs --install 把 core.hooksPath 指到这里。
+node scripts/merge-derived.mjs --finish

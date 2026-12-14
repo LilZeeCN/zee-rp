@@ -1,4 +1,0 @@
-#!/bin/sh
-# 合并提交不触发 pre-commit；合并结果完整落盘后在这里再生派生清单并纳入本次合并提交。
-# 由 scripts/sync-derived.mjs --install 把 core.hooksPath 指到这里。
-node scripts/sync-derived.mjs --stage

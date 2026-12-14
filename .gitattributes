@@ -11,7 +11,8 @@
 *.ico binary
 *.zip binary
 
-# 派生清单是源码树的纯函数：有合并驱动时直接再生，不做文本合并（npm run derived:install 或 prepare 写入本地配置）。
+# 派生清单是源码树的纯函数，不做文本合并：合并驱动让它可合并，post-merge 钩子按合并结果再生并补进合并提交
+# （npm run derived:install 或 prepare 写入本地配置；没有配置时退回普通文本合并，npm test 的 derived 检查兜底）。
 /package.json merge=zee-derived
 /release-manifest.json merge=zee-derived
 /test/baseline-shas.json merge=zee-derived

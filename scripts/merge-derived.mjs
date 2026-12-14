@@ -1,15 +1,40 @@
 #!/usr/bin/env node
-// git 合并驱动（.gitattributes 里的 merge=zee-derived，由 scripts/sync-derived.mjs --install 写入本地配置）。
-// 派生清单不做内容合并。驱动只负责让这个路径可合并：package.json 做真正的三方合并，其余派生物先保留当前版本。
-// 真正的再生发生在 pre-merge-commit / pre-commit：那时 git 已经把全部合并结果写回工作树。
-// 驱动运行期间其它路径可能还没落盘，所以这里绝不按工作树重新生成内容。
-// 参数依次为 git 交来的 %O（共同祖先）%A（当前版本，也就是工作树里的文件）%B（对方版本）%P（路径）。
+// 只针对派生清单（见 scripts/sync-derived.mjs），有两个职责。
+//
+// 1) git 合并驱动（.gitattributes 里的 merge=zee-derived，由 sync-derived --install 写入本地配置）。
+//    驱动运行时 git 按路径顺序处理合并，排在前面的派生物看不到排在后面的源码的合并结果，所以这里绝不重新
+//    生成内容：package.json 做真正的三方合并（files[] 取两侧并集），其余派生物先保留当前版本，让合并走完。
+//    参数依次是 git 交来的 %O（共同祖先）%A（当前版本，即工作目录里的文件）%B（对方版本）%P（路径）。
+//
+// 2) post-merge 钩子调用 --finish。合并提交的内容在任何钩子运行之前就已确定，所以等合并完成后，这里按
+//    完整的合并结果再生派生清单，并补进刚刚生成的本地合并提交。
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DERIVED } from './sync-derived.mjs';
 
-const [, , ancestor, ours, theirs, path] = process.argv;
+const scripts = dirname(fileURLToPath(import.meta.url));
+const git = args => spawnSync('git', args, { cwd: join(scripts, '..'), encoding: 'utf8' });
 const fail = text => { console.error(text); process.exit(1); };
+
+if (process.argv[2] === '--finish') {
+  // 只补进“刚刚由本次合并生成”的本地合并提交。快进合并的 HEAD 是上游提交，不能改写。
+  const head = git(['rev-list', '--parents', '-n', '1', 'HEAD']).stdout.trim().split(' ');
+  const regenerated = spawnSync(process.execPath, [join(scripts, 'sync-derived.mjs'), '--stage'], { stdio: 'inherit' });
+  if (regenerated.status !== 0) process.exit(regenerated.status ?? 1);
+  if (git(['diff', '--cached', '--quiet']).status === 0) process.exit(0);
+  if (head.length !== 2) {
+    console.error('派生清单已再生并暂存；这次是快进合并，没有改写上游提交，请把它们单独提交。');
+    process.exit(0);
+  }
+  const amended = spawnSync('git', ['commit', '--amend', '--no-edit'], { stdio: 'inherit' });
+  if (amended.status !== 0) fail('合并提交补写失败；派生清单已暂存，请手动执行 git commit --amend --no-edit。');
+  console.error('已把再生后的派生清单补进合并提交。');
+  process.exit(0);
+}
+
+const [, , ancestor, ours, theirs, path] = process.argv;
 if (!DERIVED.includes(path)) fail(`${path} 不是派生清单，不能交给这个合并驱动。`);
 if (path !== 'package.json') process.exit(0);
 

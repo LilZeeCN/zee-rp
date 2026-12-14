@@ -349,7 +349,7 @@ const LIB_SCRIPTS = [
   { script: "preview-issue.mjs", summary: "预览问题的记录和回放", evidence: "internal" },
   { script: "release-candidate.mjs", summary: "本地构建并验证 npm 发布候选", evidence: "internal" },
   { script: "sync-derived.mjs", summary: "再生并核对派生清单（脚本指纹、RP/1 schema、发布清单、files[]）", evidence: "internal" },
-  { script: "merge-derived.mjs", summary: "派生清单的 git 合并驱动：按合并后的源码再生而非文本合并", evidence: "internal" },
+  { script: "merge-derived.mjs", summary: "派生清单的 git 合并驱动与合并后补全：清单在合并完成后再生，不做文本合并", evidence: "internal" },
   { script: "reuse-native-flow.mjs", summary: "复用原生页面图并保留段内和段外跳转", evidence: "internal" },
   { script: "reuse-native-page.mjs", summary: "复用一个原生页面生成可编辑变体", evidence: "internal" },
   { script: "scoped-native-edit.mjs", summary: "对原生工程执行有范围约束的编辑", evidence: "internal" },
