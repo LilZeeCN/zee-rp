@@ -130,6 +130,26 @@ computed total op=count dataset=tasks scope=dataset
         result = diagnose_spec(dsl_to_spec(src))
         self.assertEqual(result["diagnostics"][0]["code"], "E_SHARED_VIEW_SCOPE")
 
+    def test_path_geometry_roundtrip_and_rejections(self):
+        spec = dsl_to_spec(HEADER + PAGE + '    path #seam [100x60] stroke=#701234 '
+                           'points={"subpaths":[{"closed":false,"points":[{"x":0,"y":10,"out":{"x":30,"y":0}},{"x":90,"y":40}]}]}\n')
+        self.assertEqual(dsl_to_spec(spec_to_dsl(spec)), spec)
+        self.assertTrue(diagnose_spec(spec)["ok"])
+        geometry = spec["pages"][0]["root"]["children"][0]["points"]
+        geometry["viewBox"] = {"x": 0, "y": 0, "w": 0, "h": 60}
+        self.assertEqual(diagnose_spec(spec)["diagnostics"][0]["code"], "E_VECTOR")
+        del geometry["viewBox"]
+        geometry["subpaths"][0]["points"][0]["out"]["x"] = False
+        self.assertEqual(diagnose_spec(spec)["diagnostics"][0]["code"], "E_TYPE")
+
+    def test_hard_break_can_use_exact_width_but_not_overflow(self):
+        from proto_engine.fonts import _measure_line_with_fallbacks, wrap_text
+        line = "交回登记台前，请在衣物与纸签"
+        width = _measure_line_with_fallbacks(line, 15, 400)[0]
+        text = line + "\n两处都标上修补编号。"
+        self.assertEqual(wrap_text(text, width, 15, 400, inset=2), text.splitlines())
+        self.assertGreater(len(wrap_text(text, width - 1, 15, 400, inset=2)), 2)
+
     def test_zero_area_has_no_phantom_border(self):
         img = Image.new("RGB", (32, 32), "white")
         root = {"isGroup": True, "_x": 2, "_y": 3, "_w": 0, "_h": 1}

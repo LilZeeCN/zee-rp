@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { copyDesignProvenance } from '../scripts/html-native-design.mjs';
 import { spawn } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { rasterizeStudioPaint } from './css-raster.mjs';
 import { resolveColorValue, resolveDocumentScene } from './scene-resolver.mjs';
 import { repeaterDatasetName, repeaterInlineRows } from './repeater-view.mjs';
 import {nodePropertyCapability,STUDIO_SOURCE_ONLY_MACROS} from './node-capabilities.mjs';
-import { normalizeVectorNodeSpec, buildRp9ControlPointsForSubpaths, bakeVectorTransform } from './vector-paths.mjs';
+import { normalizeVectorNodeSpec, nativePathControls } from './vector-paths.mjs';
 import { buildInteractiveRp, compilePrototype } from '../scripts/proto.mjs';
 import { pythonInvocation, spawnPythonSync } from '../scripts/python.mjs';
 import { setWidgetRichText } from '../scripts/set-widget-richtext.mjs';
@@ -767,139 +768,60 @@ function patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, rpInitia
   };
 }
 
-function patchAndVerifyRpVectors(absOutRp, scene, rpInitial, sourceMap = []) {
-  const nativeByScope=new Map(sourceMap.map(symbol=>[symbol.id,symbol.native||[]]));
-  const targetsByRecord = new Map();
-
-  for (const pgScene of scene.pages) {
-    const rpPage =
-      (rpInitial.pages || []).find(p => p.name === pgScene.name || p.id === pgScene.id) ||
-      rpInitial.pages[scene.pages.indexOf(pgScene)];
-    if (!rpPage || rpPage.record === undefined) continue;
-
-    const allWidgets = [
-      ...(rpPage.widgets || []),
-      ...(rpInitial.containedWidgets || []).filter(cw => cw.record === rpPage.record),
-    ];
-    for (const resNode of pgScene.nodes) {
-      if (resNode.type !== 'path' || resNode.booleanOperand || !resNode.subpaths?.length) continue;
-      const esc = String(resNode.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const primaryRe = new RegExp(`^(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
-      const bgRe = new RegExp(`^bg-(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
-      const bound = nativeByScope.get(resNode.scopedId) ?? [];
-      const vecWidget =
-        allWidgets.find(w => bound.some(loc=>loc.record===(w.record??rpPage.record)&&loc.id===w.id)) ||
-        allWidgets.find(w => !bgRe.test(w.name) && (w.name === resNode.id || primaryRe.test(w.name) || w.name?.endsWith(`-${resNode.id}`))) ||
-        null;
-      if (!vecWidget) continue;
-      const recIdx = vecWidget.record ?? rpPage.record;
-      if (!targetsByRecord.has(recIdx)) targetsByRecord.set(recIdx, []);
-      targetsByRecord.get(recIdx).push({ pgScene, resNode, widgetId: vecWidget.id });
-    }
+function* scenePaths(scene) {
+  for (const page of scene.pages) for (const node of page.nodes) {
+    if (node.type === 'path' && !node.booleanOperand && node.subpaths?.length) yield { page, node };
   }
+}
 
-  if (!targetsByRecord.size) {
-    return { totalVectorNodes: 0, nativeShape300Count: 0, allVectorsPreserved: true, items: [] };
+// Check the compiler's parsed geometry against the original scene, even if
+// dropping a path entirely would still produce a structurally valid page.
+function verifySourcePaths(scene, stage) {
+  const expected = [...scenePaths(scene)];
+  if (!expected.length) return { expected: 0, preserved: 0 };
+  const ir = JSON.parse(readFileSync(join(stage, 'language-ir.json'), 'utf8'));
+  const symbols = new Map(ir.symbols.filter(s => s.kind === 'path').map(s => [s.id, s.name]));
+  const paths = new Map();
+  function visit(page, node) {
+    if (!node) return;
+    if (node.type === 'path') paths.set(page + '/' + node.name, node);
+    for (const ch of node.children || []) visit(page, ch);
+    for (const state of node.states || []) visit(page, state.root);
+    visit(page, node.template);
   }
-  let buf = readFileSync(absOutRp);
-  const records = new Map(readRecords(buf).map(record => [record.index, record]));
-  const replacements = [];
-  for (const [recIdx, items] of targetsByRecord.entries()) {
-    const record = records.get(recIdx);
-    if (!record) continue;
-    const graph = parsePayload(record);
-    const strings = [...record.strings];
-    const intern = text => {
-      let idx = strings.indexOf(text);
-      if (idx < 0) {
-        idx = strings.length;
-        strings.push(text);
-      }
-      return { tag: 8, value: idx + 1, text };
-    };
-    const int = value => ({ tag: 5, value });
-    const f64 = value => ({ tag: 6, value });
-    const bool = value => ({ tag: 25, value });
-    const list = arr => ({ tag: 2, items: arr });
-    const mapEntry = entries => ({
-      tag: 1,
-      entries: Object.entries(entries).map(([k, v]) => [intern(k), v]),
+  for (const page of ir.pages) visit(page.slug, page.root);
+  let preserved = 0;
+  for (const { page, node } of expected) {
+    const found = paths.get(page.id + '/' + symbols.get(node.scopedId));
+    const rect = node.booleanRect || node;
+    if (found && found.w === Math.round(rect.w) && found.h === Math.round(rect.h)
+        && isDeepStrictEqual(nativePathControls(found.points, found.w, found.h), nativePathControls(node, found.w, found.h))) preserved++;
+  }
+  return { expected: expected.length, preserved };
+}
+
+function verifyRpVectors(scene, native, sourceMap) {
+  const scopes = new Map(sourceMap.map(s => [s.id, s.native || []]));
+  const widgets = new Map();
+  for (const page of native.pages) {
+    for (const w of page.widgets) widgets.set(page.record + ':' + w.id, w);
+  }
+  for (const w of native.containedWidgets || []) widgets.set(w.record + ':' + w.id, w);
+  const items = [];
+  for (const { page, node } of scenePaths(scene)) {
+    const refs = scopes.get(node.scopedId) ?? [];
+    const w = refs.map(loc => widgets.get(loc.record + ':' + loc.id)).find(item => item?.shape === 300);
+    const rect = node.booleanRect || node;
+    const expected = nativePathControls(node, Math.round(rect.w), Math.round(rect.h));
+    items.push({
+      pageId: page.id, nodeId: node.id, shape: w?.shape ?? 0,
+      subpathCount: w?.controlPoints?.length ?? 0, expectedSubpathCount: node.subpaths.length,
+      preserved: !!w && expected.length === node.subpaths.length && isDeepStrictEqual(w.controlPoints, expected),
+      fillRule: node.fillRule || 'nonzero', fallbackReasons: node.vectorFallbackReasons || [],
     });
-    const xy = (x, y) => mapEntry({ X: f64(x), Y: f64(y) });
-
-    let modified = false;
-    for (const { resNode, widgetId } of items) {
-      const widget = graph.objects.get(Number(widgetId));
-      if (!widget?.body) continue;
-      const { w, h } = resNode.booleanRect || resNode;
-      const vb=resNode.viewBox;
-      const sx=vb?.w>0 ? w/vb.w : 1, sy=vb?.h>0 ? h/vb.h : 1;
-      const points=vb ? bakeVectorTransform(resNode.subpaths,[sx,0,0,sy,-vb.x*sx,-vb.y*sy]) : resNode.subpaths;
-      const cpSubpaths = buildRp9ControlPointsForSubpaths(points, w, h, {
-        fillRule: resNode.fillRule || 'nonzero',
-      });
-      const encodedSubpaths = list(
-        cpSubpaths.map(sp =>
-          list(
-            sp.map(cp =>
-              mapEntry({
-                Path: xy(cp.Path.X, cp.Path.Y),
-                LowerHandle: xy(cp.LowerHandle.X, cp.LowerHandle.Y),
-                HigherHandle: xy(cp.HigherHandle.X, cp.HigherHandle.Y),
-                HigherSegmentExists: bool(cp.HigherSegmentExists),
-              })
-            )
-          )
-        )
-      );
-      const setBodyField = (key, val) => {
-        const existing = widget.body.entries.findIndex(([k]) => k.text === key);
-        if (existing >= 0) widget.body.entries[existing][1] = val;
-        else widget.body.entries.push([intern(key), val]);
-      };
-      setBodyField('Shape', int(300));
-      setBodyField('ControlPoints', encodedSubpaths);
-      modified = true;
-    }
-
-    if (modified) {
-      replacements.push({ record, raw: encodeRecord(record, strings, encodePayload(graph.roots)) });
-    }
   }
-
-  if (replacements.length) {
-    buf = replaceRecords(buf, replacements);
-    writeFileSync(absOutRp, buf);
-  }
-
-  const rpVerified = readRp(buf, { path: absOutRp, includeVectors: true });
-  const verifiedItems = [];
-  for (const [recIdx, items] of targetsByRecord.entries()) {
-    for (const { pgScene, resNode, widgetId } of items) {
-      const rpPage = (rpVerified.pages || []).find(p => p.record === recIdx);
-      const w =
-        (rpPage?.widgets || []).find(item => item.id === widgetId) ||
-        (rpVerified.containedWidgets || []).find(item => item.record === recIdx && item.id === widgetId) ||
-        null;
-      verifiedItems.push({
-        pageId: pgScene.id,
-        nodeId: resNode.id,
-        shape: w?.shape ?? 0,
-        subpathCount: w?.controlPoints?.length ?? 0,
-        expectedSubpathCount: resNode.subpaths.length,
-        preserved: w?.shape === 300 && (w?.controlPoints?.length ?? 0) === resNode.subpaths.length,
-        fillRule: resNode.fillRule || 'nonzero',
-        fallbackReasons: resNode.vectorFallbackReasons || [],
-      });
-    }
-  }
-
-  return {
-    totalVectorNodes: verifiedItems.length,
-    nativeShape300Count: verifiedItems.filter(i => i.preserved).length,
-    allVectorsPreserved: verifiedItems.every(i => i.preserved),
-    items: verifiedItems,
-  };
+  return { totalVectorNodes: items.length, nativeShape300Count: items.filter(i => i.shape === 300).length,
+    allVectorsPreserved: items.every(i => i.preserved), items };
 }
 
 export function classifyNodeCompatibility(node, pageId, entries) {
@@ -1187,7 +1109,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
     ...(node.name&&node.name!==node.id ? { name:node.name } : {}),
     // Studio already expanded these macros. Send their resolved editable tree,
     // otherwise the native compiler would reject/expand it a second time.
-    type: ['instance', 'card', 'spacer', 'divider', 'stat-row', 'list-item', 'path'].includes(node.type) || STUDIO_SOURCE_ONLY_MACROS.has(node.type) ? 'box' : node.type,
+    type: ['instance', 'card', 'spacer', 'divider', 'stat-row', 'list-item'].includes(node.type) || STUDIO_SOURCE_ONLY_MACROS.has(node.type) ? 'box' : node.type,
     ...(omitRootXY
       ? {}
       : {
@@ -1216,6 +1138,15 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
   }
   // Initially hidden nodes must stay hidden in Axure; show/hide actions reveal them at runtime.
   if (node.visible === false || node.hidden === true) out.visible = false;
+  if (node.type === 'path') {
+    const { subpaths, fillRule, viewBox } = node._booleanResult?.spec ?? node._vectorSpec ?? normalizeVectorNodeSpec(node);
+    // Store the resolved cubic geometry once. Both direct export and RP/1 use it.
+    out.points = { viewBox, fillRule, subpaths: subpaths.map(ring => ({
+      closed: !!ring.closed, ...(ring.hole ? { hole: true } : {}),
+      points: ring.points.map(({ x, y, in: lower, out: higher }) =>
+        ({ x, y, ...(lower ? { in: lower } : {}), ...(higher ? { out: higher } : {}) })),
+    })) };
+  }
   if (node.type === 'spacer') { out.fill = '#FFFFFF00'; out.stroke = '#FFFFFF00'; }
   if (['stat-row', 'list-item', 'path'].includes(node.type) && !node._resolvedFill && !node.fill) out.fill = '#FFFFFF00';
   if (node.type === 'path' && !node._resolvedStroke && !node.stroke && !node._resolvedFill && !node.fill && (node._resolvedColor || node.color)) {
@@ -1352,7 +1283,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
     return decorateExportNode(out, node);
   }
 
-  const isBoxLike = ['box', 'card', 'button', 'badge', 'input', 'label', 'paragraph', 'icon'].includes(out.type);
+  const isBoxLike = ['box', 'card', 'button', 'badge', 'input', 'label', 'paragraph', 'icon', 'path'].includes(out.type);
   const isTextLike = ['label', 'paragraph', 'button', 'badge', 'input'].includes(out.type);
 
   if (isBoxLike) {
@@ -1651,7 +1582,7 @@ export function buildStudioRp1Spec(doc, { projectDir = null } = {}) {
 export async function exportStudioDocumentToRp1(doc, { projectDir = null, outRp1Path = null } = {}) {
   const absOutRp1 = outRp1Path ? resolve(outRp1Path) : null;
   if (absOutRp1) assertNotProtected(absOutRp1);
-  const { snapshotDoc, exportSpec, compatEntries } = buildStudioRp1Spec(doc, { projectDir });
+  const { snapshotDoc, scene, exportSpec, compatEntries } = buildStudioRp1Spec(doc, { projectDir });
   applyNativeStatePass(exportSpec);
   if (projectDir) {
     const resolveAssets = node => {
@@ -1690,12 +1621,13 @@ sys.stdout.write(spec_to_dsl(spec))
     const path = join(stage, 'exported.rp1');
     writeFileSync(path, rp1Text, 'utf8');
     const audit = compilePrototype(path, stage, { strictAudit: true, skipPreviews: true });
-    roundtrip = { structuralOk: audit.structural_ok, aestheticOk: audit.aesthetic_ok,
+    roundtrip = { vectors: verifySourcePaths(scene, stage), structuralOk: audit.structural_ok, aestheticOk: audit.aesthetic_ok,
       warningCount: audit.warnings?.length ?? 0, warnings: (audit.warnings ?? []).slice(0, 5) };
   } catch (error) {
     roundtrip = { structuralOk: false, aestheticOk: false, message: error.message };
   } finally { rmSync(stage, { recursive: true, force: true }); }
-  const strictClean = roundtrip.structuralOk && roundtrip.aestheticOk && roundtrip.warningCount === 0;
+  const strictClean = roundtrip.structuralOk && roundtrip.aestheticOk && roundtrip.warningCount === 0
+    && roundtrip.vectors.expected === roundtrip.vectors.preserved && !compatEntries.some(e => e.classification === 'unsupported');
   if (absOutRp1) {
     mkdirSync(dirname(absOutRp1), { recursive: true });
     writeFileSync(absOutRp1, rp1Text, 'utf8');
@@ -1824,14 +1756,13 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     const buildRes = buildInteractiveRp(planPath, absOutRp, { sourcePath,
       captureNativeSummary: value => { nativeIdentity = value; } });
 
-    // Patch native AxRun.Family, multi-run RichTextBlock spans, and vector ControlPoints
+    // Patch native AxRun.Family and multi-run RichTextBlock spans.
     // Native record/widget identities stay fixed through typography and
-    // ControlPoints writes. Carry the assembler's readback forward, and keep
+    // rich text writes. Carry the assembler's readback forward, and keep
     // the final independent parse below for post-patch structure and counts.
     const typographyAlignment = patchAndVerifyRpTypography(absOutRp, scene, buildRes.sourceMap, nativeIdentity);
     const richTextAlignment = patchAndVerifyRpRichTextSpans(absOutRp, exportPages, buildRes, nativeIdentity, cleanPalette);
-    const vectorAlignment = patchAndVerifyRpVectors(absOutRp, scene, nativeIdentity, buildRes.sourceMap);
-    // Typography & vector patching are part of generation, not a later native user edit.
+    // Typography & rich text patching are part of generation, not a later native user edit.
     const finalBytes = readFileSync(absOutRp), baselinePath = `${absOutRp}.baseline.json`;
     const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
     baseline.rpSha256 = sha256(finalBytes);
@@ -1841,7 +1772,8 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     buildRes.rpSha256 = baseline.rpSha256;
 
     // Read back the generated .rp and run structural & geometry alignment verification
-    const rpSummary = readRp(readFileSync(absOutRp), { path: absOutRp, includeMasterWidgets: true });
+    const rpSummary = readRp(finalBytes, { path: absOutRp, includeMasterWidgets: true, includeVectors: true });
+    const vectorAlignment = verifyRpVectors(scene, rpSummary, buildRes.sourceMap);
 
     // Compare ResolvedScene visible nodes vs native .rp widget geometries
     let totalCompared = 0;

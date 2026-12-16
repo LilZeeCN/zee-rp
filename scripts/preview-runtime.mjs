@@ -909,7 +909,7 @@ function buildVerificationMap({ source, rp, baseline, html, runWorkflow }) {
     const symbols = native?.widgets && !nativeSymbols.size ? bindNativeSymbols(compiled.symbols, native.widgets) : compiled.symbols;
     for (const s of symbols) {
       const bound = nativeSymbols.get(s.logicalId ?? s.id);
-      nativeSymbols.set(s.logicalId ?? s.id, { ...s, ...(bound?.officialId ? { officialId: bound.officialId } : {}) });
+      nativeSymbols.set(s.logicalId ?? s.id, { ...s, ...(bound?.officialId ? { officialId: bound.officialId, native: bound.native } : {}) });
     }
   }
   const pages = new Map((compiled?.pages ?? []).map(p => [p.id, p]));
@@ -955,7 +955,12 @@ function findWidgetMatch(observation, symbol, target, { allowHidden = false, row
     ? symbol.id.replace('/item/','/template/') : null;
   const scopedIds=new Set([symbol?.id,symbol?.logicalId,templateScope,
     typeof target==='string'&&target.includes('/')?target:null].filter(Boolean));
-  const scoped=pool.filter(w=>w.scopedId&&scopedIds.has(w.scopedId));
+  // Current-binary Studio imports use rp_<guid> (rp_studio_import.py).
+  // A source name may be translated or repeated on the same page.
+  const primary = observation.engine === 'studio-html' && symbol?.officialId
+    ? symbol.native?.find(loc => loc.officialId === symbol.officialId) : null;
+  const nativeId = primary ? 'rp_' + primary.guid : null;
+  const scoped = pool.filter(w => (w.scopedId && scopedIds.has(w.scopedId)) || (nativeId && w.id === nativeId));
   const candidates = symbol?.officialId && observation.engine !== 'studio-html'
     ? pool.filter(w => w.officialId === symbol.officialId)
     : scoped.length ? scoped : lookupByName(previewCandidateNames(symbol, target));

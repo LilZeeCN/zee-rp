@@ -53,6 +53,7 @@ function editPath({ doc, cmd, cmdIdx, index, pageScope, affectedIds }) {
       }
 
       let subpaths = structuredClone(spec.subpaths || []);
+      let viewBox = targetNode.points?.viewBox;
       let fillRule = cmd.fillRule || spec.fillRule || 'nonzero';
       let strokeLinecap = cmd.strokeLinecap || spec.strokeLinecap || 'round';
       let strokeLinejoin = cmd.strokeLinejoin || spec.strokeLinejoin || 'round';
@@ -69,6 +70,7 @@ function editPath({ doc, cmd, cmdIdx, index, pageScope, affectedIds }) {
       );
 
       if (op === 'import-svg' || typeof cmd.svg === 'string') {
+        viewBox = undefined;
         const parsedSvg = parseSvgMarkup(cmd.svg || cmd.d || '');
         subpaths = parsedSvg.subpaths;
         if (parsedSvg.fillRule && !cmd.fillRule) fillRule = parsedSvg.fillRule;
@@ -90,6 +92,7 @@ function editPath({ doc, cmd, cmdIdx, index, pageScope, affectedIds }) {
         } else if (cmd.points !== undefined) {
           const nextSpec = normalizeVectorNodeSpec({ points: cmd.points, w: targetNode.w, h: targetNode.h, smooth: cmd.smooth ?? targetNode.smooth });
           subpaths = nextSpec.subpaths;
+          viewBox = cmd.points?.viewBox ?? viewBox;
           if (nextSpec.fillRule && !cmd.fillRule) fillRule = nextSpec.fillRule;
         }
       } else if (op === 'set-point' || op === 'move-point') {
@@ -178,6 +181,7 @@ function editPath({ doc, cmd, cmdIdx, index, pageScope, affectedIds }) {
 
       const nextPointsObj = {
         subpaths,
+        ...(viewBox ? { viewBox } : {}),
         fillRule,
         ...(transform ? { transform } : {}),
         ...(strokeLinecap ? { strokeLinecap } : {}),

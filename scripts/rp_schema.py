@@ -249,6 +249,16 @@ def language_schema():
         by_short.setdefault(kind, []).append(shorthand)
         nodes.extend(variants)
 
+    xy = {"x": number, "y": number}
+    handle = obj(xy, ["x", "y"])
+    anchor = obj({**xy, "in": handle, "out": handle}, ["x", "y"])
+    ring = obj({"closed": {"type": "boolean"}, "hole": {"type": "boolean"},
+                "points": array(anchor, 2)}, ["points"])
+    extent = {"type": "number", "exclusiveMinimum": 0}
+    defs["pathGeometry"] = obj({
+        "subpaths": array(ring, 1), "fillRule": {"enum": ["nonzero", "evenodd"]},
+        "viewBox": obj({**xy, "w": extent, "h": extent}, ["x", "y", "w", "h"]),
+    }, ["subpaths"])
     nodes = []
     for kind, fields in NODE_PROPS.items():
         props = {**common, **{k: property_shape(k) for k in fields}}
@@ -259,6 +269,9 @@ def language_schema():
         elif "align" in fields:
             props["align"] = ref("alignText")
         required = ["dataset", "template"] if kind == "repeater" else ["states"] if kind == "dynamic-panel" else ["src"] if kind == "image" else ["options"] if kind in OPTION_KINDS else []
+        if kind == "path":
+            props["points"] = ref("pathGeometry")
+            required = ["points"]
         add_variants(kind, node_variants(kind, props, required))
     base_props = {shape["properties"]["type"]["const"]: {key: value for key, value in shape["properties"].items() if key != "type"}
                   for shape in nodes if "type" in shape["properties"]}

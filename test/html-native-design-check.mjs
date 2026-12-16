@@ -476,3 +476,83 @@ test('typed HTML row bindings keep real form classes, initial values and row-spe
   assert.match(bad.diagnostics[0].message,/cannot preserve the authored input type, options/);
   assert(!existsSync(rejected));
 });
+
+test('frozen text, editable curves and a full paged dataset survive strict RP/1 regeneration', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'paged');
+  const output=join(dir,'paged.rp');
+  // This text paints outside its 1 px wrapper. A skipped element must not
+  // silently disappear from both the frozen draft and the projection.
+  const duplicate='<p id="mapped">不得漏掉</p><div id="unmapped" style="width:1px;white-space:nowrap">不得漏掉</div>';
+  const lost=await call('generate_prototype',{output,design:{html:duplicate,viewport:desktop}},{fail:true});
+  assert.equal(lost.diagnostics[0].code,'E_DESIGN_TEXT_LOSS');
+  const html=readFileSync(repairSource,'utf8')
+    .replace('待补区','<span><span>待补区</span></span>')
+    .replace('全部 · 3 件','每页 3 件')
+    .replace('</main>','<button id="last" style="top:464px;left:506px;width:78px;height:36px">末页</button></main>');
+  const frozen=await call('generate_prototype',{output,design:{html,viewport:desktop,requiredNative:repair.requiredNative}});
+  const first=JSON.parse(readFileSync(frozen.draft.path)).pages[0];
+  const copy='材料到齐才能领件。\n缺材料的放回待补区。';
+  assert.equal(first.measured.find(n=>n.id==='side-body').text,copy);
+  assert.equal(first.textRuns.filter(r=>r.nodeId==='side-body').map(r=>r.text).join(''),copy.replace('\n',''));
+  assert.equal(first.textRuns.find(r=>r.anchor==='status').rects[0].x,758);
+  const paged=structuredClone(mapping);
+  const config=paged.pages.page_1;
+  delete config.on;
+  config.click={last:[{type:'data-page',target:{ref:'repair-data'},page:'last'}]};
+  const records=paged.native.datasets.tickets.rows;
+  for(let n=4;n<=300;n++){
+    const row=rows[(n-1)%3];
+    records.push({...row,id:'p'+n,title:row.title+' · '+n});
+  }
+  const build=fail=>call('generate_prototype',{output,design:{draft:frozen.draft,mapping:paged},includeImage:false,strictAudit:true},{fail});
+  const reject=async()=>{
+    const r=await build(true);
+    assert.equal(r.diagnostics[0].code,'E_DESIGN_REPEATER_BINDING');
+    assert(!existsSync(output));
+  };
+  await reject();
+  config.repeaters.repairs.pageSize=2;
+  await reject();
+  config.repeaters.repairs.pageSize=3;
+  const last=records[299];
+  records[299]={...last,id:'p1'};
+  await reject();
+  records[299]={...last};
+  delete records[299].material;
+  await reject();
+  records[299]=last;
+  const built=await build(false);
+  const rep=built.designProjection.pages[0].nativeSlots.find(s=>s.id==='repair-data');
+  assert.deepEqual([rep.rowCount,rep.visibleRowCount,rep.pageSize],[300,3,3]);
+  const projectDir=join(dir,'work');
+  const {url}=await call('studio_open_project',{projectDir,sourcePath:built.source,port:0});
+  const outRp1Path=join(dir,'paged.rp1');
+  try{
+    const {appliedRevision}=await call('studio_inspect',{url,view:'context'});
+    const exported=await call('studio_export',{url,baseRevision:appliedRevision,format:'rp1',outRp1Path});
+    assert.equal(exported.roundtripContract,'bidirectional-strict-clean',JSON.stringify(exported.roundtrip));
+    assert.deepEqual(exported.roundtrip.vectors,{expected:3,preserved:3});
+    assert.match(exported.rp1Text,/label #status .*align=left/);
+    assert.match(exported.rp1Text,/label #session .*align=right .*letterSpacing=2/);
+  }finally{await call('studio_open_project',{action:'close',url,projectDir});}
+  const rebuilt=join(dir,'rebuilt.rp');
+  await call('generate_prototype',{source:outRp1Path,output:rebuilt,strictAudit:true,includeImage:false});
+  const inspect=path=>{
+    const {widgets}=readRp(readFileSync(path),{full:true,includeLayout:true,includeVectors:true}).pages[0];
+    assert(widgets.some(w=>w.text===copy));
+    const data=widgets.find(w=>w.type==='Repeater').raw.Data.body;
+    const columns=new Map(data.columns.map(c=>[c.body['variable-id'],c.body.name]));
+    assert.deepEqual(data.rows.map(r=>Object.fromEntries(r.body.elements.map(({body})=>
+      [columns.get(body['column-id']),body.value]))),records);
+    const curves=widgets.filter(w=>w.shape===300);
+    assert.deepEqual(curves.map(w=>w.controlPoints[0].length),[8,4,4]);
+    assert.equal(curves[1].name,'可编辑主针脚');
+    return curves.map(({name,x,y,w,h,controlPoints})=>({name,x,y,w,h,controlPoints}));
+  };
+  assert.deepEqual(inspect(rebuilt),inspect(output));
+  const steps=[txt(0,rows[0].title),click('last'),txt(0,records[297].title),txt(2,last.title)];
+  for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){
+    const r=await call('verify_prototype',{rp:output,engine,noCache:true,viewport:{width:1080,height:756},steps});
+    assert.equal(r.passed,steps.length);
+  }
+});

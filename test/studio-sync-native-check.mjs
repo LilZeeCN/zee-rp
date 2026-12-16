@@ -13,6 +13,7 @@ import { studioTools } from '../studio/mcp-adapter.mjs';
 import { validateInput } from '../studio/schema-validation.mjs';
 import { setRecordWidgetText } from '../scripts/set-widget-text.mjs';
 import { setWidgetRichText } from '../scripts/set-widget-richtext.mjs';
+import { readRp } from '../scripts/rp-read.mjs';
 import { readRecords, encodeRecord, replaceRecord } from '../scripts/rp-records.mjs';
 import { parsePayload, encodePayload, field } from '../scripts/parse-payload.mjs';
 import { nativeTemplateSkipReason } from './host-capabilities.mjs';
@@ -755,4 +756,39 @@ assert (text('word'),text('progress'))==('Local again','reset')
 print('native-reference-passed')
 `, result.sourcePath, new URL('..', import.meta.url).pathname], { encoding: 'utf8' });
   assert.equal(checked.status, 0, checked.stderr || checked.stdout);
+});
+
+test('native edit of a named SVG curve preserves its viewBox and every untouched control', {skip:nativeTemplateSkipReason()}, async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'studio-sync-curve-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const store=new StudioDocumentStore(createEmptyStudioDocument({domain:'web'}));
+  const viewBox={x:20.5,y:9,w:111,h:60.5};
+  const points={viewBox,subpaths:[{closed:false,points:[
+    {x:23,y:45,out:{x:38,y:18}}, {x:58,y:39,in:{x:41,y:60},out:{x:85,y:9}}, {x:128,y:43},
+  ]}]};
+  const node={type:'path',id:'stitch',name:'可编辑主针脚',x:40,y:120,w:222,h:121,stroke:'#EDAA75',strokeWidth:3,points};
+  const added=store.applyTransaction({commands:[{type:'addNode',node}]});
+  assert.equal(added.ok,true,JSON.stringify(added));
+  const baseRpPath=join(dir,'base.rp'),rpPath=join(dir,'edited.rp');
+  const save=outRpPath=>exportStudioDocumentToRp(store.doc,{outRpPath,projectDir:dir});
+  assert((await save(baseRpPath)).ok);
+  const loc=findLoc(JSON.parse(readFileSync(baseRpPath+'.baseline.json')), 'home/stitch');
+  const bytes=readFileSync(baseRpPath);
+  const rec=readRecords(bytes).find(r=>r.index===loc.record);
+  const graph=parsePayload(rec);
+  const controls=field(graph.objects.get(loc.id).body,'ControlPoints');
+  const second=field(controls.items[0].items[1],'Path');
+  second.entries.find(([key])=>key.text==='X')[1]={tag:6,value:0.5};
+  writeFileSync(rpPath,replaceRecord(bytes,rec,encodeRecord(rec,[...rec.strings],encodePayload(graph.roots))));
+  const sync=await syncNativeRpToStudio({store,projectDir:dir,rpPath,baseRpPath,mode:'apply'});
+  assert.equal(sync.ok,true,JSON.stringify(sync));
+  assert(sync.commands.some(c=>c.type==='editPath'&&c.nodeId==='home/stitch'));
+  const updated=store.doc.pages[0].root.children.find(n=>n.id==='stitch');
+  assert.deepEqual(updated.points.viewBox,viewBox);
+  assert.equal(updated.points.subpaths[0].points[1].x,76);
+  const rebuilt=join(dir,'rebuilt.rp');
+  assert((await save(rebuilt)).ok);
+  const read=path=>readRp(readFileSync(path),{includeVectors:true}).pages[0].widgets
+    .find(w=>w.name===node.name&&w.shape===300).controlPoints;
+  assert.deepEqual(read(rebuilt),read(rpPath));
 });

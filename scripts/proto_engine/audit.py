@@ -131,8 +131,8 @@ def text_ink_geometry(child, scale=1):
         )
         if can_multiline and (ink_w > avail_w or "\n" in text):
             fsz_1x = max(8, int(child.get("size", 14)))
-            avail_w_1x = max(1, int(round(avail_w / float(scale))) - 2)
-            wrapped_lines = wrap_text(text, avail_w_1x, fsz_1x, font_weight)
+            avail_w_1x = max(1, int(round(avail_w / float(scale))))
+            wrapped_lines = wrap_text(text, avail_w_1x, fsz_1x, font_weight, inset=2)
             if len(wrapped_lines) > 1:
                 line_metrics = []
                 for ln in wrapped_lines:
@@ -206,8 +206,57 @@ def _draw_text_spaced(draw, xy, text_str, font_size, font_weight, fill_rgba, spa
             cur_x += int(round(font_size * 0.75)) + spacing
 
 
+def _paint_vector(img, ch, s):
+    """Rasterize the same cubic anchors as the native writer for the local PNG."""
+    w, h = max(1, round(ch["w"] * s)), max(1, round(ch["h"] * s))
+    geometry = ch["vectorPath"]
+    box = geometry.get("viewBox", {"x": 0, "y": 0, "w": ch["w"], "h": ch["h"]})
+
+    def xy(point):
+        return ((point["x"] - box["x"]) * w / box["w"], (point["y"] - box["y"]) * h / box["h"])
+
+    def polyline(ring):
+        anchors = ring["points"]
+        yield xy(anchors[0])
+        for a, b in zip(anchors, anchors[1:] + (anchors[:1] if ring.get("closed") else [])):
+            if "out" not in a and "in" not in b:
+                yield xy(b)
+                continue
+            curve = [xy(a), xy(a.get("out", a)), xy(b.get("in", b)), xy(b)]
+            for step in range(1, 25):
+                t = step / 24
+                u = 1 - t
+                weights = (u**3, 3*u*u*t, 3*u*t*t, t**3)
+                yield tuple(sum(p[i] * k for p, k in zip(curve, weights)) for i in (0, 1))
+
+    layer = Image.new("RGBA", (w, h))
+    rings = [(ring, list(polyline(ring))) for ring in geometry["subpaths"]]
+    opacity = ch["opacity"]
+    if ch.get("fill") and ch["fill"] != "transparent":
+        mask = Image.new("1", layer.size)
+        for ring, points in rings:
+            part = Image.new("1", layer.size)
+            ImageDraw.Draw(part).polygon(points, fill=1)
+            if geometry.get("fillRule") == "evenodd":
+                mask = ImageChops.logical_xor(mask, part)
+            else:
+                mask.paste(0 if ring.get("hole") else 1, (0, 0, w, h), part)
+        layer.paste(hex_to_rgba_tuple(ch["fill"], opacity), (0, 0, w, h), mask)
+    if ch.get("stroke") and ch["stroke"] != "transparent" and ch["strokeWidth"] > 0:
+        draw = ImageDraw.Draw(layer)
+        for _, points in rings:
+            draw.line(points, fill=hex_to_rgba_tuple(ch["stroke"], opacity),
+                      width=max(1, round(ch["strokeWidth"] * s)), joint="curve")
+    if ch.get("rotation"):
+        layer = layer.rotate(-ch["rotation"], resample=Image.Resampling.BICUBIC, expand=True)
+    img.alpha_composite(layer, (round(ch["x"] * s + (w-layer.width)/2), round(ch["y"] * s + (h-layer.height)/2)))
+
+
 def draw_child_item(draw, ch, scale=1, base_img=None):
     s = max(1, int(scale))
+    if ch.get("vectorPath"):
+        _paint_vector(base_img, ch, s)
+        return
     x = int(round(ch["x"] * s))
     y = int(round(ch["y"] * s))
     cw = max(1, int(round(ch["w"] * s)))
@@ -273,8 +322,8 @@ def draw_child_item(draw, ch, scale=1, base_img=None):
             wrapped_lines = None
             if can_multiline:
                 fsz_1x = max(8, int(ch.get("size", 14)))
-                avail_w_1x = max(1, int(round(avail_w / float(s))) - 2)
-                cand_lines = wrap_text(text_str, avail_w_1x, fsz_1x, font_weight)
+                avail_w_1x = max(1, int(round(avail_w / float(s))))
+                cand_lines = wrap_text(text_str, avail_w_1x, fsz_1x, font_weight, inset=2)
                 if len(cand_lines) > 1:
                     wrapped_lines = cand_lines
             _spacing = float(ch.get("letterSpacing") or 0) * s

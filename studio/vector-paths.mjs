@@ -1783,6 +1783,15 @@ export function classifyVectorNativeCompatibility({
   };
 }
 
+export function nativePathControls({ subpaths, viewBox, fillRule }, w, h) {
+  const sx = viewBox ? w / viewBox.w : 1;
+  const sy = viewBox ? h / viewBox.h : 1;
+  const scaled = viewBox
+    ? bakeVectorTransform(subpaths, [sx, 0, 0, sy, -viewBox.x * sx, -viewBox.y * sy])
+    : subpaths;
+  return buildRp9ControlPointsForSubpaths(scaled, w, h, { fillRule });
+}
+
 export function buildRp9ControlPointsForSubpaths(subpaths, width, height, { fillRule = 'nonzero' } = {}) {
   const bounds = computeVectorBounds(subpaths);
   const w = Math.max(1, Number(width) || bounds.width || 100);
@@ -1844,30 +1853,23 @@ export function buildRp9ControlPointsForSubpaths(subpaths, width, height, { fill
     });
 }
 
-export function rp9ControlPointsToSubpaths(controlPoints, width, height) {
-  const w = Math.max(1, Number(width) || 100);
-  const h = Math.max(1, Number(height) || 100);
+export function rp9ControlPointsToSubpaths(controlPoints, width, height, viewBox) {
+  // Native coordinates are fractions of the shape. Recover the same source
+  // space used by nativePathControls, including an offset or scaled viewBox.
+  const w = viewBox?.w ?? Math.max(1, Number(width) || 100);
+  const h = viewBox?.h ?? Math.max(1, Number(height) || 100);
+  const point = p => ({
+    x: roundCoord((viewBox?.x ?? 0) + Number(p?.X ?? 0) * w),
+    y: roundCoord((viewBox?.y ?? 0) + Number(p?.Y ?? 0) * h),
+  });
   return (controlPoints || [])
     .filter(sp => Array.isArray(sp) && sp.length >= 2)
     .map(sp => {
       const closed = Boolean(sp[sp.length - 1]?.HigherSegmentExists);
       const points = sp.map(cp => {
-        const pt = {
-          x: roundCoord(Number(cp.Path?.X ?? 0) * w),
-          y: roundCoord(Number(cp.Path?.Y ?? 0) * h),
-        };
-        if (Number.isFinite(cp.LowerHandle?.X) && Number.isFinite(cp.LowerHandle?.Y)) {
-          pt.in = {
-            x: roundCoord(Number(cp.LowerHandle.X) * w),
-            y: roundCoord(Number(cp.LowerHandle.Y) * h),
-          };
-        }
-        if (Number.isFinite(cp.HigherHandle?.X) && Number.isFinite(cp.HigherHandle?.Y)) {
-          pt.out = {
-            x: roundCoord(Number(cp.HigherHandle.X) * w),
-            y: roundCoord(Number(cp.HigherHandle.Y) * h),
-          };
-        }
+        const pt = point(cp.Path);
+        if (Number.isFinite(cp.LowerHandle?.X) && Number.isFinite(cp.LowerHandle?.Y)) pt.in = point(cp.LowerHandle);
+        if (Number.isFinite(cp.HigherHandle?.X) && Number.isFinite(cp.HigherHandle?.Y)) pt.out = point(cp.HigherHandle);
         return pt;
       });
       return { closed, points };

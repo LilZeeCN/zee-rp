@@ -231,7 +231,7 @@ function seg3(to, lower, higher) {
 }
 
 // ---------- frame / 组装 ----------
-export function expandSpec(spec) {
+export function expandSpec(spec, { onExpand } = {}) {
   resetIds();
   const imageMap = {};
   for (const [k, v] of Object.entries(spec.images || {})) imageMap[k] = v;
@@ -246,7 +246,12 @@ export function expandSpec(spec) {
         backgroundFills: solid(hex(f.bg ?? "#FFFFFF")) };
       return bg;
     })(),
-    scene: { items: (f.children || []).flatMap((c) => { const r = expandChild(c); return Array.isArray(r) ? r : [r]; }) },
+    scene: { items: (f.children || []).flatMap(child => {
+      const result = expandChild(child);
+      const items = Array.isArray(result) ? result : [result];
+      onExpand?.(child, items);
+      return items;
+    }) },
   }));
   return { masters: {}, imageMap, scene: { items: frames } };
 }

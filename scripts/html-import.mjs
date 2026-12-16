@@ -167,7 +167,29 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       return '';
     };
 
-    const onlyInlineChildren = el => {
+    // Collect rendered text independently of the element-to-widget traversal.
+    // Use DOM identity so duplicate words in different rows cannot hide a loss.
+    const textRuns = [], runIndex = new Map();
+    function* textNodes(el) {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) yield n;
+    }
+    if (late) for (const n of textNodes(document.body)) {
+      const el = n.parentElement;
+      if (!n.data.trim() || el.closest('svg,select,textarea,script,style,noscript,template')) continue;
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && getComputedStyle(el).display !== 'contents') continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const rects = [...range.getClientRects()].filter(r => r.width && r.height)
+        .map(r => ({ x: r.x + sx, y: r.y + sy, w: r.width, h: r.height }));
+      if (!rects.length) continue;
+      runIndex.set(n, textRuns.length);
+      textRuns.push({ anchor: el.closest('[id]')?.id || 'root', text: n.data, rects });
+    }
+    const runsFor = el => late ? { runIds: [...textNodes(el)].filter(n => runIndex.has(n)).map(n => runIndex.get(n)) } : {};
+
+    const onlyInlineChildren = (el, depth = 0) => {
+      if (depth > 16) return false;
       if (el.children.length === 0) return true;
       if(late && Array.from(el.children).some(ch=>ch.id) &&
          !Array.from(el.childNodes).some(ch=>ch.nodeType===Node.TEXT_NODE&&ch.textContent.trim()))
@@ -176,7 +198,8 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
         const tag=(ch.tagName||'').toUpperCase();
         if (design && tag==='BR')return true;
         if(design && ['absolute','fixed','sticky'].includes(getComputedStyle(ch).position))return false;
-        return INLINE_TEXT_ONLY.has(tag) && ch.children.length === 0;
+        return INLINE_TEXT_ONLY.has(tag) && (ch.children.length === 0 ||
+          (late && getComputedStyle(ch).display === 'inline' && onlyInlineChildren(ch, depth + 1)));
       });
     };
 
@@ -262,7 +285,10 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       const fontWeight = Number.isFinite(rawWeight) ? rawWeight : 400;
       const rawLh = parseFloat(cs.lineHeight);
       const lineHeight = Number.isFinite(rawLh) && rawLh > 0 ? Math.round(rawLh) : undefined;
-      const textAlign = ['center', 'right', 'left'].includes(cs.textAlign) ? cs.textAlign : undefined;
+      const textAlign = ['center', 'right', 'left'].includes(cs.textAlign) ? cs.textAlign
+        : design && ['start', 'end'].includes(cs.textAlign)
+          ? ((cs.textAlign === 'start') === (cs.direction === 'rtl') ? 'right' : 'left') : undefined;
+      const letterSpacing = design && parseFloat(cs.letterSpacing);
       const requestedFamily = (cs.fontFamily || '').split(',')[0]?.replace(/["']/g, '').trim() || undefined;
       const fontFamily=design&&requestedFamily&&!/^[\p{L}\p{N}_. -]{1,100}$/u.test(requestedFamily) ? undefined : requestedFamily;
       if(design&&requestedFamily&&!fontFamily)warn(el,'unsafe or unsupported font family ignored');
@@ -383,11 +409,13 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
         };
       }
       if (tag === 'BUTTON' || el.getAttribute('role') === 'button' || (tag === 'A' && onlyInlineChildren(el))) {
-        const txt = (el.innerText || el.textContent || '').trim().slice(0, 120);
+        const label = (el.innerText ?? el.textContent ?? '').trim();
+        const txt = late ? label : label.slice(0, 120);
         if (txt || el.children.length === 0) {
           return {
             ...base,
             kind: 'button',
+            ...runsFor(el),
             text: txt || '按钮',
             ...(color ? { color } : {}),
             fontSize,
@@ -399,7 +427,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       }
 
       if (onlyInlineChildren(el)) {
-        const rawText=(el.innerText || el.textContent || '').trim();
+        const rawText=(el.innerText ?? el.textContent ?? '').trim();
         const fullText=design
           ? rawText.split('\n').map(line=>line.trim().replace(/[\t ]+/g,' ')).join('\n')
           : rawText.replace(/\s+/g,' ');
@@ -411,8 +439,9 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
           const ink = range.getBoundingClientRect();
           const padL = parseFloat(cs.paddingLeft) || 0;
           const padR = parseFloat(cs.paddingRight) || 0;
-          const rawSpans = [...el.childNodes].map(child => {
-            const style = child.nodeType === Node.ELEMENT_NODE ? getComputedStyle(child) : cs;
+          const fragments = late ? [...textNodes(el)].filter(n => runIndex.has(n) || !n.data.trim()) : [...el.childNodes];
+          const rawSpans = fragments.map(child => {
+            const style = late ? getComputedStyle(child.parentElement) : child.nodeType === Node.ELEMENT_NODE ? getComputedStyle(child) : cs;
             return { text: child.textContent.replace(/\s+/g, ' '), fontSize: Math.round(parseFloat(style.fontSize) || fontSize),
               fontWeight: Number(style.fontWeight) || fontWeight, color: toHex(style.color) || color || '#000000' };
           }).filter(span => span.text);
@@ -436,6 +465,8 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
           const adjAbsX = extraW > w && flushRight ? Math.max(Math.round(parentRect.left + sx), absX - (extraW - w)) : absX;
           return {
             ...base,
+            ...runsFor(el),
+            ...(letterSpacing ? { letterSpacing } : {}),
             absX: adjAbsX,
             w: extraW,
             textPaddingX: fill || borders.stroke ? Math.round((padL + padR) / 2) : 0,
@@ -446,14 +477,27 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
             fontSize,
             fontWeight,
             ...(lineHeight ? { lineHeight } : {}),
-            ...(textAlign ? { textAlign } : (flushRight && !isPara ? { textAlign: 'right' } : {})),
+            ...(textAlign ? { textAlign } : (!design && flushRight && !isPara ? { textAlign: 'right' } : {})),
             ...(fontFamily ? { fontFamily } : {}),
           };
         }
       }
 
       const children = [];
-      for (const ch of el.children) {
+      for (const ch of late ? el.childNodes : el.children) {
+        if (ch.nodeType !== Node.ELEMENT_NODE) {
+          if (!runIndex.has(ch)) continue;
+          if (count >= MAX_NODES) { truncated = true; break; }
+          const runId = runIndex.get(ch), { text, rects } = textRuns[runId];
+          const x = Math.min(...rects.map(r => r.x)), y = Math.min(...rects.map(r => r.y));
+          const right = Math.max(...rects.map(r => r.x + r.w)), bottom = Math.max(...rects.map(r => r.y + r.h));
+          count++;
+          children.push({ kind: rects.length === 1 ? 'label' : 'paragraph', order: 0, runIds: [runId],
+            absX: Math.round(x), absY: Math.round(y), w: Math.ceil(right - x), h: Math.ceil(bottom - y),
+            text: text.trim().replace(/\s+/g, ' '), textPaddingX: 0, fontSize, fontWeight, fontFamily,
+            color, lineHeight, ...(letterSpacing ? { letterSpacing } : {}) });
+          continue;
+        }
         const parsed = await walk(ch, depth + 1);
         if (parsed) children.push(parsed);
       }
@@ -492,6 +536,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       pageW: Math.max(320, Math.round(document.documentElement.scrollWidth || window.innerWidth)),
       pageH: Math.max(320, Math.round(document.documentElement.scrollHeight || window.innerHeight)),
       root: rootTree,
+      ...(late ? { textRuns } : {}),
       contentBounds,
       behaviors, warnings, truncated,
     };
@@ -628,6 +673,7 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
     if (cur.textPaddingX !== undefined) out.textPaddingX = cur.textPaddingX;
     if (cur.lineHeight) out.lineHeight = cur.lineHeight;
     if (cur.textAlign) out.align = cur.textAlign;
+    if (cur.letterSpacing) out.letterSpacing = cur.letterSpacing;
     if (cur.fontFamily) out.fontFamily = cur.fontFamily;
   }
 
@@ -635,6 +681,13 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
     out.children = cur.children
       .map(ch => normalizeImportedTree(ch, cur.absX, cur.absY, state))
       .filter(Boolean);
+  }
+  if (cur.runIds?.length) {
+    const runs = cur.runIds.map(index => state.textRuns[index]);
+    const ink = text => text.replace(/\s+/g, '').toLowerCase();
+    if (ink(runs.map(run => run.text).join('')) !== ink(out.text))
+      throw Object.assign(Error('Rendered copy changed at '+id), {code:'E_DESIGN_TEXT_LOSS'});
+    for (const run of runs) run.nodeId = cur === state.rootRef ? 'root' : id;
   }
   state.nodeCount++;
   return out;
@@ -790,6 +843,7 @@ export function normalizeHtmlSnapshot(extracted, {
   vp, domain, assetsDir, fitCanvas, name, effectiveDomain, localHtmlPath, targetUrl, editableDesign=false,
 }) {
     const state = {
+      textRuns: extracted.textRuns,
       rootRef: extracted.root, editableDesign, usedExactIds:new Set(),
       seq: 0,
       usedIds: new Set(['root']),
@@ -829,6 +883,8 @@ export function normalizeHtmlSnapshot(extracted, {
     }
     const rootNode = normalizeImportedTree(extracted.root, 0, 0, state);
     rootNode.id = 'root';
+    const lost = state.textRuns?.find(run => !run.nodeId);
+    if (lost) throw Object.assign(Error('Unmapped visible copy at '+lost.anchor+': '+lost.text.slice(0, 60)), {code:'E_DESIGN_TEXT_LOSS'});
     if (!cropContent) {
       rootNode.w = Math.max(rootNode.w, Math.min(3840, extracted.pageW || vp.width));
       rootNode.h = fitCanvas === 'auto' && bounds
@@ -878,7 +934,7 @@ export function normalizeHtmlSnapshot(extracted, {
       formControlCount: state.formControlCount, imageCount: state.imageCount, svgCount: state.svgCount,
       ...(editableDesign ? { warnings: extracted.warnings } : {}),
     };
-    if (editableDesign) return { spec, assets: state.savedAssets, summary };
+    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns };
     const dslProc = spawnPythonSync(['-B', '-c', `
 import json, sys
 sys.path.insert(0, sys.argv[1])

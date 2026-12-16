@@ -29,7 +29,7 @@ import { startStudioServer } from '../studio/server.mjs';
 import { launchChrome } from '../studio/cdp.mjs';
 import { decodePng } from '../studio/png-decode.mjs';
 import { JobManager } from '../scripts/jobs.mjs';
-import { spawnSync } from 'node:child_process';
+import { bindNativeSymbols, nativeWidgetIdentities } from '../scripts/native-widget-identity.mjs';
 import { nativeTemplateSkipReason } from './host-capabilities.mjs';
 
 test('V01-1: vector paths, quadratic/cubic curves, holes, transforms, fillRule, SVG interop & hit-testing', async () => {
@@ -279,7 +279,20 @@ test('V01-3: RP9 native Shape:300 export, per-node compatibility report, and Con
     // Verify RP9 package actually contains Shape: 300 and ControlPoints
     let buf = fs.readFileSync(rpOut);
     const parsedRp = readRp(buf, { includeVectors: true });
-    const polyWidget = parsedRp.pages[0].widgets.find(w => w.name.includes('native_poly'));
+    // Logical IDs are compiler identities. Axure displays the authored name
+    // and can renumber records on save, so rebind via the original GUID.
+    const symbol = expRes.buildResult.sourceMap.find(s => s.id === 'vec_rp_page/native_poly');
+    assert.ok(symbol?.native[0]?.guid, 'Missing native_poly GUID');
+    const findPolygon = rp => {
+      const widgets = nativeWidgetIdentities(rp);
+      const [bound] = bindNativeSymbols([symbol], widgets);
+      assert.equal(bound.native.length, 1);
+      const widget = widgets.find(w => w.guid === bound.native[0].guid);
+      assert.equal(widget?.name, '原生多边形');
+      assert.equal(widget?.guid, symbol.native[0].guid);
+      return widget;
+    };
+    const polyWidget = findPolygon(parsedRp);
     assert.ok(polyWidget, 'Expected native_poly widget in RP9 package');
     assert.equal(polyWidget.shape, 300, 'Expected RP9 Shape: 300 (VectorShape)');
     assert.ok(Array.isArray(polyWidget.controlPoints) && polyWidget.controlPoints[0].length >= 3);
@@ -288,19 +301,25 @@ test('V01-3: RP9 native Shape:300 export, per-node compatibility report, and Con
     if (process.platform === 'darwin' && fs.existsSync('/Applications/Axure RP 9.app')) {
       const guiRpOut = path.join(tmpDir, `vector-gui-${path.basename(tmpDir)}.rp`);
       const jobs = new JobManager();
-      const rt = await jobs.startRoundtrip({ source: rpOut, output: guiRpOut, version: 9, wait: true });
-      assert.equal(rt.status, 'completed', `RP9 GUI roundtrip failed: ${rt.stderr || rt.error || JSON.stringify(rt)}`);
-      assert.equal(rt.validation?.guiSaved, true);
-      assert.equal(rt.validation?.closed, true);
-      assert.equal(rt.validation?.reopened, true);
-      const guiParsed = readRp(fs.readFileSync(guiRpOut), { includeVectors: true });
-      assert.equal(guiParsed.records.unparseable, 0);
-      assert.equal(guiParsed.counts.danglingRefs, 0);
-      assert.equal(guiParsed.counts.problems, 0);
-      const guiPoly = guiParsed.pages[0].widgets.find(w => w.name.includes('native_poly'));
-      assert.equal(guiPoly?.shape, 300);
-      assert.ok(Array.isArray(guiPoly?.controlPoints) && guiPoly.controlPoints[0].length >= 3);
-      spawnSync('swift', [path.resolve('tools/axtool.swift'), 'press', 'com.axure.AxureRP9', 'File', 'Close', '--raise', 'vector-gui-saved'], { encoding: 'utf8' });
+      let rt;
+      try {
+        rt = await jobs.startRoundtrip({ source: rpOut, output: guiRpOut, version: 9, wait: true });
+        assert.equal(rt.status, 'completed', `RP9 GUI roundtrip failed: ${rt.stderr || rt.error || JSON.stringify(rt)}`);
+        assert.equal(rt.validation?.guiSaved, true);
+        assert.equal(rt.validation?.closed, true);
+        assert.equal(rt.validation?.reopened, true);
+        const guiParsed = readRp(fs.readFileSync(guiRpOut), { includeVectors: true });
+        assert.equal(guiParsed.records.unparseable, 0);
+        assert.equal(guiParsed.counts.danglingRefs, 0);
+        assert.equal(guiParsed.counts.problems, 0);
+        const guiPoly = findPolygon(guiParsed);
+        assert.equal(guiPoly?.shape, 300);
+        assert.ok(Array.isArray(guiPoly?.controlPoints) && guiPoly.controlPoints[0].length >= 3);
+        assert.deepEqual(guiPoly.controlPoints, polyWidget.controlPoints);
+      } finally {
+        if (rt?.validation?.reopened) assert((await jobs.closeOwnedDocument(rt)).documentClosed);
+        await jobs.close();
+      }
     }
 
     // Mutate a ControlPoint in RP9 binary record and verify syncNativeRpToStudio roundtrips it back via editPath

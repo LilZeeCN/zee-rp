@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 import { synthesizeBlankProject } from './blank-synthesizer.mjs';
-import { createGlobalVariable } from './create-global-variable.mjs';
+import { restoreRepairVariables } from './rp-browser-core.mjs';
 import { guidKey } from './duplicate-page.mjs';
 import { assertNotProtected, assertWritable } from './engine.mjs';
 import { fixPanelRegistry } from './fix-panel-registry.mjs';
@@ -287,7 +287,6 @@ export function repairRp(corruptInput, { allowEmpty = false } = {}) {
   const docRecord = salvaged.find(r => r.className === 'Axure:DesignDocument' && r.graph);
   const pageMetaByGuid = new Map();
   const pageOrder = [];
-  const salvagedVars = [];
   if (docRecord) {
     const dg = docRecord.graph;
     const dGuids = guidsOf(dg);
@@ -326,12 +325,6 @@ export function repairRp(corruptInput, { allowEmpty = false } = {}) {
         pageMetaByGuid.set(meta.pkgGuid, meta.name);
         pageOrder.push(meta.pkgGuid);
       }
-    }
-    const varSet = [...dg.objects.values()].find(o => o.className === 'Axure:GlobalVariableSet');
-    for (const item of field(varSet?.body ?? {}, 'global-variables')?.items ?? []) {
-      const v = dg.objects.get(item.value);
-      const name = strOf(field(v?.body ?? {}, 'name'));
-      if (name) salvagedVars.push({ name, value: strOf(field(v.body, 'default-value')) ?? '' });
     }
   } else {
     discarded.push({ kind: 'missing-design-document', reason: 'Axure:DesignDocument 记录损坏或丢失，页面名称将按顺序回退为「恢复页面 N」' });
@@ -482,9 +475,10 @@ export function repairRp(corruptInput, { allowEmpty = false } = {}) {
     }
   }
 
-  for (const v of salvagedVars) {
-    outBuf = createGlobalVariable(outBuf, v.name, { defaultValue: v.value, updateDefault: true }).file;
-  }
+  const repairedDoc = readRecords(outBuf).find(r => r.className === 'Axure:DesignDocument');
+  const graph = parsePayload(repairedDoc);
+  restoreRepairVariables(graph, repairedDoc.strings, docRecord?.graph, salvaged, discarded);
+  outBuf = replaceRecord(outBuf, repairedDoc, encodeRecord(repairedDoc, repairedDoc.strings, encodePayload(graph.roots)));
 
   if (version === 9) outBuf = fixPanelRegistry(outBuf).file;
 

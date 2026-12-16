@@ -385,9 +385,16 @@ def wrap_text_greedy(text_str, max_w, font_size=12, font_weight=400):
     return out_lines or [""]
 
 
-def wrap_text(text_str, max_w, font_size=12, font_weight=400, mode="knuth-plass"):
+def wrap_text(text_str, max_w, font_size=12, font_weight=400, mode="knuth-plass", *, inset=0):
     """按真实 PingFang.ttc 字宽执行 Knuth-Plass 动态规划全局最优断行 (O(m^2) 最小平方参差度 + 孤行消除 + CJK 避头尾)。"""
     raw = str(text_str or "")
+    # Explicit breaks can use the entire content box. The automatic line
+    # breaker reserves extra room for glyphs, even for a line that already fits.
+    if inset and "\n" in raw:
+        lines = raw.split("\n")
+        if all(_measure_line_with_fallbacks(line, font_size, font_weight)[0] <= max_w for line in lines if line):
+            return lines
+    max_w = max(1, max_w - inset)
     if mode == "greedy":
         return wrap_text_greedy(raw, max_w, font_size=font_size, font_weight=font_weight)
     if not raw:

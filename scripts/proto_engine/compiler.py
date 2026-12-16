@@ -782,7 +782,7 @@ KNOWN_NODE_TYPES = {
     "placeholder",
     "image",
     "icon",
-    "sparkline",
+    "sparkline", "path",
     "input",
     "textarea",
     "native-input",

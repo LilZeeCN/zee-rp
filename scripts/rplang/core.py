@@ -570,6 +570,7 @@ BOX = {"layout", "padding", "gap", "align", "justify", "wrap", "equalHeight", "c
        "columnGap", "rowGap", "children", "fill", "stroke", "radius", "corners"} | STYLE_EXTRAS
 NODE_PROPS = {
     "box": BOX,
+    "path": {"points", "fill", "stroke", "rotation", "opacity", "strokeWidth"},
     "card": BOX | {"variant"},
     "label": TEXT | {"wrap", "lineGap", "lineHeight", "maxLines", "fill", "stroke", "radius", "corners", "textPaddingX"} | STYLE_EXTRAS,
     "paragraph": TEXT | {"lineGap", "lineHeight", "maxLines", "padding", "fill", "stroke", "radius", "textPaddingX"} | STYLE_EXTRAS,
@@ -685,7 +686,7 @@ NODE_SOURCE_ALIASES = {
 
 SHORTHAND_NODE_KINDS = {
     "box", "card", "row", "column", "grid", "stack", "label", "paragraph",
-    "button", "badge", "input", "textarea", "divider", "image", "icon", "sparkline", "dynamic-panel", "panel",
+    "button", "badge", "input", "textarea", "divider", "image", "icon", "sparkline", "path", "dynamic-panel", "panel",
     "repeater", "repeat", "use", "when",
     "data-table", "searchable-list", "form-card", "kv-list",
     "detail-card", "wizard-card", "master-detail",

@@ -1043,7 +1043,8 @@ export async function syncNativeRpToStudio({
       const convertedSubpaths = rp9ControlPointsToSubpaths(
         editState.controlPoints,
         editState.w ?? rawNode.w ?? 100,
-        editState.h ?? rawNode.h ?? 100
+        editState.h ?? rawNode.h ?? 100,
+        baseRawNode.points?.viewBox ?? baseRawNode.viewBox,
       );
       const c = checkConflict({
         scopedId,

@@ -41,7 +41,7 @@ const eventName = (name,type) => ({
   mouseenter:'OnMouseEnter',mouseleave:'OnMouseLeave','item-load':'OnItemLoad',itemload:'OnItemLoad',
 })[name]??(name.startsWith('On')?name:'On'+name.replace(/(?:^|[-_])(\w)/g,(_,c)=>c.toUpperCase()));
 
-export function requireDesignNativeExport(artifact, design) {
+export function requireDesignNativeExport(artifact, design, staticCopy=[]) {
   const {report,buildResult}=artifact;
   if(!artifact.threeZerosPassed || buildResult.eventCoverage?.declared!==buildResult.eventCoverage?.materialized)
     fail('E_DESIGN_NATIVE_STRUCTURE','原生结构或事件覆盖未通过。');
@@ -59,11 +59,16 @@ export function requireDesignNativeExport(artifact, design) {
     combobox:'ComboBox',listbox:'ListBox',table:'Table'};
   const all=new Map([...native.pages.flatMap(p=>p.widgets.map(w=>[p.record+':'+w.id,w])),
     ...native.containedWidgets.map(w=>[w.record+':'+w.id,w])]);
+  const bound=scope=>(widgetScope.get(scope)??[]).map(loc=>all.get(loc.record+':'+loc.id)).filter(Boolean);
+  const normalize=text=>text.replace(/\r\n?/g,'\n');
+  for(const {scope,text} of staticCopy){
+    if(!bound(scope).some(w=>typeof w.text==='string'&&normalize(w.text)===normalize(text)))
+      fail('E_DESIGN_TEXT_LOSS','原生文字与冻结稿不一致 '+scope);
+  }
   const observed=[];
   for (const p of design.pages) {
     const page=native.pages.find(entry=>entry.name===p.pageName);
     if (!page)fail('E_DESIGN_NATIVE_PAGE','原生文件缺少页面 '+p.pageName);
-    const bound=scope=>(widgetScope.get(scope)??[]).map(loc=>all.get(loc.record+':'+loc.id)).filter(Boolean);
     for(const s of [...p.nativeSlots,...(p.nativeRowControls??[])]){
       const ownerName=p.nativeSlots.find(owner=>owner.id===s.owner)?.name;
       const withinOwner=w=>!s.owner||w.container?.includes(ownerName+'(行模板)');
@@ -76,6 +81,8 @@ export function requireDesignNativeExport(artifact, design) {
         fail('E_DESIGN_NATIVE_GEOMETRY','原生控件位置或尺寸偏离冻结构图：'+p.id+'/'+s.id);
       if(s.type==='repeater'&&(!Array.isArray(rows)||rows.length!==s.rowCount||!w.raw?.BaseDiagram?.ref))
         fail('E_DESIGN_NATIVE_DATA','中继器原生行或模板与源稿不一致：'+p.id+'/'+s.id);
+      if(s.pageSize!==undefined&&w.raw?.RepeaterStyle?.body?.PropList?.find(p=>p.DOAName===0xC0000000+1208)?.Value!==s.pageSize)
+        fail('E_DESIGN_NATIVE_DATA','中继器原生每页行数与首屏不一致 '+p.id+'/'+s.id);
       observed.push({page:p.id,id:s.id,name:w.name,type:w.type,...(s.owner?{owner:s.owner}:{}),...(rows?{rowCount:rows.length}: {})});
     }
     for(const e of p.declaredEvents){
@@ -84,7 +91,7 @@ export function requireDesignNativeExport(artifact, design) {
       if(!ix)fail('E_DESIGN_NATIVE_EVENT','声明的 '+e.event+' 未从 .rp 读回：'+p.id+'/'+e.id);
     }
   }
-  return {handoff,observedSlots:observed};
+  return {handoff,observedSlots:observed,verifiedStaticTextCount:staticCopy.length};
 }
 
 export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
@@ -118,7 +125,7 @@ export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
     saveDesignProvenance(projectDir,projected.provenance);
     stage='native-export';
     const exp=await exportStudioDocumentToRp(doc,{projectDir,outRpPath:artifact});
-    const checked=requireDesignNativeExport(exp,projected.report);
+    const checked=requireDesignNativeExport(exp,projected.report,projected.staticCopy);
     if (args.strictAudit && (projected.report.pages.some(p=>p.warnings.length||p.scriptsIgnored||p.behaviorReport.dropped)
       || exp.report.compatibilityCounts.unsupported || exp.report.compatibilityCounts['rasterized-effect']))
       fail('E_DESIGN_VISUAL_COMPATIBILITY','strictAudit 拒绝未完全支持的浏览器外观或行为。',{findings:projected.report.pages.map(p=>({page:p.id,warnings:p.warnings,scriptsIgnored:p.scriptsIgnored,ignoredBehaviors:p.behaviorReport.dropped}))});

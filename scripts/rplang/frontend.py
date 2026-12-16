@@ -1768,6 +1768,39 @@ class Frontend:
                          f"Unknown color token '${token}'（不在内置颜色令牌或 palette 里；可跑 proto.py tokens 查内置表）",
                          suggestions=hint)
 
+    def validate_path(self, geometry, at):
+        fields(geometry, {"subpaths", "viewBox", "fillRule"}, at)
+        if geometry.get("fillRule", "nonzero") not in ("nonzero", "evenodd"):
+            fail("E_VECTOR", at, "Expected nonzero or evenodd")
+        def position(point, keys, loc):
+            fields(point, keys, loc)
+            for axis in ("x", "y"):
+                self.typecheck(point.get(axis), "number", ptr(loc, axis))
+        if "viewBox" in geometry:
+            box = geometry["viewBox"]
+            position(box, {"x", "y", "w", "h"}, ptr(at, "viewBox"))
+            for k in ("w", "h"):
+                self.typecheck(box.get(k), "number", ptr(ptr(at, "viewBox"), k))
+                if box[k] <= 0:
+                    fail("E_VECTOR", at, "Expected a positive viewBox")
+        rings = geometry.get("subpaths")
+        if not isinstance(rings, list) or not rings:
+            fail("E_VECTOR", at, "Expected editable subpaths")
+        for i, ring in enumerate(rings):
+            loc = ptr(ptr(at, "subpaths"), i)
+            fields(ring, {"closed", "hole", "points"}, loc)
+            for key in ("closed", "hole"):
+                if key in ring:
+                    self.typecheck(ring[key], "boolean", ptr(loc, key))
+            if not isinstance(ring.get("points"), list) or len(ring["points"]) < 2:
+                fail("E_VECTOR", loc, "Each subpath needs at least two anchors")
+            for j, point in enumerate(ring["points"]):
+                anchor = ptr(ptr(loc, "points"), j)
+                position(point, {"x", "y", "in", "out"}, anchor)
+                for key in ("in", "out"):
+                    if key in point:
+                        position(point[key], {"x", "y"}, ptr(anchor, key))
+
     def node(self, source, scope, env, path, stack=(), panel_depth=0):
         if not isinstance(source, dict):
             fail("E_OBJECT", path, "Expected a node object")
@@ -1981,6 +2014,9 @@ class Frontend:
                                   if k not in skip_expr_keys}, env, path)
         if text_prop in source:
             values[text_prop] = "" if runtime_text is not None else eval_text
+        if kind == "path":
+            self.validate_path(values.get("points"), ptr(path, "points"))
+            values.setdefault("fill", "#FFFFFF00")
         glyph = values.get("icon")
         builtin_icon = isinstance(glyph, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]*", glyph.strip())
         if "icon" in values and (kind == "icon" or (kind in {"button", "badge"} and builtin_icon)) and (
@@ -2326,7 +2362,7 @@ class Frontend:
             fail("E_DUPLICATE_ID", ptr(path, "id"), f"Duplicate identity '{logical}'")
         prefix = {"box": "grp", "card": "grp", "label": "txt", "paragraph": "txt",
                   "button": "btn", "badge": "badge", "input": "inp", "textarea": "ta", "radio": "radio", "checkbox": "check", "combobox": "combo", "listbox": "list", "image": "img",
-                  "icon": "img", "sparkline": "img",
+                  "icon": "img", "sparkline": "img", "path": "grp",
                   "dynamic-panel": "panel", "repeater": "rep", "divider": "line"}[kind]
         clean_id = re.sub(r"[^A-Za-z0-9_-]", "-", logical.rsplit("/", 1)[-1])
         raw_parts = [p for p in logical.split("/") if p != "root"]

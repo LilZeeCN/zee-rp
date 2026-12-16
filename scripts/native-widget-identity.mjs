@@ -51,7 +51,7 @@ export function readNativeWidgetMap(rp, explicitBaseline) {
   assertNotProtected(rp);
   const baseline = readSourceBaseline(rp, explicitBaseline);
   const widgets = nativeWidgetIdentities(readRp(readFileSync(rp), { path: rp }));
-  const symbols = bindNativeSymbols(baseline?.sourceMap ?? [], widgets);
+  const symbols = bindNativeSymbols([...(baseline?.sourceMap ?? []), ...(baseline?.rp1SourceMap ?? [])], widgets);
   return { widgets, symbols, baseline };
 }
 

@@ -28,7 +28,7 @@ def expand_inline_primitives(node, base_dir=None, available_w=None):
         raw_w = source.get("w")
         max_w = int(available_w) if available_w is not None else resolve_size(raw_w, 320, "w")
         para_pt, para_pr, para_pb, para_pl = parse_padding(source.get("padding", 0))
-        lines = wrap_text(source.get("text", ""), max(1, max_w - para_pl - para_pr - CRAFT["textInset"]), fsz, fwt)
+        lines = wrap_text(source.get("text", ""), max_w - para_pl - para_pr, fsz, fwt, inset=CRAFT["textInset"])
         max_lines = source.get("maxLines")
         if max_lines and len(lines) > int(max_lines):
             lines = lines[:int(max_lines)]
@@ -1683,9 +1683,25 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 return {"itemType": 0, "id": next_id(), "name": name, "visible": True,
                         "rect": shape["rect"], "scene": {"items": [shape, glyph]}}
             return shape
-        # Box / Container
+        # Vector / Container
         fill_h = resolve_color(node.get("fill"), theme_dict)
         stroke_h = resolve_color(node.get("stroke"), theme_dict)
+        if ntype == "path":
+            if cur_modal:
+                modal_targets.append(name)
+            alpha = float(node.get("opacity", 1.0))
+            width = float(node.get("strokeWidth", 1))
+            flat_spec_children.append({
+                "kind": "path", "name": name, "x": nx, "y": ny, "w": nw, "h": nh,
+                "fill": fill_h, "stroke": stroke_h, "strokeWidth": width, "opacity": alpha,
+                "rotation": node.get("rotation", 0), "vectorPath": node["points"], "inModal": cur_modal,
+            })
+            shape = make_axvg_vector_shape(
+                next_id(), name, nx, ny, nw, nh, fill_hex=fill_h, stroke_hex=stroke_h,
+                alpha=alpha, stroke_width=width, rotation=node.get("rotation"),
+            )
+            shape["vectorPath"] = node["points"]
+            return shape
         if fill_h and fill_h != "transparent":
             base_rgb = blend_hex_over_rgb(active_bg[0], (255, 255, 255), 1.0)
             merged_rgb = blend_hex_over_rgb(fill_h, base_rgb, float(node.get("opacity", 1.0)))

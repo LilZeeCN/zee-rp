@@ -1426,12 +1426,38 @@ async function inspectEditorReadinessBytes(file, expectedVersion) {
   return { expectedVersion, versionPart, fileVersion, assemblyVersion, upgradeModalRisk };
 }
 
-async function createGlobalVariableBytes(file, name, { defaultValue = '', updateDefault = false } = {}) {
-  const records = await readRecordsAsync(file);
-  const docRecord = records.find(r => r.className === 'Axure:DesignDocument');
-  if (!docRecord) throw new Error('Axure:DesignDocument record not found');
-  const doc = parsePayloadBytes(docRecord);
-  const strings = [...docRecord.strings];
+// Page expressions use document-wide GUIDs. A fresh ID with the same
+// name silently breaks the surviving references, even in an intact page.
+export function restoreRepairVariables(doc, strings, original, records, discarded) {
+  if (original) {
+    const variables = [...original.objects.values()].find(o => o.className === 'Axure:GlobalVariableSet');
+    for (const item of field(variables?.body, 'global-variables')?.items ?? []) {
+      const body = original.objects.get(item.value)?.body;
+      const name = strOf(field(body, 'name'));
+      const guid = guidsOf(original)[field(body, 'variable-id')?.value - 1];
+      if (name) restoreVariable(doc, strings, name, guid, strOf(field(body, 'default-value')) ?? '');
+    }
+    return;
+  }
+
+  // Only explicit global literals carry both name and ID. Text identifiers
+  // alone may also refer to local variables or built-ins like Target.
+  const seen = new Set();
+  for (const { className, graph } of records) {
+    if (!graph || !['Axure:Page', 'Axure:PanelState'].includes(className)) continue;
+    for (const obj of graph.objects.values()) {
+      if (obj.className !== 'Axure:Expr:GlobalVariableLiteral' || field(obj.body, 'is-dummy')?.value) continue;
+      const name = strOf(field(obj.body, 'variable-name'))?.trim();
+      const guid = guidsOf(graph)[field(obj.body, 'value')?.value - 1];
+      if (!name || !guid || guid === NULL_GUID || seen.has(guid)) continue;
+      seen.add(guid);
+      restoreVariable(doc, strings, name, guid, '');
+      discarded.push({ kind: 'lost-variable-default', name, guid, reason: '已从交互引用恢复全局变量，原默认值丢失，暂设为空字符串' });
+    }
+  }
+}
+
+function restoreVariable(doc, strings, name, guid, defaultValue) {
   const varSet = [...doc.objects.values()].find(o => o.className === 'Axure:GlobalVariableSet');
   const globalVarsList = field(varSet?.body ?? {}, 'global-variables');
   if (!globalVarsList || globalVarsList.tag !== 2) throw new Error('global-variables list not found');
@@ -1440,18 +1466,18 @@ async function createGlobalVariableBytes(file, name, { defaultValue = '', update
     const ev = doc.objects.get(it.value);
     const existingName = field(ev?.body ?? {}, 'name')?.text;
     if (existingName && existingName.toLowerCase() === name.trim().toLowerCase()) {
-      if (!updateDefault) throw new Error(`Global variable "${name}" already exists`);
+      if (guid) guidsOf(doc)[field(ev.body, 'variable-id').value - 1] = guid;
       const prior = field(ev.body, 'default-value');
-      if (prior?.text === String(defaultValue)) return file;
+      if (prior?.text === String(defaultValue)) return;
       const valNode = stringNode(strings, String(defaultValue));
       if (prior) Object.assign(prior, valNode);
       else ev.body.entries.push([stringNode(strings, 'default-value'), valNode]);
-      return replaceRecordAsync(file, docRecord, encodeRecordBytes(docRecord, strings, encodePayloadBytes(doc.roots)));
+      return;
     }
   }
 
   const roots1e = doc.roots.find(r => r.tag === 0x1e);
-  roots1e.values.push(randomGuidHex());
+  roots1e.values.push(guid ?? randomGuidHex());
   const varId = roots1e.values.length;
   let maxId = 0;
   for (const id of doc.objects.keys()) if (id > maxId) maxId = id;
@@ -1476,7 +1502,6 @@ async function createGlobalVariableBytes(file, name, { defaultValue = '', update
   for (let i = 0; i < doc.roots.length; i++) if (doc.roots[i].className === 'Axure:GlobalVariable') lastIdx = i;
   const insertAt = lastIdx >= 0 ? lastIdx + 1 : doc.roots.findIndex(r => r.className === 'Axure:GlobalVariableSet') + 1;
   doc.roots.splice(insertAt, 0, newVarObj);
-  return replaceRecordAsync(file, docRecord, encodeRecordBytes(docRecord, strings, encodePayloadBytes(doc.roots)));
 }
 
 export async function fixPanelRegistryBytes(file, { version } = {}) {
@@ -1633,7 +1658,6 @@ export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
   const docRecord = salvaged.find(r => r.className === 'Axure:DesignDocument' && r.graph);
   const pageMetaByGuid = new Map();
   const pageOrder = [];
-  const salvagedVars = [];
   if (docRecord) {
     const dg = docRecord.graph;
     const dGuids = guidsOf(dg);
@@ -1663,12 +1687,6 @@ export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
     if (tree) visitTree(tree);
     for (const meta of infos.values()) {
       if (!pageMetaByGuid.has(meta.pkgGuid)) { pageMetaByGuid.set(meta.pkgGuid, meta.name); pageOrder.push(meta.pkgGuid); }
-    }
-    const varSet = [...dg.objects.values()].find(o => o.className === 'Axure:GlobalVariableSet');
-    for (const item of field(varSet?.body ?? {}, 'global-variables')?.items ?? []) {
-      const v = dg.objects.get(item.value);
-      const name = strOf(field(v?.body ?? {}, 'name'));
-      if (name) salvagedVars.push({ name, value: strOf(field(v.body, 'default-value')) ?? '' });
     }
   } else {
     discarded.push({ kind: 'missing-design-document', reason: 'Axure:DesignDocument 记录损坏或丢失，页面名称将按顺序回退为「恢复页面 N」' });
@@ -1880,7 +1898,10 @@ export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
     }
   }
 
-  for (const v of salvagedVars) outBuf = await createGlobalVariableBytes(outBuf, v.name, { defaultValue: v.value, updateDefault: true });
+  const repairedDoc = (await readRecordsAsync(outBuf)).find(r => r.className === 'Axure:DesignDocument');
+  const graph = parsePayloadBytes(repairedDoc);
+  restoreRepairVariables(graph, repairedDoc.strings, docRecord?.graph, salvaged, discarded);
+  outBuf = await replaceRecordAsync(outBuf, repairedDoc, encodeRecordBytes(repairedDoc, repairedDoc.strings, encodePayloadBytes(graph.roots)));
   if (version === 9) outBuf = (await fixPanelRegistryBytes(outBuf, { version: 9 })).file;
 
   const verification = await inspectRpBytes(outBuf, { path: '(repaired.rp)' });

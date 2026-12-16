@@ -2,20 +2,21 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
 import { parsePayload, encodePayload, field, walkNodes, clonePayloadNode } from './parse-payload.mjs';
+import { nativePathControls } from '../studio/vector-paths.mjs';
 import { detectFileVersion } from './version.mjs';
 
-export function writeNativeScene(file, scene, { pageRecord, append = false, stagePrefix, onSceneWritten } = {}) {
+export function writeNativeScene(file, scene, { pageRecord, append = false, stagePrefix, onSceneWritten, onWidget } = {}) {
   if (detectFileVersion(file) !== 9) throw new Error('Native scene backend requires RP 9');
   const records = readRecords(file);
   const record = records.find(r => r.className === 'Axure:Page' && (pageRecord === undefined || pageRecord === r.index));
   if (!record) throw new Error('Native scene page record not found');
   const graph = parsePayload(record), strings = [...record.strings];
   const document = parsePayload(records.find(r => r.className === 'Axure:DesignDocument'));
-  writeNativeSceneGraph(graph, strings, scene, document, { append, stagePrefix, onSceneWritten });
+  writeNativeSceneGraph(graph, strings, scene, document, { append, stagePrefix, onSceneWritten, onWidget });
   return replaceRecord(file, record, encodeRecord(record, strings, encodePayload(graph.roots)));
 }
 
-export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append = false, stagePrefix, onSceneWritten } = {}) {
+export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append = false, stagePrefix, onSceneWritten, onWidget } = {}) {
   const page = [...graph.objects.values()].find(o => o.className === 'Axure:Page');
   const diagram = graph.objects.get(field(page.body, 'diagram').value);
   if (!append && field(diagram.body, 'diagram-objects').items.length) throw new Error('Native scene requires a blank page');
@@ -210,6 +211,20 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     names.set(name, count);
     return count > 1 ? name + '-inner-' + count : name;
   }
+  function vectorFields(item) {
+    const controls = item.vectorPath
+      ? nativePathControls(item.vectorPath, item.rect.size.width, item.rect.size.height)
+      : [];
+    if (item.vectorPath && !controls.length) throw new Error('Empty native path: ' + item.name);
+    const encoded = controls.map(ring => list(ring.map(cp => map({
+      Path: xy(cp.Path.X, cp.Path.Y),
+      LowerHandle: xy(cp.LowerHandle.X, cp.LowerHandle.Y),
+      HigherHandle: xy(cp.HigherHandle.X, cp.HigherHandle.Y),
+      HigherSegmentExists: bool(cp.HigherSegmentExists),
+    }))));
+    return { ControlPoints: list(encoded), Shape: int(controls.length ? 300 : 0),
+      'reference-page-package-id': { tag: 19, values: [1, nullId] } };
+  }
   function emit(item) {
     const fail = detail => { throw new Error(`Native scene ${item.name ?? item.id}: ${detail}`); };
     if (![0, 1, 2].includes(item.itemType)) fail(`unsupported itemType ${item.itemType}`);
@@ -247,8 +262,9 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     }
     const id = newId(), styleId = newId();
     emittedWidgets++;
+    onWidget?.(item, guids[id - 1]);
     const body = {
-      ...(kind === 'VectorShape' ? { ControlPoints: list([]), Shape: int(0), 'reference-page-package-id': { tag: 19, values: [1, nullId] } } : {}),
+      ...(kind === 'VectorShape' ? vectorFields(item) : {}),
       'name-block': map({ '*type': str('text-block'), text: str(stageName(item.name)),
         'property-dictionary': map({ type: str('label'), 'diagram-object-id': guid(id), 'parent-diagram-id': guid(diagram.id) }) }),
       tooltip: str(''), IsContained: bool(false), IsLocked: bool(item.isLocked ?? false), SelectedStyleGroup: str(''),

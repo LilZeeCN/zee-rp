@@ -1073,3 +1073,40 @@ test('v10 parity upgrades: runtime DOM text clip audit, shared Studio scenario s
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('image trace and RP/1 IDs identify distinct equal labels in the actual binary', {
+  skip: chromeSkipReason() || nativeTemplateSkipReason(),
+}, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'zee-img-identity-'));
+  t.after(async () => {
+    await closeInProcessStudioServer();
+    await closeAssemblyDaemons();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const children = ['pickup', 'return'].map((id, i) => ({
+    kind: 'text', id, x: 20, y: 40 + 80 * i, w: 140, h: 30, content: '确认交接', fontSize: 16, color: '#142132',
+  }));
+  const steps = ['pickup', 'return', 'w_1/w_3', 'w_4'].map((target, i) => ({
+    action: 'expect', target, expect: { text: '确认交接', visible: true, y: 40 + 80 * (i % 2) },
+  }));
+  const result = await mcpToolMap.generate_from_image({
+    spec: { schemaVersion: 1, scale: 1, frames: [{ name: '交接单', w: 420, h: 260, bg: '#FFFFFF', children }] },
+    output: join(dir, 'handoff.rp'), emitRp1: false, verifyEngine: 'studio-html', verify: steps,
+  });
+  const report = result.verificationReport;
+  assert.equal(result.status, 'completed', JSON.stringify(report?.diagnostics ?? result.diagnostics));
+  assert.equal(report.previewInput, 'current-rp-import');
+  assert.equal(report.passed, steps.length);
+  const { sourceMap, rp1SourceMap } = JSON.parse(readFileSync(result.baseline, 'utf8'));
+  const native = readRp(readFileSync(result.output), { includeLayout: true }).pages[0].widgets;
+  const guids = sourceMap.map(s => s.native[0].guid);
+  assert.equal(new Set(guids).size, 2);
+  for (const [i, guid] of guids.entries()) {
+    assert.equal(native.find(w => w.guid === guid).y, children[i].y);
+    assert.equal(rp1SourceMap.find(s => s.id === 'w_1/w_' + (i + 3)).native[0].guid, guid);
+  }
+  if (process.env.ZEE_TEST_OFFICIAL_NATIVE === '1') {
+    const played = await mcpToolMap.verify_prototype({ rp: result.output, engine: 'official', noCache: true, steps });
+    assert.equal(played.passed, steps.length, JSON.stringify(played.diagnostics));
+  }
+});

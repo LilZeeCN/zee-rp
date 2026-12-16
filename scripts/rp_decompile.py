@@ -428,7 +428,7 @@ def _lift_widget_events(w, name_to_logical):
     return ev_out
 
 
-def decompile_rp(rp_path_or_dict):
+def decompile_rp(rp_path_or_dict, *, native_bindings=None):
     """Decompile a binary .rp file (or rp-read JSON) into a valid RP/1 JSON AST and .rp1 DSL string."""
     rp_data = read_rp_json(rp_path_or_dict, include_container_events=True)
     visual_props = extract_rp_visual_props(rp_path_or_dict) if isinstance(rp_path_or_dict, (str, Path)) else {}
@@ -499,6 +499,13 @@ def decompile_rp(rp_path_or_dict):
                     seq += 1
                 used_ids.add(lid)
                 logical = f"{scope}/{lid}" if scope else lid
+                # Only this pass knows the final, disambiguated source ID.
+                if native_bindings is not None and widget.get("guid"):
+                    native_bindings.append({
+                        "id": logical if scope else f"{pid}/{lid}", "pageId": pid, "pageName": pname,
+                        "native": [{"guid": widget["guid"], "id": widget["id"],
+                                    "record": widget.get("record", p.get("record"))}],
+                    })
                 name_to_logical[name] = None if name in name_to_logical else logical
                 states = []
                 used_states = set()

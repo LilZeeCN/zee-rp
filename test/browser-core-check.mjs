@@ -18,6 +18,9 @@ import {
   repairRpBytes,
   sha256Hex,
 } from '../scripts/rp-browser-core.mjs';
+import { field, parsePayload } from '../scripts/parse-payload.mjs';
+import { repairRp } from '../scripts/repair-rp.mjs';
+import { readRecords } from '../scripts/rp-records.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 import { setWidgetText } from '../scripts/set-widget-text.mjs';
 import { lintVersionKeys } from '../scripts/version-lint.mjs';
@@ -73,6 +76,39 @@ test('rp-browser-core: 零 node:* 依赖，嵌入页面逐字同步，SHA-256 �
   assert.equal(lib.report.ok, true);
   assert.equal(lib.report.format, 'RP9 .rplib');
   assert.equal(typeof inflateRawWithEnd, 'function');
+});
+
+test('repair keeps global GUIDs and reports a lost default only if the document was lost', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'zee-repair-globals-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const gen = generatePrototype({ recipe: 'mobile-cards', output: join(work, 'cards.rp'), cwd: work });
+  assert.equal(gen.status, 'completed', JSON.stringify(gen.diagnostics));
+  const input = readFileSync(gen.output);
+  const document = file => readRecords(file).find(r => r.className === 'Axure:DesignDocument');
+  function progress(file) {
+    const doc = parsePayload(document(file));
+    const vars = [...doc.objects.values()].filter(o => o.className === 'Axure:GlobalVariable'
+      && field(o.body, 'name').text === 'done');
+    assert.equal(vars.length, 1);
+    const ids = doc.roots.find(r => r.tag === 0x1e).values;
+    return { guid: ids[field(vars[0].body, 'variable-id').value - 1], value: field(vars[0].body, 'default-value').text };
+  }
+  const original = progress(input);
+  assert.ok(original.guid);
+  assert.equal(original.value, '0');
+  for (const loseDocument of [false, true]) {
+    const damaged = Buffer.from(input);
+    damaged.fill(0, 12, 64);
+    if (loseDocument) damaged.fill(0, document(input).offset, document(input).offset + 8);
+    for (const result of [repairRp(damaged), await repairRpBytes(damaged)]) {
+      assert.equal(result.report.ok, true);
+      assert.deepEqual(progress(Buffer.from(result.file ?? result.bytes)), {
+        guid: original.guid, value: loseDocument ? '' : original.value,
+      });
+      const lost = result.report.discarded.filter(d => d.kind === 'lost-variable-default');
+      assert.deepEqual(lost.map(d => d.name), loseDocument ? ['done'] : []);
+    }
+  }
 });
 
 test('rp-inspector: 无头 Chrome file:// 0 网络请求，全能 Worker 透视/对比/抢救/降级/元件库通过原生 compile 校验', { timeout: 120_000 }, async t => {

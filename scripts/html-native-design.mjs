@@ -56,7 +56,7 @@ export function describeNativeHtmlDesign({name,draft,cwd}={}) {
   const {draft:sealed}=readFrozenDesign(draft,cwd);
   if(name!==undefined)need(Object.hasOwn(NATIVE_CARD,name),'Unknown native mapping capability: '+name);
   const details={
-    repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[已测的直接子行ID（数据顺序）],fields:{第一行ID:列名 或 {column:列名,property:"text"|"value"|"checked"|"selected"}}}。mapping.native.datasets 提供真实行。同型等节距、数据与原稿初值一致才提升。不需改写 HTML。',
+    repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[首屏直接子行ID（数据顺序）],pageSize:可选且等于首屏行数,fields:{第一行ID:列名 或 {column:列名,property:"text"|"value"|"checked"|"selected"}}}。mapping.native.datasets 提供全部数据（最多300行）。省略 pageSize 时必须逐行对应全部数据。同型等节距、数据与原稿初值一致才提升。不需改写 HTML。',
     'dynamic-panel':'mapping.pages[pageId].slots[anchorId] 是同 ID 的原生 dynamic-panel。states 第一项只给 {id,name}：直接保留原稿区域作为初态；其余状态可声明可编辑 root。',
     vectors:'mapping.pages[pageId].vectors=[普通 HTML SVG ID]。单层实色 path 和等比 viewBox；未显式提升的 SVG 保留单图；不能保真的标记矢量会拒绝。',
     actions:'mapping.pages[pageId].click={按钮ID:[动作对象]}；也可 on={节点ID:{click:{cases:[{label,when,actions},…]}}}、pageOn。使用 data-filter/data-clear-filter → {target:{ref:中继器ID}}；用 names={ID:业务名} 只改交接名称。',
@@ -250,14 +250,17 @@ function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId,formLosses)
   const code='E_DESIGN_REPEATER_BINDING';
   const check=(ok,message)=>need(ok,message,code);
   check(anchor?.type==='box'&&Array.isArray(anchor.children),'Select a measured parent for the repeated data');
-  check(allKeys(rule,['id','name','reason','dataset','key','rows','fields'])&&validId(rule.id)&&!nodes.has(rule.id)
+  check(allKeys(rule,['id','name','reason','dataset','key','rows','fields','pageSize'])&&validId(rule.id)&&!nodes.has(rule.id)
     &&typeof rule.reason==='string'&&rule.reason.trim()&&rule.reason.length<=300
     &&validId(rule.dataset)&&validId(rule.key)&&Array.isArray(rule.rows)&&rule.rows.length>=2
     &&new Set(rule.rows).size===rule.rows.length&&object(rule.fields)&&Object.keys(rule.fields).length>0,
     'A Repeater needs an explicit semantic reason, dataset/key, contiguous measured rows and text-to-column bindings');
   const ds=Object.hasOwn(projectNative.datasets??{},rule.dataset)?projectNative.datasets[rule.dataset]:null;
   const rows=Array.isArray(ds)?ds:ds?.rows;
-  check(Array.isArray(rows)&&rows.length===rule.rows.length&&rows.every(row=>typeof row[rule.key]==='string'&&row[rule.key])
+  const paged=rule.pageSize!==undefined;
+  check(!paged||rule.pageSize===rule.rows.length,'pageSize must equal the number of measured first-page rows');
+  check(Array.isArray(rows)&&(paged?rows.length>=rule.pageSize:rows.length===rule.rows.length)
+    &&rows.every(row=>typeof row[rule.key]==='string'&&row[rule.key])
     &&new Set(rows.map(row=>row[rule.key])).size===rows.length,
     'Dataset must match the original visible rows in order and have unique text keys');
   const start=anchor.children.findIndex(node=>node.id===rule.rows[0]);
@@ -303,6 +306,12 @@ function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId,formLosses)
         : false;
       check((typeof binding==='string'||allKeys(binding,['column','property']))&&validId(column)&&compatible&&!base.children?.length,
         'Bind an editable leaf to a matching text, value, checked or single selection column: '+base.id);
+      for(let i=members.length;i<rows.length;i++){
+        const cell=rows[i][column];
+        check(Object.hasOwn(rows[i],column) && (prop==='checked' ? typeof cell==='boolean'
+          : prop==='selected' ? base.options.includes(cell) : true),
+          'Invalid dataset value in row '+(i+1)+' at '+base.id+' ('+prop+')');
+      }
       found.add(base.id);
       leafMetrics.push({id:base.id,column,property:prop,x,y,w:base.w,h:base.h});
     }
@@ -343,10 +352,11 @@ function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId,formLosses)
   }
   Object.assign(template,{x:0,y:0});
   const node={id:rule.id,name:goodName(rule.name,rule.id),type:'repeater',dataset:rule.dataset,key:rule.key,
-    x:first.x,y:first.y,w:first.w,h,rowHeight:first.h,rowGap:pitch-first.h,template,
+    x:first.x,y:first.y,w:first.w,h,rowHeight:first.h,rowGap:pitch-first.h,template,...(paged?{pageSize:rule.pageSize}:{}),
     ...(itemLoad.length?{on:{itemload:itemLoad}}:{})};
   return {node,members,rowForms,report:{id:node.id,type:'repeater',name:node.name,x:node.x,y:node.y,w:node.w,h:node.h,
-    dataset:rule.dataset,rowCount:rows.length,derivedFrom:{page:pageId,anchor:anchor.id,rows:rule.rows,
+    dataset:rule.dataset,rowCount:rows.length,visibleRowCount:members.length,...(paged?{pageSize:rule.pageSize}:{}),
+    derivedFrom:{page:pageId,anchor:anchor.id,rows:rule.rows,
       rowHeight:node.rowHeight,rowGap:node.rowGap,leafMetrics,reason:rule.reason}}};
 }
 
@@ -544,7 +554,15 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
       declaredEvents.push({id:node.id,name:node.name??node.id,type:node.type,event,...(node.pageLevel?{pageLevel:true}:{scope:scopes.get(node.id)})});
     }
   }
-  return {page:result,report:{id:page.id,pageName:result.name,...ordinary.summary,projected,restoredCopy,nativeSlots,nativeRowControls,declaredEvents,
+  // Surviving static copy can be checked by exact source-map scope. Promoted
+  // repeater fields are checked against the dataset and item template instead.
+  const copy=[];
+  for(const id of new Set(ordinary.textRuns?.map(run=>run.nodeId))){
+    const node=nodes.get(id);
+    if(typeof node?.text==='string'&&scopes.get(id)===page.id+'/'+id)
+      copy.push({scope:scopes.get(id),text:node.text});
+  }
+  return {page:result,copy,report:{id:page.id,pageName:result.name,...ordinary.summary,projected,restoredCopy,nativeSlots,nativeRowControls,declaredEvents,
     scriptsIgnored:manifest.ignoredScripts,editability:'native shapes, text and supported explicit native widgets; bitmap assets stay separate'}};
 }
 
@@ -633,7 +651,7 @@ export async function freezeNativeDesign(design,{cwd,draftPrefix}={}){
     const measured=measureRecord(normalizeHtmlSnapshot(captured.snapshot,{vp,fitCanvas:'viewport',effectiveDomain:vp.width<=520?'mobile':'web',editableDesign:true}));
     pages.push({id,name:name??captured.snapshot.title??id,html,viewport:vp,sourceSha256:hash(html),geometrySha256:measured.geometry,
       // Context is bounded; the full locator list remains in the immutable file.
-      measured:measured.data,warnings:captured.snapshot.warnings});
+      measured:measured.data,textRuns:captured.snapshot.textRuns,warnings:captured.snapshot.warnings});
   }
   const value=JSON.stringify({version:freezeSchemaVersion,kind:'zee-rp-html-draft',name:parsed.name,requiredNative:required,pages});
   need(Buffer.byteLength(value)<16*1024*1024,'The frozen HTML package exceeds 16 MiB','E_DESIGN_SIZE');
@@ -647,7 +665,7 @@ export async function freezeNativeDesign(design,{cwd,draftPrefix}={}){
   const draft={path,sha256};
   const ready=describeNativeHtmlDesign({draft,cwd});
   return {ok:true,status:'awaiting-mapping',stage:'map-native',route:'html-native-design',draft,requiredNative:required,
-    pages:pages.map(({id,name,viewport,sourceSha256,geometrySha256,measured,warnings})=>({id,name,viewport,sourceSha256,geometrySha256,
+    pages:pages.map(({id,name,viewport,sourceSha256,geometrySha256,measured,textRuns,warnings})=>({id,name,viewport,sourceSha256,geometrySha256,textRunCount:textRuns.length,
       measured:measured.slice(0,65),...(measured.length>65?{fullLocatorListInDraft:true}:{}),warnings})),
     next:{discover:{tool:'studio_describe',arguments:{topic:'html-design',draft}}, mappingContract:ready},
     supportingNote:'No .rp has been constructed. Original HTML and its anchor positions are frozen; bind intent, not visual resemblance.'};
@@ -737,6 +755,7 @@ export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={})
   validateNativeContract(projectNative);
   const reports=[];
   let spec;
+  const staticCopy=[];
   for (const {id,name:pageName,html,vp} of descriptors){
     const pageMap=mapping===null?null:(mapping[id]??{});
     const vectors=pageMap?.vectors??[];
@@ -749,14 +768,16 @@ export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={})
       name:parsed.name??name,effectiveDomain,editableDesign:true});
     if(source){
       const sealed=source.frozen.pages.find(page=>page.id===id);
-      need(sealed.sourceSha256===hash(html)&&sealed.geometrySha256===measureRecord(ordinary).geometry,
+      need(sealed.sourceSha256===hash(html)&&sealed.geometrySha256===measureRecord(ordinary).geometry
+        &&(!sealed.textRuns||JSON.stringify(sealed.textRuns)===JSON.stringify(ordinary.textRuns)),
         'Measured layout differs from the frozen original; re-freeze instead of silently binding elsewhere: '+id,'E_DESIGN_LAYOUT_DRIFT');
     }
     const item=applyDesign(ordinary,captured.details,{id,name:pageName},projectNative,pageMap);
     if(!spec)spec={...ordinary.spec,...projectNative,authoringRoute:'html-native-design',pages:[]};
     need(!spec.pages.some(p=>p.name===item.page.name),'Native Axure page names must be distinct: '+item.page.name,'E_DESIGN_NAME');
     spec.pages.push(item.page);
-    reports.push({...item.report,viewport:vp,requestsBlocked:captured.blocked});
+    staticCopy.push(...item.copy);
+    reports.push({...item.report,viewport:vp,requestsBlocked:captured.blocked,...(source?{textRunCount:ordinary.textRuns.length}:{})});
   }
   if(source){
     const owners=new Map();
@@ -773,6 +794,6 @@ export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={})
     [...p.nativeSlots,...p.nativeRowControls].some(w=>w.type===wanted.type&&(!wanted.target||w.id===wanted.target))),
     'Required native '+wanted.type+' is not in the mapping. Use a real supported binding or the full native route.', 'E_DESIGN_REQUIRED_NATIVE');
   if(source)spec.designLineage={draftSha256:source.draft.sha256,requiredNative:hard};
-  return {spec,provenance:source,report:{route:'html-native-design',stage:source?'mapped':'inline-compat',requiredNative:hard,
+  return {spec,staticCopy,provenance:source,report:{route:'html-native-design',stage:source?'mapped':'inline-compat',requiredNative:hard,
     ...(source?{draftSha256:source.draft.sha256}:{}),pages:reports,compatibility:'browser-measured fixed viewport; user-visible behavior is the declaration, not HTML scripts'}};
 }

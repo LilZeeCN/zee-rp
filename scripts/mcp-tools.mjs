@@ -2909,21 +2909,22 @@ if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIden
   return pathExists(autoCapPath) ? autoCapPath : null;
 }
 
-function decompileRpFileToDsl(rpFilePath) {
+function decompileImageSource(rpFilePath) {
   const decomp = spawnPythonSync(['-B', '-c', `
-import sys
+import json, sys
 sys.path.insert(0, sys.argv[1])
 from rp_decompile import decompile_rp
-res = decompile_rp(sys.argv[2])
-sys.stdout.write(res['dsl'])
+bindings = []
+res = decompile_rp(sys.argv[2], native_bindings=bindings)
+json.dump({"text": res["dsl"], "symbols": bindings}, sys.stdout, ensure_ascii=False)
 `, SCRIPTS_DIR, rpFilePath], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   if (decomp.status !== 0) {
     throw Object.assign(new Error(`生成 .rp1 源码失败：${decomp.stderr || decomp.stdout || decomp.error?.message}`), { code: 'E_RP1_EMIT_FAILED' });
   }
-  return decomp.stdout;
+  return JSON.parse(decomp.stdout);
 }
 
-function finalizeFromImageBuild(ctx, { previewImgPath, previewCaptureMode = null, previewFallbackReason = null, overrideRp1Text = null, autoFixReport = null }) {
+function finalizeFromImageBuild(ctx, { previewImgPath, previewCaptureMode = null, previewFallbackReason = null, rp1 = null, autoFixReport = null }) {
   const {
     stagedRp, stagedBlank, output, rp1Out, page, effectiveScale, refSource,
     traceSpec, rp9Spec, rp9Meta, structureReview, structureReviewPath,
@@ -2947,18 +2948,18 @@ function finalizeFromImageBuild(ctx, { previewImgPath, previewCaptureMode = null
   stage = 'output';
   let writtenRp1Source = null;
   if (rp1Out) {
-    const rp1Text = overrideRp1Text ?? decompileRpFileToDsl(stagedRp);
+    rp1 ??= decompileImageSource(stagedRp);
     mkdirSync(dirname(rp1Out), { recursive: true });
-    writeFileSync(rp1Out, '# [静态重建声明] 本文件来自截图。视觉图层可编辑，原始交互需另行声明。\n' + rp1Text, { encoding: 'utf8', flag: 'wx' });
+    writeFileSync(rp1Out, '# [静态重建声明] 本文件来自截图。视觉图层可编辑，原始交互需另行声明。\n' + rp1.text, { encoding: 'utf8', flag: 'wx' });
     writtenRp1Source = rp1Out;
   }
 
   const outSha256 = sha256Of(stagedRp);
-  const nativeWidgets = [...(rp.pages[0]?.widgets ?? []), ...(rp.containedWidgets ?? [])];
+  const nativeWidgets = new Map(nativeWidgetIdentities(rp).map(w => [w.guid, w]));
   const childrenItems = rp9Spec.frames?.[0]?.children ?? [];
   const sourceMap = childrenItems.map((it, idx) => {
     const itemName = it.name || it.content || `${it.kind}-${idx + 1}`;
-    const matchedNative = nativeWidgets.find(nw => nw.name === itemName || (it.content && nw.text === it.content));
+    const widgets = ctx.traceGuids.get(it).map(guid => nativeWidgets.get(guid)).filter(Boolean);
     return {
       id: it.id ?? `img_item_${idx + 1}`,
       name: itemName,
@@ -2966,7 +2967,7 @@ function finalizeFromImageBuild(ctx, { previewImgPath, previewCaptureMode = null
       pageId: 'page_1',
       pageName: rp.pages[0]?.name ?? page,
       pointer: `/frames/0/children/${idx}`,
-      native: matchedNative ? [{ record: matchedNative.record ?? rp.pages[0]?.record, id: matchedNative.id }] : [],
+      native: widgets.map(({record, id, guid}) => ({record, id, guid})),
     };
   });
   const baselinePath = `${output}.baseline.json`;
@@ -2989,6 +2990,7 @@ function finalizeFromImageBuild(ctx, { previewImgPath, previewCaptureMode = null
     version: 9,
     pageName: rp.pages[0]?.name ?? page,
     sourceMap,
+    ...(rp1 ? { rp1SourceMap: rp1.symbols } : {}),
     reviewRegions: rp9Meta.reviewRegions ?? {},
   };
   const publishedAssets = prototypeAssetsDir(output);
@@ -3251,7 +3253,14 @@ function prepareFromImageBuild({
     }
     const rp9Meta = JSON.parse(procStdoutJson(rp9Proc.stdout) || '{}');
     const rp9Spec = JSON.parse(readFileSync(rp9SpecPath, 'utf8'));
-    const rp9Axvg = expandSpec(rp9Spec);
+    // Carry the actual emitted identities across expansion. Names, text and
+    // positions are all allowed to repeat, and one child can emit many shapes.
+    const traceGuids = new Map(), itemOwners = new Map();
+    const rp9Axvg = expandSpec(rp9Spec, { onExpand(child, items) {
+      const guids = [];
+      traceGuids.set(child, guids);
+      for (const item of items) itemOwners.set(item, guids);
+    } });
     const rp9AxvgPath = join(artifactDir, 'trace.rp9.axvg.json');
     writeFileSync(rp9AxvgPath, JSON.stringify(rp9Axvg, null, 2) + '\n');
 
@@ -3259,7 +3268,9 @@ function prepareFromImageBuild({
     const stagedBlank = join(artifactDir, 'blank.rp');
     const stagedRp = join(artifactDir, 'output.rp');
     createBlankProject(stagedBlank, { version: 9 });
-    const sceneBytes = writeNativeScene(readFileSync(stagedBlank), rp9Axvg);
+    const sceneBytes = writeNativeScene(readFileSync(stagedBlank), rp9Axvg, {
+      onWidget: (item, guid) => itemOwners.get(item)?.push(guid),
+    });
     const writtenBytes = mergePages([{ buf: sceneBytes, name: page || '图片还原页' }]);
     writeFileSync(stagedRp, writtenBytes);
 
@@ -3276,7 +3287,7 @@ function prepareFromImageBuild({
     return {
       ctx: {
         stagedRp, stagedBlank, output, rp1Out, page, effectiveScale, refSource, previewImgPath,
-        traceSpec, rp9Spec, rp9Meta, structureReview, structureReviewPath,
+        traceSpec, traceGuids, rp9Spec, rp9Meta, structureReview, structureReviewPath,
         structure, artifactDir, assetsDir, specPath, rp9SpecPath, axvgPath, rp9AxvgPath, rp, unlock, reviewedAnomalies,
       },
     };
@@ -3311,13 +3322,13 @@ async function generateFromImageAsync(options = {}) {
   if (prep.done) return prep.done;
   try {
     let autoFixReport = null;
-    let overrideRp1Text = null;
+    let rp1 = null;
     if (options.autoFix === true && prep.ctx.stagedRp) {
       try {
-        const initialRp1 = decompileRpFileToDsl(prep.ctx.stagedRp);
+        rp1 = decompileImageSource(prep.ctx.stagedRp);
         const { runStudioFixPlanOnRp1 } = await import('../studio/mcp-adapter.mjs');
         const fixRes = await runStudioFixPlanOnRp1({
-          rp1: initialRp1,
+          rp1: rp1.text,
           projectDir: join(prep.ctx.artifactDir, 'autofix-studio'),
         });
         autoFixReport = {
@@ -3333,10 +3344,18 @@ async function generateFromImageAsync(options = {}) {
           const healedRpPath = join(prep.ctx.artifactDir, 'autofix-healed.rp');
           const rebuilt = generatePrototype({ rp1: fixRes.rp1Text, output: healedRpPath, cwd: prep.ctx.artifactDir });
           if (rebuilt?.status === 'completed' && pathExists(healedRpPath)) {
+            const { sourceMap } = JSON.parse(readFileSync(healedRpPath + '.baseline.json', 'utf8'));
+            // Recompilation assigns fresh GUIDs. Join through the same scoped
+            // RP/1 IDs produced by the initial decompilation.
+            const byId = new Map(sourceMap.map(s => [s.id, s.native ?? []]));
+            const remap = new Map(rp1.symbols.map(s => [s.native[0].guid, byId.get(s.id) ?? []]));
             copyFileSync(healedRpPath, prep.ctx.stagedRp);
             prep.ctx.rp = readRp(readFileSync(prep.ctx.stagedRp), { path: prep.ctx.output });
             prep.ctx.structure = zerosOf(prep.ctx.rp);
-            overrideRp1Text = fixRes.rp1Text;
+            for (const [item, guids] of prep.ctx.traceGuids) {
+              prep.ctx.traceGuids.set(item, guids.flatMap(g => remap.get(g) ?? []).map(loc => loc.guid));
+            }
+            rp1 = { text: fixRes.rp1Text, symbols: sourceMap };
             autoFixReport.recompiledRp = true;
           } else {
             autoFixReport.recompiledRp = false;
@@ -3376,12 +3395,14 @@ async function generateFromImageAsync(options = {}) {
         if (previewImgPath) previewCaptureMode = 'axure-gui-window-fallback';
       }
     }
-    const result = finalizeFromImageBuild(prep.ctx, { previewImgPath, previewCaptureMode, previewFallbackReason, overrideRp1Text, autoFixReport });
-    if (result.status === 'completed' && Array.isArray(options.verify) && options.verify.length > 0) {
+    const verify = Array.isArray(options.verify) && options.verify.length > 0;
+    if (verify) rp1 ??= decompileImageSource(prep.ctx.stagedRp);
+    const result = finalizeFromImageBuild(prep.ctx, { previewImgPath, previewCaptureMode, previewFallbackReason, rp1, autoFixReport });
+    if (result.status === 'completed' && verify) {
       let verifySourcePath = result.rp1Source || null;
       if (!verifySourcePath) {
         const tempVerifyRp1 = join(prep.ctx.artifactDir, 'verify-source.rp1');
-        writeFileSync(tempVerifyRp1, overrideRp1Text ?? decompileRpFileToDsl(result.output), 'utf8');
+        writeFileSync(tempVerifyRp1, rp1.text, 'utf8');
         verifySourcePath = tempVerifyRp1;
       }
       const verifyReport = await verifyOfficialPreview({
