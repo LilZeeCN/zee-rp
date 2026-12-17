@@ -376,18 +376,35 @@ test('repeater actions follow visual rows and refresh visible and dataset aggreg
   }
 });
 
-test('official HTML 文本填充不输入占位字符，保留 Unicode 并支持清空 Axure 提示值', { timeout: 90_000 }, async t => {
+test('official HTML 文本填充用真实按键提交目标值，保留 Unicode 并支持清空 Axure 提示值', { timeout: 90_000 }, async t => {
   try { findChromeExecutable(); } catch { return t.skip('未检测到 Chrome/Chromium'); }
   const html = `<!doctype html><meta charset="utf-8">
     <input id="hinted" value="name@example.com" style="color:rgb(153,153,153)">
     <script>
       const input = document.getElementById('hinted');
       let hinted = true;
+      let editing = false;
       window.__hintState = '';
       window.__edits = [];
+      input.addEventListener('keydown', () => {
+        if (!hinted) return;
+        editing = true;
+        input.value = '';
+        input.style.color = 'rgb(17,17,17)';
+      });
+      input.addEventListener('keyup', () => {
+        if (hinted && editing) {
+          editing = false;
+          input.value = 'name@example.com';
+          input.style.color = 'rgb(153,153,153)';
+        }
+      });
       input.addEventListener('input', () => {
+        // Like Axure: DOM-only edits while the hint is active never enter state.
+        if (hinted && !editing) return;
         if (hinted) {
           hinted = false;
+          editing = false;
           input.style.color = 'rgb(17,17,17)';
         }
         window.__hintState = input.value;
@@ -407,7 +424,6 @@ test('official HTML 文本填充不输入占位字符，保留 Unicode 并支持
     await fillOfficialAxureText(page, 'hinted', '张伟@例子.测试');
     assert.deepEqual(await read(), { value: '张伟@例子.测试', color: 'rgb(17, 17, 17)', state: '张伟@例子.测试' });
     await fillOfficialAxureText(page, 'hinted', '');
-    await page.evaluate("document.getElementById('hinted').dispatchEvent(new Event('input', { bubbles: true }))");
     assert.deepEqual(await page.evaluate("window.__edits"), ['alice@example.com', '张伟@例子.测试', '']);
     assert.deepEqual(await read(), { value: '', color: 'rgb(17, 17, 17)', state: '' });
   } finally {

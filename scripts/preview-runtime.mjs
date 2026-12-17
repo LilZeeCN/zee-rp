@@ -1189,8 +1189,10 @@ function defaultProofDirectory(owner, workDir) {
   }
 }
 
-// Leave the Axure hint in place until the actual edit. Its input listener
-// retires the hint without a synthetic character entering business logic.
+// Axure's official HTML keeps a hint active until a trusted keydown starts an
+// edit and input arrives before keyup. Keep the key pending across insertText
+// so only the requested value reaches Axure (no synthetic placeholder chars).
+// Clearing uses a real Backspace so Axure's own input state is updated too.
 export async function fillOfficialAxureText(page, inputId, value) {
   const text = String(value ?? '');
   const selectInput = () => page.evaluate(`(() => {
@@ -1201,8 +1203,7 @@ export async function fillOfficialAxureText(page, inputId, value) {
         const el = w.document.getElementById(${JSON.stringify(inputId)});
         if (el) {
           el.focus();
-          if (${!text}) el.value = '';
-          else if (typeof el.select === 'function') el.select();
+          if (typeof el.select === 'function') el.select();
           return true;
         }
         for (let n = 0; n < w.frames.length; n++) { try { if (w.frames[n].document) wins.push(w.frames[n]); } catch {} }
@@ -1211,7 +1212,19 @@ export async function fillOfficialAxureText(page, inputId, value) {
     return false;
   })()`);
   if (!(await selectInput())) throw Object.assign(new Error(`无法聚焦输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
-  if (text) await page.send('Input.insertText', { text });
+  if (!text) {
+    const backspace = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 };
+    await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'rawKeyDown' });
+    await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'keyUp' });
+    return;
+  }
+  const pending = { key: 'Unidentified' };
+  await page.send('Input.dispatchKeyEvent', { ...pending, type: 'keyDown' });
+  try {
+    await page.send('Input.insertText', { text });
+  } finally {
+    await page.send('Input.dispatchKeyEvent', { ...pending, type: 'keyUp' });
+  }
 }
 
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
@@ -1783,6 +1796,9 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           if (fillResult.mode === 'text') {
             if (fillResult.nativeHint) await fillOfficialAxureText(page, widget.inputId, step.value ?? '');
             else await page.send('Input.insertText', { text: String(step.value ?? '') });
+            // The official path already produced trusted input/keyup events;
+            // only the legacy DOM-set path still needs synthetic equivalents.
+            const syntheticEdits = fillResult.nativeHint ? '' : "el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true, key: 'Unidentified' }));";
             await page.evaluate(`(() => {
               const wins = [window];
               for (let k = 0; k < wins.length && k < 20; k++) {
@@ -1790,8 +1806,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
                 try {
                   const el = w.document.getElementById(${JSON.stringify(widget.inputId)});
                   if (el) {
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
-                    el.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true, key: 'Unidentified' }));
+                    ${syntheticEdits}
                     el.dispatchEvent(new Event('change', { bubbles: true }));
                     el.blur();
                     return true;
