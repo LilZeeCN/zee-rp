@@ -97,7 +97,7 @@ export function parseWindowsProcessRows(stdout,state,workerPath=worker){
 }
 
 export function queryWindowsProcesses(){
-  const script='Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(($_.CommandLine -replace \'[\\r\\n]+\', \' \'))" }';
+  const script='[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(($_.CommandLine -replace \'[\\r\\n]+\', \' \'))" }';
   const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],{encoding:'utf8',timeout:5000,maxBuffer:8*1024*1024,windowsHide:true});
   if(result.error||result.status!==0)fail('E_OPERATION_PROCESS_QUERY','不能核实进程是否已停止；保留当前状态');
   return result.stdout;

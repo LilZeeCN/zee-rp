@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, readFileSync, cpSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -15,6 +15,15 @@ import { checkRenderRelations, checkRelationDeclarations } from './render-relati
 import { readingDirections } from './reading-directions.mjs';
 
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
+function copyDirectory(source, target) {
+  mkdirSync(target, { recursive: true });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name);
+    const to = join(target, entry.name);
+    if (entry.isDirectory()) copyDirectory(from, to);
+    else if (entry.isFile()) copyFileSync(from, to);
+  }
+}
 function semanticContract(doc, pageId) {
   const entries = [...new Set(buildNodeIndex(doc).byScopedId.values())].filter(e => e.pageId === pageId);
   const visible = new Map(resolveDocumentScene(doc).pages.find(p => p.id === pageId).nodes.map(n => [n.scopedId, n.visible]));
@@ -100,7 +109,7 @@ export async function previewCandidates(studio, { pageId, baseRevision, candidat
     if (applied.transitiveImpact.affectedPageIds.some(id => id !== pageId)) errors.push({ issue: 'other-page-changed' });
     if (errors.length) { result.error = { code: 'E_CANDIDATE_PRESERVATION', details: errors }; continue; }
     const projectDir = join(dir, candidate.id); mkdirSync(projectDir, { recursive: true });
-    for (const assetDir of ['assets', 'fonts']) if (existsSync(join(studio.projectDir, assetDir))) cpSync(join(studio.projectDir, assetDir), join(projectDir, assetDir), { recursive: true });
+    for (const assetDir of ['assets', 'fonts']) if (existsSync(join(studio.projectDir, assetDir))) copyDirectory(join(studio.projectDir, assetDir), join(projectDir, assetDir));
     writeFileSync(join(projectDir, 'document.json'), JSON.stringify(store.doc));
     const { startStudioServer } = await import('./server.mjs');
     let sandbox;
