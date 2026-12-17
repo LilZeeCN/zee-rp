@@ -12,12 +12,15 @@ import { locateInstallation, nativeHostReadiness } from '../tools/native-assembl
 import { releaseCandidate } from '../scripts/pack-release.mjs';
 import { appPathCandidates } from '../scripts/version.mjs';
 
+const WINFORMS_STUB_SOURCE = `
+namespace System.Windows.Forms { public static class Application { public static void EnableVisualStyles() {} } }
+`;
+
 const WIN_STUBS_SOURCE = `
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 [assembly: AssemblyVersion("9.0.0.3665")]
-namespace System.Windows.Forms { public static class Application { public static void EnableVisualStyles() {} } }
 namespace Axure.Constants { public enum IxEventType { OnClick = 0 } }
 namespace Axure.IO { public enum AccessMode { Read } }
 namespace Axure.Platform {
@@ -147,7 +150,7 @@ test('Worker.cs #if WIN32 compiles cleanly under Roslyn -langversion:5', t => {
   const stage = mkdtempSync(join(tmpdir(), 'zee-win-cs5-gate-'));
   try {
     const stubs = join(stage, 'WinStubs.cs');
-    writeFileSync(stubs, WIN_STUBS_SOURCE, 'utf8');
+    writeFileSync(stubs, WIN_STUBS_SOURCE + WINFORMS_STUB_SOURCE, 'utf8');
     const outExe = join(stage, 'WorkerWinGate.dll');
     const workerPath = fileURLToPath(new URL('../tools/native-assembly/Worker.cs', import.meta.url));
     const result = spawnSync(dotnet, [
@@ -184,7 +187,8 @@ test('Worker.cs compiles with Windows .NET Framework csc.exe and runs probe/memb
     const workerPath = fileURLToPath(new URL('../tools/native-assembly/Worker.cs', import.meta.url));
     const compileWorker = spawnSync(csc, [
       '/nologo', '/codepage:65001', '/define:WIN32', '/platform:x86',
-      `/out:${workerExe}`, '/r:System.dll', '/r:System.Core.dll', `/r:${clientDll}`, workerPath,
+      `/out:${workerExe}`, '/r:System.dll', '/r:System.Core.dll', '/r:System.Windows.Forms.dll',
+      `/r:${clientDll}`, workerPath,
     ], { encoding: 'utf8', windowsHide: true });
     assert.equal(compileWorker.status, 0, `${compileWorker.stdout}\n${compileWorker.stderr}`);
 

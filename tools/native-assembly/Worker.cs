@@ -321,15 +321,21 @@ internal static class HostAdapter
     private static ach OpenDocument(string path)
     {
         ach file = new ach();
-        file.b(false);
-        string error;
-        if (!file.a(path, out error, true, Axure.IO.AccessMode.Read))
+        try
         {
-            string detail = error;
-            file.Dispose();
-            throw new InvalidDataException("Axure Load failed: " + detail);
+            file.b(false);
+            string error;
+            if (!file.a(path, out error, true, Axure.IO.AccessMode.Read))
+            {
+                throw new InvalidDataException("Axure Load failed: " + error);
+            }
+            return file;
         }
-        return file;
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

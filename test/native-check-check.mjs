@@ -92,11 +92,6 @@ test('有判据时：良好文件被接受，破坏容器与 STO 错误在 --com
   if (!readiness.ready) return t.skip(`需要已验证的 RP9 原生宿主：${readiness.reason}`);
   const templateBytes = readBlankTemplate(9).buffer;
   const work = mkdtempSync(join(tmpdir(), 'zee-native-check-'));
-  t.after(async () => {
-    const { closeAssemblyDaemons } = await import('../tools/native-assembly/bridge.mjs');
-    await closeAssemblyDaemons();
-    rmSync(work, { recursive: true, force: true });
-  });
   try {
     const good = join(work, 'good.rp');
     writeFileSync(good, templateBytes);
@@ -146,5 +141,9 @@ test('有判据时：良好文件被接受，破坏容器与 STO 错误在 --com
     assert.equal(rejected.error.code, 'E_ASSEMBLY_PROCESS');
     assert.match(rejected.error.message, /EndOfStreamException/);
     assert.match(rejected.nextAction, /不要在它之上继续叠加修改/);
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  } finally {
+    const { closeAssemblyDaemons } = await import('../tools/native-assembly/bridge.mjs');
+    await closeAssemblyDaemons();
+    rmSync(work, { recursive: true, force: true });
+  }
 });
