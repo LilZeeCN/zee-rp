@@ -287,6 +287,46 @@ test('Worker.cs compiles with Windows .NET Framework csc.exe and runs probe/memb
   }
 });
 
+test('text-shaping.cs compiles with Windows csc.exe and shapes project TTF accurately', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const windowsDirectory = process.env.windir || process.env.SystemRoot || 'C:\\Windows';
+  const fxDir = join(windowsDirectory, 'Microsoft.NET', 'Framework', 'v4.0.30319');
+  const csc = join(fxDir, 'csc.exe');
+  const wpfDir = join(fxDir, 'WPF');
+  const shaperSource = fileURLToPath(new URL('../studio/text-shaping.cs', import.meta.url));
+  const fontFile = fileURLToPath(new URL('./fixtures/fonts/studio-test-sans.ttf', import.meta.url));
+
+  const stage = mkdtempSync(join(tmpdir(), 'zee-win-shaper-exec-'));
+  try {
+    const exe = join(stage, 'shaper.exe');
+    const compile = spawnSync(csc, [
+      '/nologo', '/codepage:65001', '/optimize+', `/out:${exe}`,
+      '/r:System.dll', '/r:System.Core.dll', '/r:System.Web.Extensions.dll', '/r:System.Xaml.dll',
+      `/r:${join(wpfDir, 'WindowsBase.dll')}`, `/r:${join(wpfDir, 'PresentationCore.dll')}`,
+      shaperSource,
+    ], { encoding: 'utf8', windowsHide: true });
+    assert.equal(compile.status, 0, `${compile.stdout}\n${compile.stderr}`);
+
+    const req = JSON.stringify({
+      text: 'WWW iii MMMMM 0123',
+      family: 'Zee Studio Test Sans',
+      size: 20,
+      weight: 400,
+      italic: false,
+      file: fontFile,
+    });
+    const run = spawnSync(exe, ['--stdin'], { input: req, encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+    const parsed = JSON.parse(run.stdout);
+    assert.equal(parsed.fileValid, true);
+    assert.equal(parsed.resolvedFamily, 'Zee Studio Test Sans');
+    assert.ok(Math.abs(parsed.width - 198.8) < 0.2, JSON.stringify(parsed));
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+});
+
 test('Shared appPathCandidates and locateInstallation preserve macOS and Windows contracts', () => {
   const winCandidates = appPathCandidates(9, 'win32');
   assert.ok(winCandidates.some(p => p.endsWith('AxureRP9.exe')));

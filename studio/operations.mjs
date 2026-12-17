@@ -181,13 +181,11 @@ function signalOwned(state,signal){
   if(group.members.length&&!group.verified)fail('E_OPERATION_OWNER','进程身份与本操作不符，未发送终止信号');
   if(group.members.length){
     if(process.platform==='win32'){
-      const targets=group.members.some(p=>p.pid===state.pid)
-        ?[state.pid,...group.members.filter(p=>p.pid!==state.pid).map(p=>p.pid)]
-        :group.members.map(p=>p.pid);
-      for(const pid of targets){
-        const res=spawnSync('taskkill.exe',['/PID',String(pid),'/T','/F'],{encoding:'utf8',timeout:5000,windowsHide:true});
-        if(res.error)throw res.error;
-      }
+      const pids=new Set(group.members.map(p=>p.pid));
+      const roots=group.members.filter(p=>!pids.has(p.ppid)).map(p=>p.pid);
+      const targets=roots.length?roots:[state.pid];
+      const res=spawnSync('taskkill.exe',['/T','/F',...targets.flatMap(pid=>['/PID',String(pid)])],{encoding:'utf8',timeout:5000,windowsHide:true});
+      if(res.error)throw res.error;
     }else{
       try{process.kill(-state.pid,signal);}catch(error){if(error.code!=='ESRCH')throw error;}
     }

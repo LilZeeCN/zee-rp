@@ -203,6 +203,13 @@ internal static class TextShaper
             }
             return 0;
         }
+        if (args != null && args.Length > 0 && args[0] == "--stdin")
+        {
+            string payload = Console.In.ReadToEnd();
+            Console.Out.Write(Shape(payload));
+            Console.Out.Flush();
+            return 0;
+        }
         if (args == null || args.Length < 1) return 1;
         Console.Out.Write(Shape(args[0]));
         Console.Out.Flush();

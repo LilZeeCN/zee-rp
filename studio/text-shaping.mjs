@@ -81,7 +81,7 @@ function ensureShaperBinary() {
       const pending = `${target}-${process.pid}.exe`;
       execFileSync(csc, [
         '/nologo', '/codepage:65001', '/optimize+', `/out:${pending}`,
-        '/r:System.dll', '/r:System.Core.dll', '/r:System.Web.Extensions.dll',
+        '/r:System.dll', '/r:System.Core.dll', '/r:System.Web.Extensions.dll', '/r:System.Xaml.dll',
         `/r:${join(wpfDir, 'WindowsBase.dll')}`, `/r:${join(wpfDir, 'PresentationCore.dll')}`,
         source,
       ], { timeout: 60000, windowsHide: true });
@@ -118,9 +118,11 @@ export function shapeText(text, { family, size, weight = 400, italic = false, fi
     const systemFont = !file || (process.platform === 'darwin'
       ? (file.startsWith('/System/Library/Fonts/') || file.startsWith('/System/Library/AssetsV2/'))
       : file.toLowerCase().startsWith(winFonts));
-    const result = (systemFont ? measureSystemText(request) : null) ?? JSON.parse(execFileSync(exe, [request], {
-      timeout: 10000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8', windowsHide: true,
-    }));
+    const result = (systemFont ? measureSystemText(request) : null) ?? JSON.parse(
+      process.platform === 'win32'
+        ? execFileSync(exe, ['--stdin'], { input: request, timeout: 10000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8', windowsHide: true })
+        : execFileSync(exe, [request], { timeout: 10000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' })
+    );
     for (const [prefix, width] of Object.entries(result.prefixes)) {
       cache.set(`${runKey}:${prefix}`, { width, ascent: result.ascent, descent: result.descent, resolvedFamily: result.resolvedFamily, fileValid: result.fileValid });
     }
