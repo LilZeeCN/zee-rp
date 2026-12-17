@@ -6,9 +6,9 @@
 // 传 --compile 时额外执行官方 HTML 编译并扫描 STO 表达式编译错误。
 //
 // 结论分三种，不混为一谈：
-//   accepted    Axure 的加载器读完并列出页面（--compile 时同时通过官方 HTML 编译与零 STO 错误）。
+//   accepted    Axure 的加载器读完并列出页面（--compile 时同时通过官方 HTML 编译、扫描全部页面数据且零 STO 错误）。
 //   rejected    Axure 的加载器或官方编译器抛出异常，附原始异常或 STO 诊断信息。
-//   unavailable 本机没有可用判据（未装受支持的 Axure、构建未通过指纹校验或缺少编译宿主）。这时不下结论，不要把结构检查当成 Axure 能读。
+//   unavailable 本机没有可用判据（未装受支持的 Axure、构建未通过指纹校验或缺少编译宿主），或官方 HTML 已导出但 STO 扫描不完整。这时不下结论，不要把结构检查或导出成功当成编译级通过。
 //   已验证宿主：macOS Apple Silicon（RP9 9.0.0.3754 / RP11 11.0.4137），以及 Windows x64 的 RP9 9.0.0.3665（x86 .NET Framework）。
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,7 +23,25 @@ import { detectFileVersion } from './version.mjs';
 // 判据缺失（环境问题）与文件被拒（加载器异常）共用 E_ASSEMBLY_ 前缀，靠错误码区分。
 const ENVIRONMENT_CODES = new Set(['E_ASSEMBLY_ARCH', 'E_ASSEMBLY_IDENTITY', 'E_ASSEMBLY_INSTALL', 'E_ASSEMBLY_PLATFORM', 'E_ASSEMBLY_PROFILE', 'E_ASSEMBLY_RUNTIME']);
 export const NATIVE_LOAD_LAYER = '加载级：Axure 自己的程序集读完了文件。不等于编辑器能保存重开，也不等于预览行为。';
-export const NATIVE_COMPILE_LAYER = '编译级：Axure 自己的程序集完成加载并导出官方 HTML，且 STO 表达式编译零错误。仍不等于浏览器预览交互与 GUI 编辑通过。';
+export const NATIVE_COMPILE_LAYER = '编译级：Axure 自己的程序集完成加载并导出官方 HTML，扫描覆盖全部页面数据，且 STO 表达式编译零错误。仍不等于浏览器预览交互与 GUI 编辑通过。';
+
+// 把官方扫描报告归为 native-check 的三态结论。扫描不完整或没有页面数据时不能
+// 把导出成功当成编译级通过；保留诊断，让调用方知道缺的是哪部分覆盖。
+export function classifyOfficialCompile(scan) {
+  const errors = scan.diagnostics.filter(d => d.severity === 'error');
+  const failed = errors.length > 0 || scan.status === 'failed';
+  const complete = scan.status === 'passed' && !failed;
+  const officialCompile = {
+    status: failed ? 'rejected' : complete ? 'accepted'
+      : scan.status === 'unavailable' ? 'unavailable' : 'incomplete',
+    pagesScanned: scan.pagesScanned,
+    pageFiles: scan.pageFiles,
+    errorCount: errors.length,
+    errors,
+    ...(!complete ? { diagnostics: scan.diagnostics } : {}),
+  };
+  return { status: failed ? 'rejected' : complete ? 'accepted' : 'unavailable', officialCompile, errors };
+}
 
 export function inspectEditorReadiness(fileBytes, detectedVersion) {
   let versionPart = false;
@@ -93,15 +111,9 @@ export async function nativeCheck(input, { version, compile = false } = {}) {
       const htmlDir = join(compileStage, 'html');
       bridge({ version: target, command: 'export', args: [file, htmlDir] });
       const scan = scanOfficialInteractions(htmlDir);
-      const compileErrors = scan.diagnostics.filter(d => d.severity === 'error');
-      const officialCompile = {
-        status: compileErrors.length ? 'rejected' : 'accepted',
-        pagesScanned: scan.pagesScanned,
-        pageFiles: scan.pageFiles,
-        errorCount: compileErrors.length,
-        errors: compileErrors,
-      };
-      if (compileErrors.length > 0) {
+      const verdict = classifyOfficialCompile(scan);
+      const { officialCompile, errors: compileErrors } = verdict;
+      if (verdict.status === 'rejected') {
         return {
           ...base,
           status: 'rejected',
@@ -112,6 +124,16 @@ export async function nativeCheck(input, { version, compile = false } = {}) {
             message: `官方 HTML 导出发现 ${compileErrors.length} 处 STO 表达式编译错误：${compileErrors[0].page} / ${compileErrors[0].widget ?? '(page)'} -> ${compileErrors[0].expression ?? compileErrors[0].message}`,
           },
           nextAction: '先修复 officialCompile.errors 列出的表达式或动作问题，再重新编译导出。',
+        };
+      }
+      if (verdict.status === 'unavailable') {
+        return {
+          ...base,
+          status: 'unavailable',
+          pages,
+          officialCompile,
+          reason: `官方 HTML 已导出，但 STO 表达式扫描没有覆盖全部页面数据（${scan.pagesScanned}/${scan.pageFiles}，状态 ${scan.status}），无法给出编译级结论。`,
+          nextAction: '对照 officialCompile.diagnostics 中 W_AXURE_DATA_UNREADABLE 的页面数据诊断；在扫描能覆盖全部页面数据前，不要把导出成功当成编译级通过。加载级和浏览器验证是独立的证据。',
         };
       }
       return {

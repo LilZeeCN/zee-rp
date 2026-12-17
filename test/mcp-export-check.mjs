@@ -185,6 +185,32 @@ return _creator();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('STO scanner mirrors Axure object constructors with an odd argument count (Windows RP9)', async () => {
+  const { decodeAxureData, scanOfficialInteractions } = await import('../scripts/official-interactions.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'zee-sto-odd-'));
+  const page = join(dir, 'files', 'windows-rp9');
+  mkdirSync(page, { recursive: true });
+  const encoded = `$axure.loadCurrentPage(
+(function() {
+    var _ = function() { var r={},a=arguments; for(var i=0; i<a.length; i+=2) r[a[i]]=a[i+1]; return r; }
+    var _creator = function() { return _(a,_(b,c,d,_(e,f,g))); };
+    var a="page",b="name",c="Windows RP9",d="style",e="baseStyle",f="guide",g="oddLast";
+return _creator();
+})());`;
+  try {
+    writeFileSync(join(page, 'data.js'), encoded);
+    const data = decodeAxureData(encoded);
+    assert.equal(data.page.name, 'Windows RP9');
+    assert.equal(data.page.style.baseStyle, 'guide');
+    assert.ok(Object.hasOwn(data.page.style, 'oddLast'));
+    assert.equal(data.page.style.oddLast, undefined);
+    const report = scanOfficialInteractions(dir);
+    assert.equal(report.status, 'passed');
+    assert.equal(report.pagesScanned, 1);
+    assert.equal(report.errorCount, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('static STO lint pinpoints wrappers, binding aliases, coercion and dead cases', async () => {
   const { lintExpression, summarizeCaseGroups } = await import('../scripts/interaction-lint.mjs');
   const codes = (expression, opts) => lintExpression(expression, opts).map(d => d.code);

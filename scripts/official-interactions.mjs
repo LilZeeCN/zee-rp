@@ -51,7 +51,10 @@ export function decodeAxureData(input) {
     if (!literalsOnly && item === '_' && token === '(') {
       take('(');
       const values = sequence(')', depth);
-      if (values.length % 2) throw new Error('Invalid Axure object constructor');
+      // The exported helper pairs arguments by index (`for (i = 0; i < a.length; i += 2)`).
+      // Windows Axure RP9 9.0.0.3665 emits some style objects with an odd argument count:
+      // the last argument becomes a property key whose value is `undefined`. Mirror the
+      // helper instead of rejecting valid official output.
       const pairs = [];
       for (let i = 0; i < values.length; i += 2) pairs.push([values[i], values[i + 1]]);
       return Object.fromEntries(pairs);
