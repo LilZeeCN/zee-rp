@@ -13,6 +13,7 @@ const EXTENSIONS = /\.(m?js|html|css|py|swift|md|json|rp1|svg|png|jpe?g|webp|gif
 
 // Copy the public source without pruning implementations, tests, or rewriting their contents.
 const SKIPPED_DIRS = ['node_modules', '__pycache__', '.venv', '.git', 'outputs', '.proto-axvg-cache'];
+const WORKER_SOURCES = new Set(['tools/native-assembly/Worker.cs', 'tools/native-assembly/Worker.Win.cs']);
 // Test fixtures that ship even when the public-test selection is explicit.
 const PUBLIC_FIXTURES = ['rp-aggregate-cases.json', 'rp-aggregate-matrix.json', 'rp-aggregate-panel.json', 'rp-aggregate-startup.json',
   'rp-native-visual.json', 'rp1-master-adaptive.json', 'round3-runtime-rows.json', 'round3-master-slot.json'];
@@ -23,7 +24,7 @@ export function releaseCandidate(path) {
   if (parts.slice(0, -1).some(part => SKIPPED_DIRS.includes(part))) return false;
   if (TOP.includes(path)) return true;
   return DIRS.some(dir => path.startsWith(`${dir}/`))
-    && (EXTENSIONS.test(basename(path)) || path === 'tools/native-assembly/Worker.cs');
+    && (EXTENSIONS.test(basename(path)) || WORKER_SOURCES.has(path));
 }
 
 // Every file under the release directories, before the public-test selection is applied.
@@ -35,7 +36,7 @@ export function walkReleaseTree(root = ROOT) {
       if (SKIPPED_DIRS.includes(item.name)) continue;
       const path = `${dir}/${item.name}`;
       if (item.isDirectory()) walk(path);
-      else if (item.isFile() && (EXTENSIONS.test(item.name) || path === 'tools/native-assembly/Worker.cs')) paths.push(path);
+      else if (item.isFile() && (EXTENSIONS.test(item.name) || WORKER_SOURCES.has(path))) paths.push(path);
     }
   };
   for (const dir of DIRS) walk(dir);

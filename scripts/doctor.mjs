@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { pythonCommand, spawnPythonSync } from './python.mjs';
 import { readBlankTemplate } from './blank-template.mjs';
 import { findChromeExecutable } from '../studio/cdp.mjs';
+import { nativeHostReadiness } from '../tools/native-assembly/bridge.mjs';
 
 function detectAxureHost() {
   const candidates = [];
@@ -101,12 +102,16 @@ export function runDoctor({ strict = false } = {}) {
   const templateCheck = checkBlankTemplate(9);
   const templateCheckRp11 = checkBlankTemplate(11);
   const axureHostCheck = detectAxureHost();
+  const nativeHost = nativeHostReadiness(9);
+  axureHostCheck.nativeReady = nativeHost.ready;
+  axureHostCheck.nativeBuild = nativeHost.ready ? nativeHost.build : null;
+  axureHostCheck.nativeReason = nativeHost.ready ? null : nativeHost.reason;
 
   const capabilities = {
     studioCanvas: nodeCheck.ok && pythonCheck.ok && pythonDepsCheck.ok,
     htmlImportAndChromeVerify: nodeCheck.ok && pythonCheck.ok && pythonDepsCheck.ok && chromeCheck.ok,
     nativeRpWrite: nodeCheck.ok && pythonCheck.ok && pythonDepsCheck.ok && templateCheck.ok,
-    officialAxureExport: nodeCheck.ok && pythonCheck.ok && pythonDepsCheck.ok && templateCheck.ok && axureHostCheck.ok,
+    officialAxureExport: nodeCheck.ok && pythonCheck.ok && pythonDepsCheck.ok && templateCheck.ok && nativeHost.ready,
   };
 
   const recommendations = [];
@@ -133,6 +138,9 @@ export function runDoctor({ strict = false } = {}) {
   }
   if (!templateCheck.ok) {
     recommendations.push(templateCheck.error);
+  }
+  if (axureHostCheck.ok && !nativeHost.ready) {
+    recommendations.push(`检测到 Axure RP9 安装，但官方无界面导出宿主尚未通过校验：${nativeHost.reason}`);
   }
 
   const coreOk = nodeCheck.ok && pythonCheck.ok && pythonDepsCheck.ok;
@@ -181,7 +189,7 @@ function formatDoctorText(report) {
     `${mark(report.checks.chrome.ok)} Chrome / CDP   ${report.checks.chrome.ok ? report.checks.chrome.path : '未检测到浏览器'}`,
     ...templateLines(9, report.checks.axureTemplate),
     ...templateLines(11, report.checks.axureTemplateRp11),
-    `${mark(report.checks.axureHost.ok)} Axure RP 9     ${report.checks.axureHost.ok ? report.checks.axureHost.path : '未在本机检测到（Studio / HTML 导入 / studio-html 真机验收不受影响）'}`,
+    `${mark(report.checks.axureHost.ok)} Axure RP 9     ${report.checks.axureHost.ok ? `${report.checks.axureHost.path}${report.checks.axureHost.nativeReady ? `（已验证官方导出宿主 ${report.checks.axureHost.nativeBuild}）` : `（仅检测到安装；无界面导出不可用：${report.checks.axureHost.nativeReason}）`}` : '未在本机检测到（Studio / HTML 导入 / studio-html 真机验收不受影响）'}`,
     '',
     '可用能力矩阵：',
     `  - Studio 画布与 RP/1 编辑      : ${report.capabilities.studioCanvas ? '可用' : '不可用'}`,

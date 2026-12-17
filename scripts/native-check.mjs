@@ -8,7 +8,8 @@
 // 结论分三种，不混为一谈：
 //   accepted    Axure 的加载器读完并列出页面（--compile 时同时通过官方 HTML 编译与零 STO 错误）。
 //   rejected    Axure 的加载器或官方编译器抛出异常，附原始异常或 STO 诊断信息。
-//   unavailable 本机没有可用判据（非 macOS、未装 Axure 或 .NET SDK）。这时不下结论，不要把结构检查当成 Axure 能读。
+//   unavailable 本机没有可用判据（未装受支持的 Axure、构建未通过指纹校验或缺少编译宿主）。这时不下结论，不要把结构检查当成 Axure 能读。
+//   已验证宿主：macOS Apple Silicon（RP9 9.0.0.3754 / RP11 11.0.4137），以及 Windows x64 的 RP9 9.0.0.3665（x86 .NET Framework）。
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -134,7 +135,7 @@ export async function nativeCheck(input, { version, compile = false } = {}) {
     };
   }
 }
-const UNAVAILABLE_NEXT = { nextAction: '判据需要 macOS（Apple Silicon 已验证）、本机 Axure 与 .NET SDK；可用 AXURE_APP_RP9 / AXURE_APP_RP11 与 ZEE_DOTNET 指定路径。没有判据时，结构检查通过只能算结构级证据。' };
+const UNAVAILABLE_NEXT = { nextAction: '判据需要已验证的 Axure 宿主：macOS Apple Silicon 的 RP9/RP11 与 .NET SDK，或 Windows x64 的 RP9 9.0.0.3665 与自带 x86 .NET Framework 编译器。可用 AXURE_APP_RP9 / AXURE_APP_RP11 与 ZEE_DOTNET 指定路径。没有判据时，结构检查通过只能算结构级证据。' };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
