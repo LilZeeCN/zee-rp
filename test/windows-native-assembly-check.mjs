@@ -8,7 +8,10 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { locateInstallation, nativeHostReadiness } from '../tools/native-assembly/bridge.mjs';
+import { closeAssemblyDaemons, locateInstallation, nativeHostReadiness } from '../tools/native-assembly/bridge.mjs';
+import { exportPrototype } from '../scripts/authoring-workflow.mjs';
+import { readBlankTemplate } from '../scripts/blank-template.mjs';
+import { generatePrototype } from '../scripts/mcp-tools.mjs';
 import { releaseCandidate } from '../scripts/pack-release.mjs';
 import { appPathCandidates } from '../scripts/version.mjs';
 
@@ -19,6 +22,7 @@ namespace System.Windows.Forms { public static class Application { public static
 const WIN_STUBS_SOURCE = `
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 [assembly: AssemblyVersion("9.0.0.3665")]
 namespace Axure.Constants { public enum IxEventType { OnClick = 0 } }
@@ -77,9 +81,35 @@ namespace Axure.DocumentAPI {
 }
 namespace Axure.Generators.Generators {
   public class HtmlPrototypeGenerator {
-    public HtmlPrototypeGenerator(on config) {}
-    public bool Generate(ach file, object a, object b) { return true; }
+    private readonly on config;
+    public HtmlPrototypeGenerator(on config) { this.config = config; }
+    public bool Generate(ach file, object a, object b) {
+      if (config != null && config.Fonts != null && config.Fonts.Count > 0) {
+        List<string> lines = new List<string>();
+        foreach (c0 font in config.Fonts) {
+          lines.Add(string.Join("|", new string[] {
+            font.Name ?? string.Empty,
+            font.FontFace.ToString(),
+            font.Disabled.ToString(),
+            font.Text ?? string.Empty
+          }));
+        }
+        File.WriteAllLines(Path.Combine(config.Destination, "webfonts.txt"), lines.ToArray());
+      }
+      return true;
+    }
   }
+}
+public interface ra {}
+public class c0 {
+  public string Name;
+  public bool FontFace;
+  public bool Disabled;
+  public string Text;
+  public c0(ra owner, string name) { Name = name; }
+  public void a(bool disabled) { Disabled = disabled; }
+  public void b(bool fontFace) { FontFace = fontFace; }
+  public void a(string text) { Text = text; }
 }
 public class ach : IDisposable {
   public void b(bool v) {}
@@ -88,9 +118,15 @@ public class ach : IDisposable {
   public void Dispose() {}
 }
 public class oj {}
-public class on : IDisposable {
+public class on : ra, IDisposable {
+  private List<c0> fonts = new List<c0>();
+  public string Destination;
   public on(oj root) {}
-  public void e(string destination) {}
+  public void e(string destination) { Destination = destination; }
+  public List<c0> c() { return fonts; }
+  public void c(string ignored) {}
+  public void a(List<c0> value) { fonts = value; }
+  public List<c0> Fonts { get { return fonts; } }
   public void Dispose() {}
 }
 public class abf {}
@@ -281,8 +317,83 @@ test('Worker.cs compiles with Windows .NET Framework csc.exe and runs probe/memb
     const daemonRows = runWorker('daemon', [], 'quit\n');
     assert.equal(daemonRows[0]?.kind, 'identity');
     assert.ok(daemonRows.some(r => r.kind === 'ready'));
+
+    const exportDir = join(stage, 'exported');
+    const cssFont = "font-family:'Stub Sans';src:url('resources/fonts/rp1/stub.ttf');";
+    const exportRows = runWorker('export', ['fake.rp', exportDir, cssFont]);
+    assert.ok(exportRows.some(r => r.kind === 'exported' && r.values[0] === exportDir));
+    assert.equal(
+      readFileSync(join(exportDir, 'webfonts.txt'), 'utf8').trim(),
+      `RP1 font 1|True|False|${cssFont}`
+    );
   } finally {
     rmSync(stage, { recursive: true, force: true });
+  }
+});
+
+test('Official RP9 export with custom webFonts injects @font-face and copies font bytes', { timeout: 120_000 }, async t => {
+  const readiness = nativeHostReadiness(9);
+  if (!readiness.ready) return t.skip(`Requires verified RP9 native host: ${readiness.reason}`);
+  const template = readBlankTemplate(9);
+  if (!template?.buffer) return t.skip('Requires an RP9 blank template');
+
+  const fontFile = fileURLToPath(new URL('./fixtures/fonts/studio-test-sans.ttf', import.meta.url));
+  const wd = mkdtempSync(join(tmpdir(), 'zee-native-webfont-'));
+  try {
+    const rp = join(wd, 'webfont.rp');
+    const spec = {
+      language: 'rp/1',
+      target: 9,
+      name: 'WebFont export check',
+      domain: 'web',
+      pages: [
+        {
+          id: 'home',
+          name: 'Home',
+          canvas: [360, 220],
+          root: {
+            type: 'box',
+            id: 'root',
+            layout: 'stack',
+            w: 360,
+            h: 220,
+            fill: '#FFFFFF',
+            children: [
+              {
+                type: 'label',
+                id: 'title',
+                x: 24,
+                y: 24,
+                w: 300,
+                h: 32,
+                text: 'Zee Studio Test Sans',
+                fontFamily: 'Zee Studio Test Sans',
+                fontSize: 20,
+                fontWeight: 700,
+                color: '#0F172A',
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const built = generatePrototype({ spec, output: rp, cwd: wd });
+    assert.equal(built.status, 'completed', JSON.stringify(built.diagnostics ?? built));
+    const html = await exportPrototype({
+      rp,
+      cwd: wd,
+      webFonts: [{ family: 'Zee Studio Test Sans', src: fontFile, weight: 700 }],
+    });
+    assert.equal(html.status, 'completed', JSON.stringify(html.diagnostics ?? html));
+    assert.equal(html.generatorSettings, 'web-fonts');
+    const pageHtml = readFileSync(join(html.output, 'home.html'), 'utf8');
+    assert.match(pageHtml, /@font-face/);
+    const exportedFont = pageHtml.match(/resources\/fonts\/rp1\/[a-f0-9]+\.ttf/)?.[0];
+    assert.ok(exportedFont, 'Expected exported @font-face font URL in home.html');
+    assert.deepEqual(readFileSync(join(html.output, exportedFont)), readFileSync(fontFile));
+  } finally {
+    await closeAssemblyDaemons();
+    rmSync(wd, { recursive: true, force: true });
   }
 });
 

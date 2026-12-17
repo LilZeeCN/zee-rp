@@ -49,7 +49,7 @@ const HOST_TARGETS = {
     workerArch: 'X86',
     clr: '.NETFramework,Version=v4.5.2',
     supportedOps: new Set(['probe', 'catalog', 'inventory', 'members', 'inspect', 'compare', 'export', 'daemon']),
-    supportsWebFonts: false,
+    supportsWebFonts: true,
   },
 };
 

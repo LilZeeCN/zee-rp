@@ -388,12 +388,69 @@ internal static class HostAdapter
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ConfigureWebFonts(on configuration, oj root, string[] cssFonts)
+    {
+        if (cssFonts == null || cssFonts.Length == 0)
+        {
+            return;
+        }
+        // Windows RP9 9.0.0.3665 Model.dll IL bindings:
+        // on.c() -> List<c0>, on.a(List<c0>), c0(ra, string name), c0.b(bool FontFace), c0.a(string Text).
+        MethodInfo listGetter = typeof(on).GetMethods(Worker.All).Single(delegate(MethodInfo method)
+        {
+            return method.Name == "c"
+                && method.GetParameters().Length == 0
+                && method.ReturnType.IsGenericType
+                && method.ReturnType.GetGenericTypeDefinition() == typeof(List<>)
+                && method.ReturnType.GetGenericArguments()[0].Name == "c0";
+        });
+        Type listType = listGetter.ReturnType;
+        Type webFontType = listType.GetGenericArguments()[0];
+        MethodInfo listSetter = typeof(on).GetMethods(Worker.All).Single(delegate(MethodInfo method)
+        {
+            ParameterInfo[] parameters = method.GetParameters();
+            return method.Name == "a"
+                && parameters.Length == 1
+                && parameters[0].ParameterType == listType;
+        });
+        ConstructorInfo webFontCtor = webFontType.GetConstructors(Worker.All).Single(delegate(ConstructorInfo ctor)
+        {
+            ParameterInfo[] parameters = ctor.GetParameters();
+            return parameters.Length == 2 && parameters[1].ParameterType == typeof(string);
+        });
+        object owner = webFontCtor.GetParameters()[0].ParameterType.IsAssignableFrom(typeof(on))
+            ? (object)configuration
+            : (object)root;
+        MethodInfo setFontFace = webFontType.GetMethods(Worker.All).Single(delegate(MethodInfo method)
+        {
+            ParameterInfo[] parameters = method.GetParameters();
+            return method.Name == "b"
+                && method.ReturnType == typeof(void)
+                && parameters.Length == 1
+                && parameters[0].ParameterType == typeof(bool);
+        });
+        MethodInfo setText = webFontType.GetMethods(Worker.All).Single(delegate(MethodInfo method)
+        {
+            ParameterInfo[] parameters = method.GetParameters();
+            return method.Name == "a"
+                && method.ReturnType == typeof(void)
+                && parameters.Length == 1
+                && parameters[0].ParameterType == typeof(string);
+        });
+        IList fonts = (IList)listGetter.Invoke(configuration, null) ?? (IList)Activator.CreateInstance(listType);
+        for (int i = 0; i < cssFonts.Length; i++)
+        {
+            object webFont = webFontCtor.Invoke(new object[] { owner, "RP1 font " + (i + 1) });
+            setFontFace.Invoke(webFont, new object[] { true });
+            setText.Invoke(webFont, new object[] { cssFonts[i] });
+            fonts.Add(webFont);
+        }
+        listSetter.Invoke(configuration, new object[] { fonts });
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Export(string path, string destination, string[] cssFonts)
     {
-        if (cssFonts != null && cssFonts.Length > 0)
-        {
-            throw new NotSupportedException("The verified Windows RP9 worker does not yet map custom web-font export settings.");
-        }
         using (ach file = OpenDocument(path))
         {
             MethodInfo rootGetter = typeof(ach).GetMethods(BindingFlags.Public | BindingFlags.Instance)
@@ -406,6 +463,7 @@ internal static class HostAdapter
             try
             {
                 configuration.e(destination);
+                ConfigureWebFonts(configuration, root, cssFonts);
                 Directory.CreateDirectory(destination);
                 Axure.Generators.Generators.HtmlPrototypeGenerator generator =
                     new Axure.Generators.Generators.HtmlPrototypeGenerator(configuration);
