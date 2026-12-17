@@ -7,7 +7,8 @@ import { exportPrototype, runWorkflow, verifyOfficialPreview } from '../scripts/
 import { generatePrototype, sessionTools } from '../scripts/mcp-tools.mjs';
 import { nativeCheck } from '../scripts/native-check.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
-import { findChromeExecutable } from '../studio/cdp.mjs';
+import { findChromeExecutable, launchChrome } from '../studio/cdp.mjs';
+import { fillOfficialAxureText } from '../scripts/preview-runtime.mjs';
 
 const HAS_RP9_APP = existsSync('/Applications/Axure RP 9.app');
 
@@ -133,8 +134,11 @@ test('rp/1 textarea, input multiline=true, and nested if/elif/else work end-to-e
       '    textarea #bio [350x96] value="" placeholder="请输入简介"',
       '      +onChange:',
       '        set bio_out = @bio',
+      '        if @bio == "a":',
+      '          set fill_trap = "unexpected-a"',
       '    input #notes [350x96] multiline=true value="初始多行"',
       '    label #bio_out [350x28] "等待输入"',
+      '    label #fill_trap [350x28] "clean"',
       '    label #branch_out [350x28] "待判定"',
       '    button #btn_toggle_mode [160x40] "切换mode=0"',
       '      +onClick:',
@@ -182,6 +186,7 @@ test('rp/1 textarea, input multiline=true, and nested if/elif/else work end-to-e
         steps: [
           { action: 'fill', target: 'bio', value: '多行反馈文本' },
           { action: 'expect', target: 'bio_out', expect: { text: '多行反馈文本' } },
+          { action: 'expect', target: 'fill_trap', expect: { text: 'clean' } },
           // mode=1, sub=0: incomplete inner if must NOT fall into outer else ("hit_m0_s0")
           { action: 'click', target: 'btn_eval' },
           { action: 'expect', target: 'branch_out', expect: { text: '待判定' } },
@@ -192,7 +197,7 @@ test('rp/1 textarea, input multiline=true, and nested if/elif/else work end-to-e
         ],
       }, { runWorkflow, exportHtml: exportPrototype });
       assert.equal(verifyRes.status, 'completed', `${engine}: ${JSON.stringify(verifyRes.diagnostics)}`);
-      assert.equal(verifyRes.passed, 7);
+      assert.equal(verifyRes.passed, 8);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -368,5 +373,44 @@ test('repeater actions follow visual rows and refresh visible and dataset aggreg
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('official HTML 文本填充不输入占位字符，保留 Unicode 并支持清空 Axure 提示值', { timeout: 90_000 }, async t => {
+  try { findChromeExecutable(); } catch { return t.skip('未检测到 Chrome/Chromium'); }
+  const html = `<!doctype html><meta charset="utf-8">
+    <input id="hinted" value="name@example.com" style="color:rgb(153,153,153)">
+    <script>
+      const input = document.getElementById('hinted');
+      let hinted = true;
+      window.__hintState = '';
+      window.__edits = [];
+      input.addEventListener('input', () => {
+        if (hinted) {
+          hinted = false;
+          input.style.color = 'rgb(17,17,17)';
+        }
+        window.__hintState = input.value;
+        window.__edits.push(input.value);
+      });
+    </script>`;
+  const browser = await launchChrome({ headless: true, width: 640, height: 360, dpr: 1 });
+  try {
+    const page = await browser.openPage('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    const read = () => page.evaluate(`(() => {
+      const el = document.getElementById('hinted');
+      return { value: el.value, color: el.style.color, state: window.__hintState };
+    })()`);
+    assert.deepEqual(await read(), { value: 'name@example.com', color: 'rgb(153, 153, 153)', state: '' });
+    await fillOfficialAxureText(page, 'hinted', 'alice@example.com');
+    assert.deepEqual(await read(), { value: 'alice@example.com', color: 'rgb(17, 17, 17)', state: 'alice@example.com' });
+    await fillOfficialAxureText(page, 'hinted', '张伟@例子.测试');
+    assert.deepEqual(await read(), { value: '张伟@例子.测试', color: 'rgb(17, 17, 17)', state: '张伟@例子.测试' });
+    await fillOfficialAxureText(page, 'hinted', '');
+    await page.evaluate("document.getElementById('hinted').dispatchEvent(new Event('input', { bubbles: true }))");
+    assert.deepEqual(await page.evaluate("window.__edits"), ['alice@example.com', '张伟@例子.测试', '']);
+    assert.deepEqual(await read(), { value: '', color: 'rgb(17, 17, 17)', state: '' });
+  } finally {
+    await browser.close();
   }
 });

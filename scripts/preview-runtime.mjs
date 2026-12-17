@@ -1189,6 +1189,31 @@ function defaultProofDirectory(owner, workDir) {
   }
 }
 
+// Leave the Axure hint in place until the actual edit. Its input listener
+// retires the hint without a synthetic character entering business logic.
+export async function fillOfficialAxureText(page, inputId, value) {
+  const text = String(value ?? '');
+  const selectInput = () => page.evaluate(`(() => {
+    const wins = [window];
+    for (let k = 0; k < wins.length && k < 20; k++) {
+      const w = wins[k];
+      try {
+        const el = w.document.getElementById(${JSON.stringify(inputId)});
+        if (el) {
+          el.focus();
+          if (${!text}) el.value = '';
+          else if (typeof el.select === 'function') el.select();
+          return true;
+        }
+        for (let n = 0; n < w.frames.length; n++) { try { if (w.frames[n].document) wins.push(w.frames[n]); } catch {} }
+      } catch {}
+    }
+    return false;
+  })()`);
+  if (!(await selectInput())) throw Object.assign(new Error(`无法聚焦输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
+  if (text) await page.send('Input.insertText', { text });
+}
+
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
   // In-process only: the comparison CLI may retain a finished browser for human review.
   const retainPreview = typeof input.retainPreview === 'function' ? input.retainPreview : null;
@@ -1743,6 +1768,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
                     el.click();
                     return { mode: 'check', ok: true };
                   }
+                  if (${activeEngine === 'official'}) return { mode: 'text', ok: true, nativeHint: true };
                   el.value = '';
                   el.dispatchEvent(new Event('input', { bubbles: true }));
                   if (typeof el.select === 'function') el.select();
@@ -1755,7 +1781,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           })()`);
           if (!fillResult?.ok) throw Object.assign(new Error(`无法聚焦输入框 "${step.target}"。`), { code: 'E_PREVIEW_INPUT', stepIndex: i });
           if (fillResult.mode === 'text') {
-            await page.send('Input.insertText', { text: String(step.value ?? '') });
+            if (fillResult.nativeHint) await fillOfficialAxureText(page, widget.inputId, step.value ?? '');
+            else await page.send('Input.insertText', { text: String(step.value ?? '') });
             await page.evaluate(`(() => {
               const wins = [window];
               for (let k = 0; k < wins.length && k < 20; k++) {
