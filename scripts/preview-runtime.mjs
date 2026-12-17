@@ -1189,6 +1189,42 @@ function defaultProofDirectory(owner, workDir) {
   }
 }
 
+// Axure RP9/11 official HTML renders a field hint as the real input value and
+// ignores DOM-only assignments until a trusted keydown retires the hint. Seed
+// the edit with one real key, then use insertText so arbitrary Unicode values
+// still work and Axure's own input listeners see the final text.
+export async function fillOfficialAxureText(page, inputId, value) {
+  const text = String(value ?? '');
+  const selectInput = () => page.evaluate(`(() => {
+    const wins = [window];
+    for (let k = 0; k < wins.length && k < 20; k++) {
+      const w = wins[k];
+      try {
+        const el = w.document.getElementById(${JSON.stringify(inputId)});
+        if (el) {
+          el.focus();
+          if (typeof el.select === 'function') el.select();
+          return true;
+        }
+        for (let n = 0; n < w.frames.length; n++) { try { if (w.frames[n].document) wins.push(w.frames[n]); } catch {} }
+      } catch {}
+    }
+    return false;
+  })()`);
+  if (!(await selectInput())) throw Object.assign(new Error(`无法聚焦输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
+  const key = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 };
+  await page.send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: 'a', unmodifiedText: 'a' });
+  await page.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+  if (!text) {
+    const backspace = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 };
+    await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'keyDown' });
+    await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'keyUp' });
+    return;
+  }
+  if (!(await selectInput())) throw Object.assign(new Error(`无法重新选择输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
+  await page.send('Input.insertText', { text });
+}
+
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
   // In-process only: the comparison CLI may retain a finished browser for human review.
   const retainPreview = typeof input.retainPreview === 'function' ? input.retainPreview : null;
@@ -1743,6 +1779,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
                     el.click();
                     return { mode: 'check', ok: true };
                   }
+                  if (${activeEngine === 'official'}) return { mode: 'text', ok: true, nativeHint: true };
                   el.value = '';
                   el.dispatchEvent(new Event('input', { bubbles: true }));
                   if (typeof el.select === 'function') el.select();
@@ -1755,7 +1792,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           })()`);
           if (!fillResult?.ok) throw Object.assign(new Error(`无法聚焦输入框 "${step.target}"。`), { code: 'E_PREVIEW_INPUT', stepIndex: i });
           if (fillResult.mode === 'text') {
-            await page.send('Input.insertText', { text: String(step.value ?? '') });
+            if (fillResult.nativeHint) await fillOfficialAxureText(page, widget.inputId, step.value ?? '');
+            else await page.send('Input.insertText', { text: String(step.value ?? '') });
             await page.evaluate(`(() => {
               const wins = [window];
               for (let k = 0; k < wins.length && k < 20; k++) {

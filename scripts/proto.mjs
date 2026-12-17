@@ -999,7 +999,9 @@ export function compilePrototype(specPath, outDir, options) {
 function buildCompileArgs(flags, outDir) {
   const pyArgs = ['compile', '--out-dir', resolve(outDir)];
   if (flags.spec) pyArgs.push('--spec', resolve(String(flags.spec)));
-  if (flags.nativeProgram) pyArgs.push('--native-program', resolve(flags.nativeProgram));
+  // parseFlags 保留命令行拼写（kebab-case），内部调用使用 camelCase，两种入口都接受。
+  const nativeProgram = flags.nativeProgram ?? flags['native-program'];
+  if (nativeProgram) pyArgs.push('--native-program', resolve(String(nativeProgram)));
   if (flags.preset) pyArgs.push('--preset', String(flags.preset));
   if (flags.theme) pyArgs.push('--theme', String(flags.theme));
   if (flags.title) pyArgs.push('--title', String(flags.title));

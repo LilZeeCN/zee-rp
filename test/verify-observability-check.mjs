@@ -7,7 +7,8 @@ import { exportPrototype, runWorkflow, verifyOfficialPreview } from '../scripts/
 import { generatePrototype, sessionTools } from '../scripts/mcp-tools.mjs';
 import { nativeCheck } from '../scripts/native-check.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
-import { findChromeExecutable } from '../studio/cdp.mjs';
+import { findChromeExecutable, launchChrome } from '../studio/cdp.mjs';
+import { fillOfficialAxureText } from '../scripts/preview-runtime.mjs';
 
 const HAS_RP9_APP = existsSync('/Applications/Axure RP 9.app');
 
@@ -368,5 +369,43 @@ test('repeater actions follow visual rows and refresh visible and dataset aggreg
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('official HTML 文本填充先走真实键盘事件，保留 Unicode 并支持清空 Axure 提示值', { timeout: 90_000 }, async t => {
+  try { findChromeExecutable(); } catch { return t.skip('未检测到 Chrome/Chromium'); }
+  const html = `<!doctype html><meta charset="utf-8">
+    <input id="hinted" value="name@example.com" style="color:rgb(153,153,153)">
+    <script>
+      const input = document.getElementById('hinted');
+      let hinted = true;
+      window.__hintState = '';
+      input.addEventListener('keydown', event => {
+        if (hinted && event.key.length === 1) {
+          hinted = false;
+          input.value = '';
+          input.style.color = 'rgb(17,17,17)';
+        }
+      });
+      input.addEventListener('input', () => {
+        if (!hinted) window.__hintState = input.value;
+      });
+    </script>`;
+  const browser = await launchChrome({ headless: true, width: 640, height: 360, dpr: 1 });
+  try {
+    const page = await browser.openPage('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    const read = () => page.evaluate(`(() => {
+      const el = document.getElementById('hinted');
+      return { value: el.value, color: el.style.color, state: window.__hintState };
+    })()`);
+    assert.deepEqual(await read(), { value: 'name@example.com', color: 'rgb(153, 153, 153)', state: '' });
+    await fillOfficialAxureText(page, 'hinted', 'alice@example.com');
+    assert.deepEqual(await read(), { value: 'alice@example.com', color: 'rgb(17, 17, 17)', state: 'alice@example.com' });
+    await fillOfficialAxureText(page, 'hinted', '张伟@例子.测试');
+    assert.deepEqual(await read(), { value: '张伟@例子.测试', color: 'rgb(17, 17, 17)', state: '张伟@例子.测试' });
+    await fillOfficialAxureText(page, 'hinted', '');
+    assert.deepEqual(await read(), { value: '', color: 'rgb(17, 17, 17)', state: '' });
+  } finally {
+    await browser.close();
   }
 });
