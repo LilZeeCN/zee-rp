@@ -6,7 +6,7 @@
 
 **用 RP/1 写下设计，让 AI 起稿、你来精修，交付可继续编辑的 `.rp`。**
 
-[开始使用](#quickstart)　·　[自由画布](#studio)　·　[RP/1](#rp1)　·　[在线工作台](https://lilzeecn.github.io/zee-rp/)　·　[English](README.en.md)
+[开始使用](#quickstart)　·　[自由画布](#studio)　·　[RP/1](#rp1)　·　[在线工作台](https://lilzeecn.github.io/zee-rp/)　·　[Windows 反馈](#windows-feedback)　·　[English](README.en.md)
 
 [![MIT](https://img.shields.io/badge/MIT-open_source-D5FF70?style=flat-square&labelColor=202825)](LICENSE) [![Checks](https://img.shields.io/github/actions/workflow/status/LilZeeCN/zee-rp/test.yml?branch=main&style=flat-square&label=checks&labelColor=202825&color=637E51)](https://github.com/LilZeeCN/zee-rp/actions) [![Web Workbench](https://img.shields.io/badge/web_workbench-live-38BDF8?style=flat-square&labelColor=202825)](https://lilzeecn.github.io/zee-rp/)
 
@@ -122,6 +122,9 @@ npm run doctor   # 3 秒自检 Node / Python / Chrome / 模板就绪状态
 
 ### Windows 支持
 
+<a id="windows-feedback"></a>
+
+> **在 Windows 上用 zee-rp？欢迎来报问题。** 安装卡住、MCP 连不上、Axure 打不开 `.rp`，或者偶尔出错，都可以在 [Windows 反馈征集帖](https://github.com/LilZeeCN/zee-rp/issues/8)留言。能稳定复现的问题，欢迎[单独开 Issue](https://github.com/LilZeeCN/zee-rp/issues/new)；有修复也欢迎[提 PR](https://github.com/LilZeeCN/zee-rp/pulls)，注明在哪个 Windows 环境验证过。
 原生 `.rp` 的读取、写入和生成可以在 Windows 上运行（Node 18+ / Python 3.10+）。
 
 用 Node.js 24 和 Python 3.12 可以复用桌面 CI 的环境。在 PowerShell 中安装。
