@@ -91,10 +91,10 @@ export async function nativeCheck(input, { version, compile = false } = {}) {
     editorReadiness,
   };
   let bridge;
-  try { ({ runAssemblyBridge: bridge } = await import('../tools/native-assembly/bridge.mjs')); }
+  try { ({ runAssemblyBridgeAsync: bridge } = await import('../tools/native-assembly/bridge.mjs')); }
   catch (error) { return { ...base, status: 'unavailable', reason: error.message, ...UNAVAILABLE_NEXT }; }
   try {
-    const { rows = [] } = bridge({ version: target, command: 'inspect', args: [file] });
+    const { rows = [] } = await bridge({ version: target, command: 'inspect', args: [file] });
     const pages = rows.filter(row => row.kind === 'page').map(row => row.values?.[1]);
     if (!compile) {
       return {
@@ -109,7 +109,7 @@ export async function nativeCheck(input, { version, compile = false } = {}) {
     const compileStage = mkdtempSync(join(tmpdir(), 'zee-native-compile-'));
     try {
       const htmlDir = join(compileStage, 'html');
-      bridge({ version: target, command: 'export', args: [file, htmlDir] });
+      await bridge({ version: target, command: 'export', args: [file, htmlDir] });
       const scan = scanOfficialInteractions(htmlDir);
       const verdict = classifyOfficialCompile(scan);
       const { officialCompile, errors: compileErrors } = verdict;
@@ -171,6 +171,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error('用法: node native-check.mjs <file.rp|file.rplib> [--version 9|11] [--compile] [--json]');
     process.exit(1);
   }
+  let exitCode = 1;
   try {
     const result = await nativeCheck(input, { version: version ? Number(version) : undefined, compile });
     if (json) console.log(JSON.stringify(result, null, 2));
@@ -189,10 +190,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.log(`证据：${result.layer}`);
       console.log(`下一步：${result.nextAction}`);
     }
-    process.exit({ accepted: 0, rejected: 2, unavailable: 3 }[result.status]);
+    exitCode = { accepted: 0, rejected: 2, unavailable: 3 }[result.status];
   } catch (error) {
     if (json) console.log(JSON.stringify({ status: 'error', message: error.message }, null, 2));
     else console.error(error.message);
-    process.exit(1);
+    exitCode = 1;
+  } finally {
+    try {
+      const { closeAssemblyDaemons } = await import('../tools/native-assembly/bridge.mjs');
+      await closeAssemblyDaemons();
+    } catch {}
   }
+  process.exit(exitCode);
 }

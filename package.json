@@ -827,7 +827,6 @@
     "tools/check-doc-integrity.mjs",
     "tools/check-layers.mjs",
     "tools/check-tracked-artifacts.mjs",
-    "tools/native-assembly/Worker.Win.cs",
     "tools/native-assembly/Worker.cs",
     "tools/native-assembly/bridge.mjs",
     "tools/native-assembly/browser-check.mjs",

@@ -140,7 +140,7 @@ npm.cmd ci
 
 - 生成器可以直接合成 RP9 / RP11 空白工程。需要接入自备模板时，通过 `AXURE_BLANK_TEMPLATE_RP9` 或 `AXURE_BLANK_TEMPLATE_RP11` 指定。
 - Axure 会在常见安装目录和盘符根目录的便携版中自动探测（`C:\AxureRP9.exe`、`D:\AxureRP9.exe`）；可用 `AXURE_APP_RP9` 覆盖，用 `AXURE_INSTALL_ROOT_RP9`（安装根目录）或 `AXURE_DEFAULT_SETTINGS_RP9`（直接路径）指向 `DefaultSettings`。
-- 官方判据（`native-check`、`native-check --compile` 与 `export_prototype` 的官方 HTML 导出）在 Windows x64 上已验证于 Axure RP9 `9.0.0.3665`，由 Windows 自带的 .NET Framework x86 `csc.exe` 编译无界面 Worker，不需要 .NET SDK。校验同时绑定 `Client.dll` 与 `AxureRP9.exe` 的指纹；Windows 上目前支持该构建的 `inspect`/`export`，其它构建或 RP11 明确拒绝，`create`/`pair` 与自定义 web-font 导出暂未支持。`doctor --json` 的 `checks.axureHost.nativeReady`、`capabilities.officialAxureExport` 与 `runtime_info.host.officialHtml.platformSupported` 均以实际验证结果为准。
+- 官方判据（`native-check`、`native-check --compile` 与 `export_prototype` 的官方 HTML 导出）在 Windows x64 上已验证于 Axure RP9 `9.0.0.3665`，与 macOS 共用同一份 C# 5 `Worker.cs`（在 Windows 上由自带的 .NET Framework x86 `csc.exe` 编译，不需要 .NET SDK）。校验同时绑定 `Client.dll` 与 `AxureRP9.exe` 的指纹；Windows 上支持该构建的 `probe`、`members`、`catalog`、`inspect`、`compare`、`export` 与常驻 `daemon`，其它构建或 RP11 明确拒绝，`create`/`pair` 与自定义 web-font 导出暂未支持。`doctor --json` 的 `checks.axureHost.nativeReady`、`capabilities.officialAxureExport` 与 `runtime_info.host.officialHtml.platformSupported` 均以实际验证结果为准。
 - 多路径环境变量在 Windows 上用 `;` 分隔（`AXURE_PROTECTED_PATHS`、`AXURE_WRITE_ROOT`）。
 - RP/1 默认使用原生后端。用旧规格调用 `build-rp` 或 `generate` 时需传 `--backend native`。GUI 后端、macOS 菜单自动化与 `tools/rp9_place.py` 仅支持 macOS。`axvg paste` 会把负载写入 Windows 剪贴板，在 Axure 中按 Ctrl+V 粘贴。
 - 截图重建需额外安装 SciPy。Windows 支持形状识别，文字需另行提供。OCR 使用 macOS 的 Apple Vision。

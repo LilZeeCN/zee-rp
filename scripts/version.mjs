@@ -26,18 +26,27 @@ const firstExisting = paths => paths.find(p => p && existsSync(p)) || paths.find
 
 // Axure 可执行文件：显式环境变量 > 各平台常见安装位置。
 // Windows 额外检查盘符根目录下的便携版（AxureRP9.exe 与 DefaultSettings 同级）。
+export function appPathCandidates(version, platform = process.platform) {
+  const v = Number(version);
+  const env = process.env[`AXURE_APP_RP${v}`];
+  const candidates = [];
+  if (env) candidates.push(env);
+  if (platform === 'win32') {
+    const exe = `AxureRP${v}.exe`;
+    const bases = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], 'C:\\Program Files', 'C:\\Program Files (x86)'].filter(Boolean);
+    for (const base of bases) candidates.push(join(base, 'Axure', `Axure RP ${v}`, exe));
+    for (const drive of ['C:', 'D:', 'E:']) candidates.push(`${drive}\\${exe}`);
+  } else if (platform === 'darwin') {
+    candidates.push(`/Applications/Axure RP ${v}.app`);
+    if (process.env.HOME) candidates.push(join(process.env.HOME, 'Applications', `Axure RP ${v}.app`));
+  }
+  return [...new Set(candidates)];
+}
+
 function appPathFor(version) {
   const env = process.env[`AXURE_APP_RP${version}`];
   if (env) return env;
-  if (process.platform === 'win32') {
-    const exe = `AxureRP${version}.exe`;
-    const bases = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], 'C:\\Program Files', 'C:\\Program Files (x86)'].filter(Boolean);
-    return firstExisting([
-      ...bases.map(base => join(base, 'Axure', `Axure RP ${version}`, exe)),
-      ...['C:', 'D:', 'E:'].map(drive => `${drive}\\${exe}`),
-    ]);
-  }
-  return `/Applications/Axure RP ${version}.app`;
+  return firstExisting(appPathCandidates(version));
 }
 
 function spec(version) {

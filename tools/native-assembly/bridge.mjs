@@ -14,29 +14,54 @@ import { readRp } from '../../scripts/rp-read.mjs';
 import { readRecords } from '../../scripts/rp-records.mjs';
 import { detectFileVersion, versionSpec } from '../../scripts/version.mjs';
 
-const profiles = {
-  9: {
-    build: '9.0.0.3754', mvid: '2d412208-b31e-413e-9b68-fb5ea6830f64',
+// Single declarative source of truth for all verified native Axure hosts.
+const HOST_TARGETS = {
+  'darwin:9': {
+    build: '9.0.0.3754',
+    mvid: '2d412208-b31e-413e-9b68-fb5ea6830f64',
     sha256: '0f40edf1b8f5e4db8f999abd76e186157a457056b14a161cf53f514b2646abe1',
+    hostArch: 'arm64',
+    hostArchReason: 'This macOS bridge profile was validated on Apple Silicon.',
     workerArch: 'X64',
+    clr: null,
+    supportedOps: new Set(['probe', 'catalog', 'inventory', 'members', 'inspect', 'compare', 'export', 'create', 'pair', 'daemon']),
+    supportsWebFonts: true,
   },
-  11: {
-    build: '11.0.0.4137', mvid: '2743c1df-a331-4cd0-9018-a9ef9e36c143',
+  'darwin:11': {
+    build: '11.0.0.4137',
+    mvid: '2743c1df-a331-4cd0-9018-a9ef9e36c143',
     sha256: 'e50b2ce406eee5e5666ae02c74694ec1be99310ae4a4e19de9d4aba1c37ed8a8',
+    hostArch: 'arm64',
+    hostArchReason: 'This macOS bridge profile was validated on Apple Silicon.',
     workerArch: 'Arm64',
+    clr: null,
+    supportedOps: new Set(['probe', 'catalog', 'inventory', 'members', 'inspect', 'compare', 'export', 'create', 'pair', 'daemon']),
+    supportsWebFonts: true,
   },
-};
-// Windows support is intentionally build-qualified. The values below were measured from the
-// Windows 11 x64 installation whose native files and managed metadata were independently collected.
-const windowsProfiles = {
-  9: {
+  // Windows support is build-qualified against the verified Windows 11 x64 RP9 9.0.0.3665 installation.
+  'win32:9': {
     build: '9.0.0.3665',
     mvid: 'fcc67c86-ffeb-409e-9387-ed69cce22069',
     sha256: '46cbb31094168e1b2e822f70e04ca7b51581de4a5bd8f5d71e9d7f368379ab1f',
     launcherSha256: '597bc4dc9aa4309f4728568d9818b4d27efa4de78adbbd87d17448ffc96c3d10',
+    hostArch: 'x64',
+    hostArchReason: 'The Windows RP9 bridge profile was verified on an x64 host.',
     workerArch: 'X86',
+    clr: '.NETFramework,Version=v4.5.2',
+    supportedOps: new Set(['probe', 'catalog', 'inventory', 'members', 'inspect', 'compare', 'export', 'daemon']),
+    supportsWebFonts: false,
   },
 };
+
+const WINDOWS_MANAGED_REFERENCES = [
+  'Core', 'Platform', 'Platform.Win32', 'Model', 'AxDoc', 'Generators', 'Component',
+  'Client', 'Client.Win32', 'System.ValueTuple', 'StringFunctionsParser', 'StringFunctions',
+];
+const WINDOWS_FRAMEWORK_REFERENCES = [
+  'System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.Drawing.dll',
+];
+const DAEMON_OPS = new Set(['create', 'inspect', 'compare', 'export']);
+const WORKER_SOURCE_URL = new URL('Worker.cs', import.meta.url);
 const code = (name, message) => Object.assign(new Error(message), { code: name });
 const dotnet = process.env.ZEE_DOTNET || (process.platform === 'darwin' && [
   ...(process.env.PATH ?? '').split(delimiter).filter(Boolean).map(dir => join(dir, 'dotnet')),
@@ -64,7 +89,8 @@ export function locateInstallation(version, app = versionSpec(version).appPath, 
     return {
       root: folder, managed: folder, platform, resources: folder,
       entry: candidates.find(existsSync) ?? candidates[0],
-      managedEntry: join(folder, 'Client.dll'), fonts: join(folder, 'Fonts'),
+      managedEntry: join(folder, 'Client.dll'),
+      fonts: join(folder, 'Fonts'),
     };
   }
   throw code('E_ASSEMBLY_PLATFORM', `Unsupported host: ${platform}`);
@@ -88,31 +114,25 @@ function identify(version, installation) {
 }
 
 function requireProfile(installation) {
-  const profile = profiles[installation.version];
-  if (installation.platform === 'win32') {
-    const verified = windowsProfiles[installation.version];
-    if (!verified) {
-      throw code('E_ASSEMBLY_PROFILE', `Windows installation discovered. No verified invocation profile exists for RP${installation.version}.`);
-    }
-    if (process.arch !== 'x64') {
-      throw code('E_ASSEMBLY_ARCH', 'The Windows RP9 bridge profile was verified on an x64 host.');
-    }
-    if (verified.sha256 !== installation.sha256 || verified.launcherSha256 !== installation.launcherSha256) {
+  const target = HOST_TARGETS[`${installation.platform}:${installation.version}`];
+  if (!target) {
+    const label = installation.platform === 'win32' ? 'Windows' : installation.platform;
+    throw code('E_ASSEMBLY_PROFILE', `${label} installation discovered. No verified invocation profile exists for RP${installation.version}.`);
+  }
+  if (process.arch !== target.hostArch) {
+    throw code('E_ASSEMBLY_ARCH', target.hostArchReason);
+  }
+  if (target.sha256 !== installation.sha256 || (target.launcherSha256 && target.launcherSha256 !== installation.launcherSha256)) {
+    if (installation.platform === 'win32') {
       throw code('E_ASSEMBLY_PROFILE', [
-        `Unknown Windows RP${installation.version} build. Verified build is ${verified.build}.`,
+        `Unknown Windows RP${installation.version} build. Verified build is ${target.build}.`,
         `Client.dll SHA-256: ${installation.sha256}`,
         `AxureRP9.exe SHA-256: ${installation.launcherSha256}`,
       ].join('\n'));
     }
-    return verified;
-  }
-  if (profile.sha256 !== installation.sha256) {
     throw code('E_ASSEMBLY_PROFILE', `Unknown RP${installation.version} binary SHA-256: ${installation.sha256}`);
   }
-  if (process.arch !== 'arm64') {
-    throw code('E_ASSEMBLY_ARCH', 'This macOS bridge profile was validated on Apple Silicon.');
-  }
-  return profile;
+  return target;
 }
 
 // Shared by doctor and runtime_info so both report the same verified-host readiness.
@@ -128,8 +148,7 @@ export function nativeHostReadiness(version = 9) {
     return {
       ready: true, installed: true, platform: installation.platform, build: profile.build,
       workerArch: profile.workerArch, managedEntry: installation.managedEntry ?? installation.entry,
-      root: installation.root, clr: installation.platform === 'win32' ? '.NETFramework,Version=v4.5.2' : null,
-      reason: null,
+      root: installation.root, clr: profile.clr, reason: null,
     };
   } catch (error) {
     return {
@@ -160,7 +179,7 @@ function inventory(installation) {
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
-    encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: 'SIGKILL', ...options,
+    encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: 'SIGKILL', windowsHide: true, ...options,
   });
   if (result.error || result.status !== 0) {
     throw code('E_ASSEMBLY_PROCESS', [
@@ -171,64 +190,35 @@ function run(command, args, options = {}) {
   return result.stdout;
 }
 
-const WINDOWS_MANAGED_REFERENCES = [
-  'Core', 'Platform', 'Platform.Win32', 'Model', 'AxDoc', 'Generators', 'Component',
-  'Client', 'Client.Win32', 'System.ValueTuple', 'StringFunctionsParser', 'StringFunctions',
-];
-const WINDOWS_FRAMEWORK_REFERENCES = ['System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.Drawing.dll'];
-
-function buildWindowsWorker(installation, temp, env, cwd) {
-  const windowsDirectory = process.env.windir || process.env.SystemRoot || 'C:\\Windows';
-  const csc = join(windowsDirectory, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe');
-  if (!existsSync(csc)) {
-    throw code('E_ASSEMBLY_RUNTIME', `The Windows bridge needs the .NET Framework x86 compiler: ${csc}`);
-  }
-  const workerPath = fileURLToPath(new URL('Worker.Win.cs', import.meta.url));
-  const workerSource = readFileSync(workerPath, 'utf8');
-  const managedReferences = WINDOWS_MANAGED_REFERENCES.map(name => join(installation.managed, `${name}.dll`));
-  for (const reference of managedReferences) {
-    if (!existsSync(reference)) throw code('E_ASSEMBLY_INSTALL', `Axure RP9 dependency missing: ${reference}`);
-  }
-  const references = [...WINDOWS_FRAMEWORK_REFERENCES, ...managedReferences];
-  const cacheRoot = join(tmpdir(), 'zee-rp-assembly-cache');
-  const cacheKey = createHash('sha256')
-    .update(`${workerSource}|win32-x86|${installation.version}|${installation.sha256}|${installation.launcherSha256}|${csc}`)
-    .digest('hex').slice(0, 24);
-  const cacheDir = join(cacheRoot, cacheKey);
-  const cachedExe = join(cacheDir, 'Worker.exe');
-  if (existsSync(cachedExe)) return cachedExe;
-  mkdirSync(cacheRoot, { recursive: true });
-  const stageDir = mkdtempSync(join(cacheRoot, `.stage-${cacheKey}-`));
-  try {
-    const stagedExe = join(stageDir, 'Worker.exe');
-    run(csc, ['/nologo', '/codepage:65001', '/platform:x86', `/out:${stagedExe}`,
-      ...references.map(path => `/r:${path}`), workerPath], { env, cwd });
-    try {
-      renameSync(stageDir, cacheDir);
-      return cachedExe;
-    } catch {
-      if (existsSync(cachedExe)) {
-        rmSync(stageDir, { force: true, recursive: true });
-        return cachedExe;
-      }
-      copyFileSync(stagedExe, join(temp, 'Worker.exe'));
-      rmSync(stageDir, { force: true, recursive: true });
-      return join(temp, 'Worker.exe');
+function compilerSpec(installation, env, cwd) {
+  const workerPath = fileURLToPath(WORKER_SOURCE_URL);
+  if (installation.platform === 'win32') {
+    const windowsDirectory = process.env.windir || process.env.SystemRoot || 'C:\\Windows';
+    const csc = join(windowsDirectory, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe');
+    if (!existsSync(csc)) {
+      throw code('E_ASSEMBLY_RUNTIME', `The Windows bridge needs the .NET Framework x86 compiler: ${csc}`);
     }
-  } catch (err) {
-    rmSync(stageDir, { force: true, recursive: true });
-    throw err;
+    const managedReferences = WINDOWS_MANAGED_REFERENCES.map(name => join(installation.managed, `${name}.dll`));
+    for (const reference of managedReferences) {
+      if (!existsSync(reference)) throw code('E_ASSEMBLY_INSTALL', `Axure RP9 dependency missing: ${reference}`);
+    }
+    const references = [...WINDOWS_FRAMEWORK_REFERENCES, ...managedReferences];
+    return {
+      workerPath,
+      compiler: csc,
+      args: stagedExe => [
+        '/nologo', '/codepage:65001', '/define:WIN32', '/platform:x86',
+        `/out:${stagedExe}`, ...references.map(path => `/r:${path}`), workerPath,
+      ],
+      cacheSalt: `win32-x86|${installation.version}|${installation.sha256}|${installation.launcherSha256}|${csc}`,
+      runtimeConfig: null,
+    };
   }
-}
 
-function buildWorker(installation, temp, env, cwd) {
-  if (installation.platform === 'win32') return buildWindowsWorker(installation, temp, env, cwd);
   const sdk = run(dotnet, ['--list-sdks'], { env, cwd }).trim().split(/\r?\n/)
     .map(line => /^(\d+(?:\.\d+){2}[^ ]*) \[(.+)\]$/.exec(line)).filter(Boolean).at(-1);
   if (!sdk) throw code('E_ASSEMBLY_RUNTIME', 'The bridge requires a local .NET SDK to compile its worker.');
   const csc = join(sdk[2], sdk[1], 'Roslyn', 'bincore', 'csc.dll');
-  const workerCsPath = fileURLToPath(new URL('Worker.cs', import.meta.url));
-  const workerSource = readFileSync(workerCsPath, 'utf8');
   let runtimeVer = null;
   let references;
   if (installation.mono) {
@@ -238,7 +228,9 @@ function buildWorker(installation, temp, env, cwd) {
   } else {
     // Use only the target's framework contract as references. The worker does not reference Axure.
     references = ['System.Private.CoreLib', 'System.Runtime', 'System.Console', 'System.Linq',
-      'System.Collections', 'System.Runtime.InteropServices', 'System.IO.FileSystem', 'System.Runtime.Extensions']
+      'System.Collections', 'System.Collections.Generic', 'System.Runtime.InteropServices',
+      'System.IO.FileSystem', 'System.Runtime.Extensions']
+      .filter(name => existsSync(join(installation.managed, `${name}.dll`)))
       .map(name => join(installation.managed, `${name}.dll`));
     runtimeVer = run(dotnet, ['--list-runtimes'], { env, cwd })
       .trim().split(/\r?\n/).map(line => /^Microsoft\.AspNetCore\.App (\d+\.\d+\.\d+) /.exec(line))
@@ -247,54 +239,69 @@ function buildWorker(installation, temp, env, cwd) {
       throw code('E_ASSEMBLY_RUNTIME', 'RP11 needs an arm64 Microsoft.AspNetCore.App runtime, version 8 or newer.');
     }
   }
+  return {
+    workerPath,
+    compiler: dotnet,
+    // Enforce C# 5 on macOS too so cross-platform Worker.cs never drifts past Windows Framework csc.exe.
+    args: stagedExe => [
+      csc, '-nologo', '-noconfig', '-nostdlib', '-langversion:5',
+      ...references.map(path => `-r:${path}`), `-out:${stagedExe}`, workerPath,
+    ],
+    cacheSalt: `${installation.platform}|${installation.version}|${installation.sha256}|${sdk[1]}|${runtimeVer ?? 'mono'}`,
+    runtimeConfig: installation.mono ? null : {
+      runtimeOptions: {
+        tfm: `net${runtimeVer.split('.').slice(0, 2).join('.')}`,
+        framework: { name: 'Microsoft.AspNetCore.App', version: runtimeVer },
+      },
+    },
+  };
+}
+
+function compileWorkerWithCache(installation, temp, env, cwd) {
+  const spec = compilerSpec(installation, env, cwd);
+  const workerSource = readFileSync(spec.workerPath, 'utf8');
   const cacheRoot = join(tmpdir(), 'zee-rp-assembly-cache');
   const cacheKey = createHash('sha256')
-    .update(`${workerSource}|${installation.version}|${installation.sha256}|${sdk[1]}|${runtimeVer ?? 'mono'}`)
+    .update(`${workerSource}|${spec.cacheSalt}`)
     .digest('hex').slice(0, 24);
   const cacheDir = join(cacheRoot, cacheKey);
   const cachedExe = join(cacheDir, 'Worker.exe');
   const cachedCfg = join(cacheDir, 'Worker.runtimeconfig.json');
-  if (existsSync(cachedExe) && (installation.mono || existsSync(cachedCfg))) {
-    return cachedExe;
-  }
+  const hasCache = existsSync(cachedExe) && (!spec.runtimeConfig || existsSync(cachedCfg));
+  if (hasCache) return cachedExe;
+
   mkdirSync(cacheRoot, { recursive: true });
   const stageDir = mkdtempSync(join(cacheRoot, `.stage-${cacheKey}-`));
   try {
     const stagedExe = join(stageDir, 'Worker.exe');
-    if (!installation.mono) {
-      writeFileSync(join(stageDir, 'Worker.runtimeconfig.json'), JSON.stringify({ runtimeOptions: {
-        tfm: `net${runtimeVer.split('.').slice(0, 2).join('.')}`,
-        framework: { name: 'Microsoft.AspNetCore.App', version: runtimeVer },
-      } }));
+    if (spec.runtimeConfig) {
+      writeFileSync(join(stageDir, 'Worker.runtimeconfig.json'), JSON.stringify(spec.runtimeConfig));
     }
-    run(dotnet, [csc, '-nologo', '-noconfig', '-nostdlib',
-      ...references.map(path => `-r:${path}`), `-out:${stagedExe}`, workerCsPath,
-    ], { env, cwd });
+    run(spec.compiler, spec.args(stagedExe), { env, cwd });
     try {
       renameSync(stageDir, cacheDir);
       return cachedExe;
     } catch {
-      if (existsSync(cachedExe) && (installation.mono || existsSync(cachedCfg))) {
-        rmSync(stageDir, { recursive: true, force: true });
+      if (existsSync(cachedExe) && (!spec.runtimeConfig || existsSync(cachedCfg))) {
+        rmSync(stageDir, { force: true, recursive: true });
         return cachedExe;
       }
-      copyFileSync(stagedExe, join(temp, 'Worker.exe'));
-      if (!installation.mono) {
+      const fallbackExe = join(temp, 'Worker.exe');
+      copyFileSync(stagedExe, fallbackExe);
+      if (spec.runtimeConfig) {
         copyFileSync(join(stageDir, 'Worker.runtimeconfig.json'), join(temp, 'Worker.runtimeconfig.json'));
       }
-      rmSync(stageDir, { recursive: true, force: true });
-      return join(temp, 'Worker.exe');
+      rmSync(stageDir, { force: true, recursive: true });
+      return fallbackExe;
     }
   } catch (err) {
-    rmSync(stageDir, { recursive: true, force: true });
+    rmSync(stageDir, { force: true, recursive: true });
     throw err;
   }
 }
 
 function workerEnvAndRuntime(installation, temp) {
-  const home = join(temp, 'home');
   const scratch = join(temp, 'scratch');
-  mkdirSync(home, { recursive: true });
   mkdirSync(scratch, { recursive: true });
   if (installation.platform === 'win32') {
     const work = join(temp, 'work');
@@ -302,7 +309,7 @@ function workerEnvAndRuntime(installation, temp) {
     if (!existsSync(installation.fonts)) {
       throw code('E_ASSEMBLY_INSTALL', `Axure Fonts directory missing: ${installation.fonts}`);
     }
-    // The Windows RP9 runtime resolves theme fonts relative to its working directory.
+    // The Windows RP9 runtime resolves theme fonts relative to its AppDomain base directory.
     symlinkSync(installation.fonts, join(work, 'Fonts'), 'junction');
     const env = {
       ...process.env,
@@ -310,6 +317,8 @@ function workerEnvAndRuntime(installation, temp) {
     };
     return { home: work, scratch, runtime: null, env };
   }
+  const home = join(temp, 'home');
+  mkdirSync(home, { recursive: true });
   const mono = installation.mono;
   const runtime = mono ? join(mono, 'bin', 'mono-sgen') : dotnet;
   const env = {
@@ -323,6 +332,25 @@ function workerEnvAndRuntime(installation, temp) {
   return { home, scratch, runtime, env };
 }
 
+function prepareWorkerLaunch(installation, profile, temp, command, args) {
+  const { home, scratch, runtime, env } = workerEnvAndRuntime(installation, temp);
+  let executable = compileWorkerWithCache(installation, temp, env, home);
+  const entry = installation.platform === 'win32' ? installation.managedEntry : installation.entry;
+  if (installation.platform === 'win32') {
+    // Stage a private copy beside the temporary Fonts junction for both one-shot and daemon hosts.
+    const stagedExe = join(home, 'Worker.exe');
+    copyFileSync(executable, stagedExe);
+    executable = stagedExe;
+  }
+  const workerArgs = [entry, profile.mvid, command, installation.resources, scratch, ...args];
+  return {
+    cwd: home,
+    env,
+    execPath: runtime ?? executable,
+    execArgs: runtime ? [executable, ...workerArgs] : workerArgs,
+  };
+}
+
 function parseAssemblyRows(stdout, profile) {
   const rows = stdout.split(/\r?\n/).filter(line => line.startsWith('zee-assembly:')).map(line => {
     const [kind, ...values] = line.slice('zee-assembly:'.length).split('\t');
@@ -332,26 +360,15 @@ function parseAssemblyRows(stdout, profile) {
   if (build !== profile.build || mvid !== profile.mvid || architecture !== profile.workerArch) {
     throw code('E_ASSEMBLY_IDENTITY', 'The native worker did not confirm the selected build and process architecture.');
   }
-  return { identity: { build, mvid, architecture, clr, sha256: profile.sha256 }, rows: rows.slice(1) };
+  return {
+    identity: { build, mvid, architecture, clr, sha256: profile.sha256 },
+    rows: rows.filter(row => row.kind !== 'identity'),
+  };
 }
 
 function worker(installation, profile, temp, command, args) {
-  const { home, scratch, runtime, env } = workerEnvAndRuntime(installation, temp);
-  let executable = buildWorker(installation, temp, env, home);
-  const entry = installation.platform === 'win32' ? installation.managedEntry : installation.entry;
-  if (installation.platform === 'win32') {
-    // The Windows Axure runtime finds Fonts relative to the executable's AppDomain base directory,
-    // not merely the process cwd. Run a private copy beside the temporary Fonts junction.
-    const stagedExe = join(home, 'Worker.exe');
-    copyFileSync(executable, stagedExe);
-    executable = stagedExe;
-  }
-  const invocation = [executable, entry, profile.mvid, command, installation.resources, scratch, ...args];
-  // Windows runs the managed Framework executable directly. macOS RP9 runs IL under bundled Mono;
-  // macOS RP11 runs the managed executable under the arm64 dotnet host.
-  const stdout = runtime
-    ? run(runtime, [executable, ...invocation.slice(1)], { env, cwd: home })
-    : run(executable, invocation.slice(1), { env, cwd: home });
+  const launch = prepareWorkerLaunch(installation, profile, temp, command, args);
+  const stdout = run(launch.execPath, launch.execArgs, { env: launch.env, cwd: launch.cwd });
   return parseAssemblyRows(stdout, profile);
 }
 
@@ -419,18 +436,23 @@ async function getDaemon(installation, profile) {
       daemons.clear();
     });
   }
-  const key = `${installation.version}:${installation.entry}:${profile.sha256}`;
+  const key = `${installation.platform}:${installation.version}:${installation.managedEntry ?? installation.entry}:${profile.sha256}`;
   const existing = daemons.get(key);
   if (existing && !existing.closed && existing.child.exitCode === null) {
     await existing.ready;
     return existing;
   }
   const temp = mkdtempSync(join(tmpdir(), 'zee-rp-daemon-'));
-  const { home, scratch, runtime, env } = workerEnvAndRuntime(installation, temp);
-  const executable = buildWorker(installation, temp, env, home);
-  const child = spawn(runtime, [
-    executable, installation.entry, profile.mvid, 'daemon', installation.resources, scratch,
-  ], { env, cwd: home, stdio: ['pipe', 'pipe', 'pipe'] });
+  let child;
+  try {
+    const launch = prepareWorkerLaunch(installation, profile, temp, 'daemon', []);
+    child = spawn(launch.execPath, launch.execArgs, {
+      env: launch.env, cwd: launch.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    });
+  } catch (error) {
+    try { rmSync(temp, { force: true, recursive: true }); } catch {}
+    throw error;
+  }
   setDaemonRef(child, true);
 
   let buffer = '';
@@ -469,7 +491,7 @@ async function getDaemon(installation, profile) {
               waiter = null;
               setDaemonRef(child, false);
               if (row.values[0] !== 'ok') {
-                rejectCall(code('E_ASSEMBLY_PROCESS', row.values[1] || `Daemon ${op} failed`));
+                rejectCall(Object.assign(code('E_ASSEMBLY_PROCESS', row.values[1] || `Daemon ${op} failed`), { daemonAlive: true }));
               } else {
                 resolveCall({ identity, rows: collected });
               }
@@ -572,69 +594,6 @@ async function getDaemon(installation, profile) {
   }
 }
 
-export async function runAssemblyBridgeAsync({ version, app, command, args = [], webFonts = [] }) {
-  // Windows has a one-shot verified RP9 path. Keep the interactive daemon exclusively for macOS.
-  if (process.platform === 'win32') return runAssemblyBridge({ version, app, command, args, webFonts });
-  if (!['export', 'inspect', 'create'].includes(command)) {
-    return runAssemblyBridge({ version, app, command, args, webFonts });
-  }
-  const arity = operations[command];
-  if (!Object.hasOwn(operations, command) || ![arity].flat().includes(args.length)) {
-    throw code('E_ASSEMBLY_ARGUMENT', `Unsupported operation or arguments: ${command}`);
-  }
-  const installation = identify(version, locateInstallation(version, app));
-  const profile = requireProfile(installation);
-  const runOp = async (opName, opArgs) => {
-    let lastErr;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const d = await getDaemon(installation, profile);
-        return await d.call(opName, opArgs);
-      } catch (err) {
-        lastErr = err;
-        if (attempt === 0 && err.code === 'E_ASSEMBLY_PROCESS') continue;
-        throw err;
-      }
-    }
-    throw lastErr;
-  };
-  const temp = mkdtempSync(join(tmpdir(), 'zee-rp-assembly-stage-'));
-  try {
-    if (command === 'create') {
-      const [output, length] = args;
-      const target = targetPath(output, installation);
-      if (extname(target).toLowerCase() !== '.rp') throw code('E_ASSEMBLY_OUTPUT', 'Use an .rp output filename.');
-      const staged = join(temp, 'created.rp');
-      const result = await runOp('create', length === undefined ? [staged] : [staged, maxLength(length)]);
-      const counts = checkRp(staged, version);
-      copyFileSync(staged, target, constants.COPYFILE_EXCL);
-      return { ...result, output: target, counts };
-    }
-    assertNotProtected(args[0]);
-    const input = realpathSync(args[0]);
-    const inputVersion = detectFileVersion(readFileSync(input));
-    if (inputVersion !== version) {
-      throw code('E_ASSEMBLY_INPUT_VERSION', `Use RP${inputVersion} for this input, selected RP${version}.`);
-    }
-    if (command === 'inspect') {
-      return await runOp('inspect', [input]);
-    }
-    const target = targetPath(args[1], installation);
-    const staged = join(temp, 'html');
-    const result = await runOp('export', [input, staged, ...webFonts.map(font => font.css)]);
-    copyWebFonts(staged, webFonts);
-    for (const file of ['start.html', 'data/document.js']) {
-      if (!lstatSync(join(staged, file)).isFile()) {
-        throw code('E_ASSEMBLY_EXPORT', `Missing Axure HTML output: ${file}`);
-      }
-    }
-    publishDirectory(staged, target);
-    return { ...result, output: target, entry: join(target, 'start.html'), generatorSettings: webFonts.length ? 'web-fonts' : 'fresh-defaults' };
-  } finally {
-    rmSync(temp, { force: true, recursive: true });
-  }
-}
-
 function targetPath(path, installation) {
   assertWritable(path);
   const absolute = resolve(path);
@@ -732,73 +691,142 @@ const maxLength = value => {
   return value;
 };
 
-export function runAssemblyBridge({ version, app, command, args = [], webFonts = [] }) {
+function resolveCheckedRpInput(path, expectedVersion) {
+  assertNotProtected(path);
+  const input = realpathSync(path);
+  const inputVersion = detectFileVersion(readFileSync(input));
+  if (inputVersion !== expectedVersion) {
+    throw code('E_ASSEMBLY_INPUT_VERSION', `Use RP${inputVersion} for this input, selected RP${expectedVersion}.`);
+  }
+  return input;
+}
+
+function validateOperationRequest({ version, app, command, args = [], webFonts = [] }) {
   const arity = operations[command];
   if (!Object.hasOwn(operations, command) || ![arity].flat().includes(args.length)) {
     throw code('E_ASSEMBLY_ARGUMENT', `Unsupported operation or arguments: ${command}`);
   }
   const installation = identify(version, locateInstallation(version, app));
-  if (command === 'inventory') return inventory(installation);
+  if (command === 'inventory') return { installation, direct: inventory(installation) };
   const profile = requireProfile(installation);
-  if (installation.platform === 'win32') {
-    if (!['probe', 'inspect', 'compare', 'export'].includes(command)) {
-      throw code('E_ASSEMBLY_OPERATION', `The verified Windows RP9 bridge currently supports probe, inspect, compare and export; got ${command}.`);
-    }
-    if (webFonts.length > 0) {
-      throw code('E_ASSEMBLY_OPERATION', 'The verified Windows RP9 bridge does not yet support custom web-font export settings.');
-    }
+  if (!profile.supportedOps.has(command)) {
+    throw code('E_ASSEMBLY_OPERATION', `The verified ${installation.platform} RP${version} bridge currently supports ${[...profile.supportedOps].filter(op => op !== 'daemon').join(', ')}; got ${command}.`);
   }
+  if (webFonts.length > 0 && !profile.supportsWebFonts) {
+    throw code('E_ASSEMBLY_OPERATION', `The verified ${installation.platform} RP${version} bridge does not yet support custom web-font export settings.`);
+  }
+  return { installation, profile };
+}
+
+function prepareOperation({ installation, command, args, webFonts, temp }) {
+  if (command === 'create') {
+    const [output, length] = args;
+    const target = targetPath(output, installation);
+    if (extname(target).toLowerCase() !== '.rp') throw code('E_ASSEMBLY_OUTPUT', 'Use an .rp output filename.');
+    const staged = join(temp, 'created.rp');
+    return {
+      workerCommand: 'create',
+      workerArgs: length === undefined ? [staged] : [staged, maxLength(length)],
+      finalize(result) {
+        const counts = checkRp(staged, installation.version);
+        copyFileSync(staged, target, constants.COPYFILE_EXCL);
+        return { ...result, output: target, counts };
+      },
+    };
+  }
+  if (command === 'pair') {
+    const [outDir, before, after] = args;
+    const target = targetPath(outDir, installation);
+    if (maxLength(before) === maxLength(after)) throw code('E_ASSEMBLY_ARGUMENT', 'The values must differ.');
+    const staged = join(temp, 'pair');
+    mkdirSync(staged);
+    const a = join(staged, 'before.rp');
+    const b = join(staged, 'after.rp');
+    return {
+      workerCommand: 'pair',
+      workerArgs: [a, before, b, after],
+      finalize(result) {
+        const counts = [checkRp(a, installation.version), checkRp(b, installation.version)];
+        const fields = changedFields(textBoxFields(a), textBoxFields(b));
+        publishDirectory(staged, target);
+        return { ...result, output: target, counts, fields };
+      },
+    };
+  }
+  if (command === 'inspect' || command === 'compare') {
+    const input = resolveCheckedRpInput(args[0], installation.version);
+    return {
+      workerCommand: 'inspect',
+      workerArgs: [input],
+      finalize(result) {
+        return command === 'inspect' ? result : { ...result, comparison: compareModels(input, result.rows) };
+      },
+    };
+  }
+  if (command === 'export') {
+    const input = resolveCheckedRpInput(args[0], installation.version);
+    const target = targetPath(args[1], installation);
+    const staged = join(temp, 'html');
+    return {
+      workerCommand: 'export',
+      workerArgs: [input, staged, ...webFonts.map(font => font.css)],
+      finalize(result) {
+        copyWebFonts(staged, webFonts);
+        for (const file of ['start.html', 'data/document.js']) {
+          if (!lstatSync(join(staged, file)).isFile()) {
+            throw code('E_ASSEMBLY_EXPORT', `Missing Axure HTML output: ${file}`);
+          }
+        }
+        publishDirectory(staged, target);
+        return {
+          ...result, output: target, entry: join(target, 'start.html'),
+          generatorSettings: webFonts.length ? 'web-fonts' : 'fresh-defaults',
+        };
+      },
+    };
+  }
+  return {
+    workerCommand: command,
+    workerArgs: args,
+    finalize(result) { return result; },
+  };
+}
+
+export async function runAssemblyBridgeAsync({ version, app, command, args = [], webFonts = [] }) {
+  const { installation, profile, direct } = validateOperationRequest({ version, app, command, args, webFonts });
+  if (direct) return direct;
+  const useDaemon = process.env.ZEE_ASSEMBLY_NO_DAEMON !== '1' && profile.supportedOps.has('daemon') && DAEMON_OPS.has(command);
+  const temp = mkdtempSync(join(tmpdir(), 'zee-rp-assembly-stage-'));
+  try {
+    const plan = prepareOperation({ installation, command, args, webFonts, temp });
+    if (!useDaemon) {
+      return plan.finalize(worker(installation, profile, temp, plan.workerCommand, plan.workerArgs));
+    }
+    let lastErr;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const daemon = await getDaemon(installation, profile);
+        const result = await daemon.call(plan.workerCommand, plan.workerArgs);
+        return plan.finalize(result);
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0 && err.code === 'E_ASSEMBLY_PROCESS' && !err.daemonAlive) continue;
+        throw err;
+      }
+    }
+    throw lastErr;
+  } finally {
+    rmSync(temp, { force: true, recursive: true });
+  }
+}
+
+export function runAssemblyBridge({ version, app, command, args = [], webFonts = [] }) {
+  const { installation, profile, direct } = validateOperationRequest({ version, app, command, args, webFonts });
+  if (direct) return direct;
   const temp = mkdtempSync(join(tmpdir(), 'zee-rp-assembly-'));
   try {
-    if (command === 'create') {
-      const [output, length] = args;
-      const target = targetPath(output, installation);
-      if (extname(target).toLowerCase() !== '.rp') throw code('E_ASSEMBLY_OUTPUT', 'Use an .rp output filename.');
-      const staged = join(temp, 'created.rp');
-      const result = worker(installation, profile, temp, command,
-        length === undefined ? [staged] : [staged, maxLength(length)]);
-      const counts = checkRp(staged, version);
-      copyFileSync(staged, target, constants.COPYFILE_EXCL);
-      return { ...result, output: target, counts };
-    }
-    if (command === 'pair') {
-      const [outDir, before, after] = args;
-      const target = targetPath(outDir, installation);
-      if (maxLength(before) === maxLength(after)) throw code('E_ASSEMBLY_ARGUMENT', 'The values must differ.');
-      const staged = join(temp, 'pair');
-      mkdirSync(staged);
-      const a = join(staged, 'before.rp');
-      const b = join(staged, 'after.rp');
-      const result = worker(installation, profile, temp, command, [a, before, b, after]);
-      const counts = [checkRp(a, version), checkRp(b, version)];
-      const fields = changedFields(textBoxFields(a), textBoxFields(b));
-      publishDirectory(staged, target);
-      return { ...result, output: target, counts, fields };
-    }
-    if (['export', 'inspect', 'compare'].includes(command)) {
-      assertNotProtected(args[0]);
-      const input = realpathSync(args[0]);
-      const inputVersion = detectFileVersion(readFileSync(input));
-      if (inputVersion !== version) {
-        throw code('E_ASSEMBLY_INPUT_VERSION', `Use RP${inputVersion} for this input, selected RP${version}.`);
-      }
-      if (command === 'inspect' || command === 'compare') {
-        const result = worker(installation, profile, temp, 'inspect', [input]);
-        return command === 'inspect' ? result : { ...result, comparison: compareModels(input, result.rows) };
-      }
-      const target = targetPath(args[1], installation);
-      const staged = join(temp, 'html');
-      const result = worker(installation, profile, temp, command, [input, staged, ...webFonts.map(font => font.css)]);
-      copyWebFonts(staged, webFonts);
-      for (const file of ['start.html', 'data/document.js']) {
-        if (!lstatSync(join(staged, file)).isFile()) {
-          throw code('E_ASSEMBLY_EXPORT', `Missing Axure HTML output: ${file}`);
-        }
-      }
-      publishDirectory(staged, target);
-      return { ...result, output: target, entry: join(target, 'start.html'), generatorSettings: webFonts.length ? 'web-fonts' : 'fresh-defaults' };
-    }
-    return worker(installation, profile, temp, command, args);
+    const plan = prepareOperation({ installation, command, args, webFonts, temp });
+    return plan.finalize(worker(installation, profile, temp, plan.workerCommand, plan.workerArgs));
   } finally {
     rmSync(temp, { force: true, recursive: true });
   }

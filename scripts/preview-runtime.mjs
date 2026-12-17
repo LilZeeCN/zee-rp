@@ -1119,15 +1119,22 @@ async function exportStudioHtmlForVerify({ rpPath, rpHash, sourcePath, baselineP
   }
 }
 
+function installationStamps(installed) {
+  return [...new Set([installed.entry, installed.managedEntry].filter(Boolean))].map(path => {
+    const value = statSync(path);
+    return [path, value.size, value.mtimeMs];
+  });
+}
+
 async function officialHtmlCachePath(workDir, rp, rpHash, baseline) {
   try {
     const { locateInstallation } = await import('../tools/native-assembly/bridge.mjs');
     const version = Number(tryDetectFileVersion(readFileSync(rp).subarray(0, 8)));
     if (version !== 9 && version !== 11) return null;
     const installed = locateInstallation(version);
-    const host = statSync(installed.entry);
+    const stamps = installationStamps(installed);
     const baselineHash = baseline ? createHash('sha256').update(readFileSync(baseline)).digest('hex') : null;
-    const key = createHash('sha256').update(JSON.stringify([rpHash, installed.entry, host.size, host.mtimeMs, baselineHash])).digest('hex');
+    const key = createHash('sha256').update(JSON.stringify([rpHash, stamps, baselineHash])).digest('hex');
     const directory = cacheDirectory(join(workDir, '.zee-cache'), 'html');
     const target = directory && join(directory, key);
     return target && !lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() ? target : null;
@@ -1144,10 +1151,8 @@ async function behaviorCachePath(workDir, input, engine, map, rp, rpHash, source
     const { locateInstallation } = await import('../tools/native-assembly/bridge.mjs');
     const version = Number(tryDetectFileVersion(readFileSync(rp).subarray(0, 8)));
     const host = locateInstallation(version);
-    const stamps = [host.entry, findChromeExecutable()].map(path => {
-      const value = statSync(path);
-      return [path, value.size, value.mtimeMs];
-    });
+    const chrome = statSync(findChromeExecutable());
+    const stamps = [...installationStamps(host), [findChromeExecutable(), chrome.size, chrome.mtimeMs]];
     const key = createHash('sha256').update(JSON.stringify(['behavior', map.semanticBehaviorKey, steps, viewport,
       input.page ?? null, input.virtualClock ?? false, input.clockScope ?? null, stamps]));
     for (const name of ['preview-runtime.mjs', 'proto.mjs', 'ix-actions.mjs', 'official-interactions.mjs']) {

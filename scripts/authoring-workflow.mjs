@@ -54,7 +54,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RECIPE_DIR = join(ROOT, 'examples/authoring');
 const ASSEMBLY_BRIDGE = 'tools/native-assembly/bridge.mjs';
 const ASSEMBLY_WORKER = 'tools/native-assembly/Worker.cs';
-const ASSEMBLY_WORKER_WINDOWS = 'tools/native-assembly/Worker.Win.cs';
 import { acquireOutputLock } from './file-lock.mjs';
 import { findNativeAuthoringProfile, nativeAuthoringProfiles, nativeReferenceVerification,
   publicNativeAuthoringProfile } from './native-authoring-profiles.mjs';
@@ -141,7 +140,7 @@ function implementation() {
   const sourceDirs = ['scripts', 'bin', 'studio', 'examples/authoring'];
   const files = ['package.json', 'references/rp-language.schema.json', ...sourceDirs.flatMap(listImplementationFiles),
     ...nativeAuthoringProfiles.filter(item => item.state === 'official-reference-passed').map(item => item.file),
-    ...['scripts/surface-capabilities.json', 'scripts/design-craft.json', 'scripts/flagship-design.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER, ASSEMBLY_WORKER_WINDOWS,
+    ...['scripts/surface-capabilities.json', 'scripts/design-craft.json', 'scripts/flagship-design.json', 'references/versioned-capabilities.md', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER,
       'examples/rp-language/native-gestures.rp1', 'examples/rp-language/carousel-slider-captcha.rp1'].filter(path => existsSync(join(ROOT, path)))];
   const packsRoot = join(ROOT, 'examples/studio/reference-packs');
   if (existsSync(packsRoot)) for (const name of readdirSync(packsRoot)) {
@@ -314,7 +313,7 @@ export function runtimeInfo(toolList) {
   const hostNative = nativeHostReadiness(9);
   const changedFiles = [...new Set([...Object.keys(loadedFiles), ...Object.keys(disk)])]
     .filter(path => loadedFiles[path] !== disk[path]);
-  const compilerKeys = ['scripts/rp_language.py', 'scripts/rp_dsl.py', 'scripts/proto.py', 'scripts/rp_workflow.py', 'scripts/mcp-tools.mjs', 'scripts/authoring-workflow.mjs', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER, ASSEMBLY_WORKER_WINDOWS];
+  const compilerKeys = ['scripts/rp_language.py', 'scripts/rp_dsl.py', 'scripts/proto.py', 'scripts/rp_workflow.py', 'scripts/mcp-tools.mjs', 'scripts/authoring-workflow.mjs', ASSEMBLY_BRIDGE, ASSEMBLY_WORKER];
   const compilerHashes = Object.fromEntries(compilerKeys.filter(k => disk[k] || loadedFiles[k]).map(k => [k, { loaded: loadedFiles[k] ?? null, disk: disk[k] ?? null }]));
   return { status: 'completed', name: 'zee-rp', version: packageVersion, root: ROOT, pid: process.pid, startedAt,
     capabilitiesMatrixPath: existsSync(join(ROOT, 'references', 'versioned-capabilities.md'))

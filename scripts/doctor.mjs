@@ -8,22 +8,10 @@ import { pythonCommand, spawnPythonSync } from './python.mjs';
 import { readBlankTemplate } from './blank-template.mjs';
 import { findChromeExecutable } from '../studio/cdp.mjs';
 import { nativeHostReadiness } from '../tools/native-assembly/bridge.mjs';
+import { appPathCandidates } from './version.mjs';
 
 function detectAxureHost() {
-  const candidates = [];
-  if (process.env.AXURE_APP_RP9) candidates.push(process.env.AXURE_APP_RP9);
-  if (process.platform === 'darwin') {
-    candidates.push('/Applications/Axure RP 9.app');
-    if (process.env.HOME) candidates.push(join(process.env.HOME, 'Applications', 'Axure RP 9.app'));
-  } else if (process.platform === 'win32') {
-    candidates.push('C:\\AxureRP9.exe', 'D:\\AxureRP9.exe');
-    if (process.env['ProgramFiles(x86)']) {
-      candidates.push(join(process.env['ProgramFiles(x86)'], 'Axure', 'Axure RP 9', 'AxureRP9.exe'));
-    }
-    if (process.env.ProgramFiles) {
-      candidates.push(join(process.env.ProgramFiles, 'Axure', 'Axure RP 9', 'AxureRP9.exe'));
-    }
-  }
+  const candidates = appPathCandidates(9);
   const found = candidates.find(p => p && existsSync(p)) || null;
   return {
     ok: Boolean(found),
