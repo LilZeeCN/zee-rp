@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, cpSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStudioServer } from '../studio/server.mjs';
@@ -188,7 +188,7 @@ test('P02: portable project bundle exports full closure, strips absolute paths, 
     mkdirSync(join(origProjectDir, 'assets'), { recursive: true });
     writeFileSync(join(origProjectDir, 'assets', 'cover-photo.png'), TINY_PNG);
     mkdirSync(join(origProjectDir, 'fonts'), { recursive: true });
-    cpSync(new URL('./fixtures/fonts/studio-test-sans.ttf', import.meta.url), join(origProjectDir, 'fonts', 'studio-test-sans.ttf'));
+    copyFileSync(new URL('./fixtures/fonts/studio-test-sans.ttf', import.meta.url), join(origProjectDir, 'fonts', 'studio-test-sans.ttf'));
 
     // Update image src to relative assets/cover-photo.png and add a design decision + version
     const rev1 = studio1.store.appliedRevision;
@@ -249,9 +249,9 @@ test('P02: portable project bundle exports full closure, strips absolute paths, 
     assert.equal(exportRes.compatibilityReport.summary.missingAssets, 0);
     const fontClosure = exportRes.compatibilityReport.dependencyClosure.fonts;
     assert.equal(fontClosure.used['Zee Studio Test Sans'].filePresentInProject, true);
-    // CoreText validates the font family on macOS. Other hosts report the
-    // unavailable shaper as a fallback while retaining the actual font bytes.
-    assert.deepEqual(fontClosure.missing.map(font => font.family), process.platform === 'darwin' ? [] : ['Zee Studio Test Sans']);
+    // CoreText (macOS) and DirectWrite (Windows) validate the font family.
+    // Other hosts report the unavailable shaper as a fallback while retaining the actual font bytes.
+    assert.deepEqual(fontClosure.missing.map(font => font.family), ['darwin', 'win32'].includes(process.platform) ? [] : ['Zee Studio Test Sans']);
     assert.equal(exportRes.compatibilityReport.summary.missingComponents, 0);
 
     // 3. Verify bundle integrity & zero absolute path leak
@@ -261,7 +261,15 @@ test('P02: portable project bundle exports full closure, strips absolute paths, 
 
     // Check tamper detection on a copy of the bundle
     const tamperedBundleDir = join(workRoot, 'tampered-bundle');
-    cpSync(bundleDir, tamperedBundleDir, { recursive: true });
+    const copyDir = (src, dst) => {
+      mkdirSync(dst, { recursive: true });
+      for (const entry of readdirSync(src, { withFileTypes: true })) {
+        const from = join(src, entry.name), to = join(dst, entry.name);
+        if (entry.isDirectory()) copyDir(from, to);
+        else if (entry.isFile()) copyFileSync(from, to);
+      }
+    };
+    copyDir(bundleDir, tamperedBundleDir);
     writeFileSync(join(tamperedBundleDir, 'assets', 'cover-photo.png'), Buffer.from('corrupted'));
     const tamperedVerify = verifyProjectBundle({ bundleDir: tamperedBundleDir });
     assert.equal(tamperedVerify.ok, false);

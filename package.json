@@ -608,6 +608,7 @@
     "studio/server.mjs",
     "studio/source-fingerprint.mjs",
     "studio/sync-native.mjs",
+    "studio/text-shaping.cs",
     "studio/text-shaping.mjs",
     "studio/text-shaping.swift",
     "studio/typography.mjs",

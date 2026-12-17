@@ -613,7 +613,7 @@ export function measureTextBoxExact(node, availableW = null, {
     fontStatus: fontDesc.status,
     isFontFallback: fontDesc.isFallback,
     fontFallbackReason: fontDesc.reason,
-    measurementMode: shapedMetrics ? 'coretext-shaped' : getShapingStatus().provider,
+    measurementMode: shapedMetrics ? (process.platform === 'win32' ? 'directwrite-shaped' : 'coretext-shaped') : getShapingStatus().provider,
     horizontalOverflowPx,
     verticalOverflowPx,
     clipped: horizontalOverflowPx > 0 || verticalOverflowPx > 0,

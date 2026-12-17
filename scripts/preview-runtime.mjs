@@ -2,7 +2,7 @@ import { checkFinalExport } from './preview-final-file.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
@@ -1163,13 +1163,23 @@ async function behaviorCachePath(workDir, input, engine, map, rp, rpHash, source
   } catch { return null; }
 }
 
+function copyDirectory(src, dst) {
+  mkdirSync(dst, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const from = join(src, entry.name);
+    const to = join(dst, entry.name);
+    if (entry.isDirectory()) copyDirectory(from, to);
+    else if (entry.isFile()) copyFileSync(from, to);
+  }
+}
+
 function storeOfficialHtmlCache(exported, target) {
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true });
   const staging = mkdtempSync(join(parent, '.stage-'));
   try {
     const staged = join(staging, 'html');
-    cpSync(exported, staged, { recursive: true });
+    copyDirectory(exported, staged);
     if (!existsSync(target)) {
       try { renameSync(staged, target); }
       catch (error) { if (!existsSync(target)) throw error; }
@@ -1382,7 +1392,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
       if (cachePath && existsSync(join(cachePath, 'start.html'))) {
         // Replay from a private copy so another run can evict cache entries safely.
         try {
-          cpSync(cachePath, exportedHtml, { recursive: true });
+          copyDirectory(cachePath, exportedHtml);
           touchCache(cachePath);
           exp = { status: 'completed', output: exportedHtml };
           cacheStats.officialHtmlHit = true;

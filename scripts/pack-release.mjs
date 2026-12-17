@@ -13,7 +13,7 @@ const EXTENSIONS = /\.(m?js|html|css|py|swift|md|json|rp1|svg|png|jpe?g|webp|gif
 
 // Copy the public source without pruning implementations, tests, or rewriting their contents.
 const SKIPPED_DIRS = ['node_modules', '__pycache__', '.venv', '.git', 'outputs', '.proto-axvg-cache'];
-const WORKER_SOURCES = new Set(['tools/native-assembly/Worker.cs']);
+const WORKER_SOURCES = new Set(['tools/native-assembly/Worker.cs', 'studio/text-shaping.cs']);
 // Test fixtures that ship even when the public-test selection is explicit.
 const PUBLIC_FIXTURES = ['rp-aggregate-cases.json', 'rp-aggregate-matrix.json', 'rp-aggregate-panel.json', 'rp-aggregate-startup.json',
   'rp-native-visual.json', 'rp1-master-adaptive.json', 'round3-runtime-rows.json', 'round3-master-slot.json'];

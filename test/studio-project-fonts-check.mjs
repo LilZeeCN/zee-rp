@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,11 +13,11 @@ import { launchChrome } from '../studio/cdp.mjs';
 const family = 'Zee Studio Test Sans';
 const text = 'WWW iii MMMMM 0123';
 
-test('project font catalog drives browser pixels, measurement, edits, preview and portable reopen without a system font', { timeout: 45000, skip: process.platform !== 'darwin' ? '工程字体度量依赖 CoreText；本切片仅在 macOS 验证' : false }, async () => {
+test('project font catalog drives browser pixels, measurement, edits, preview and portable reopen without a system font', { timeout: 45000, skip: !['darwin', 'win32'].includes(process.platform) ? '工程字体度量依赖 CoreText / DirectWrite；本切片仅在 macOS / Windows 验证' : false }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'studio-project-font-'));
   const original = join(dir, 'original'), migrated = join(dir, 'migrated'), bundleDir = join(dir, 'bundle');
   mkdirSync(join(original, 'fonts', 'deep'), { recursive: true });
-  cpSync(new URL('./fixtures/fonts/studio-test-sans.ttf', import.meta.url), join(original, 'fonts', 'deep', 'arbitrary-file-name.ttf'));
+  copyFileSync(new URL('./fixtures/fonts/studio-test-sans.ttf', import.meta.url), join(original, 'fonts', 'deep', 'arbitrary-file-name.ttf'));
   const sourcePath = join(dir, 'source.json');
   writeFileSync(sourcePath, JSON.stringify({ fonts: { defaultFamily: family, catalog: [{ family, source: 'project', path: 'fonts/deep/arbitrary-file-name.ttf' }] }, pages: [{ id: 'home', root: { id: 'root', type: 'box', w: 600, h: 400, children: [{ id: 'title', type: 'label', text, fontFamily: family, fontSize: 20, w: 'hug', h: 'hug' }, { id: 'change', type: 'button', text: 'Change', y: 100, w: 120, h: 44, onClick: [{ type: 'set-text', target: 'title', text: text + ' A' }, { type: 'set-text', target: 'wrap', text: 'AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA' }] }, { id: 'flow', type: 'box', layout: 'column', y: 160, w: 200, h: 'hug', children: [{ id: 'wrap', type: 'paragraph', text: 'A', fontFamily: family, fontSize: 20, lineHeight: 28, w: 100, h: 'hug' }, { id: 'following', type: 'label', text: 'Next', w: 100, h: 28 }] }] } }] }));
   let studio;
@@ -32,7 +32,7 @@ test('project font catalog drives browser pixels, measurement, edits, preview an
     // Original font has explicit advances, unlike any system fallback.
     const expectedWidth = [...text].reduce((sum, c) => sum + (c === ' ' ? 300 : ['W','M'].includes(c) ? 750 : ['i','l'].includes(c) ? 280 : 550), 0) / 1000 * 20;
     assert(Math.abs(actual.width - expectedWidth) < 0.1, JSON.stringify({ actual, expectedWidth }));
-    if (process.platform === 'darwin') {
+    if (['darwin', 'win32'].includes(process.platform)) {
       const measured = measureLineWidthExact(text, { fontFamily: family, fontSize: 20, projectDir: studio.projectDir, fontCatalog: studio.store.doc.fonts.catalog });
       assert(Math.abs(measured - actual.width) < 0.2, JSON.stringify({ measured, actual }));
     }

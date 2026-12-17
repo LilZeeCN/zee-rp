@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync, readdirSync, lstatSync, copyFileSync, openSync, closeSync, constants } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync, readdirSync, lstatSync, copyFileSync, openSync, closeSync, constants } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, sha256, assertNotProtected } from './document.mjs';
@@ -96,7 +97,66 @@ export function parseWindowsProcessRows(stdout,state,workerPath=worker){
   return {members,verified};
 }
 
+const WIN_PROC_SOURCE=`using System;
+using System.Management;
+using System.Text;
+
+internal static class ProcList
+{
+    public static int Main()
+    {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT ProcessId, ParentProcessId, CommandLine FROM Win32_Process"))
+        using (ManagementObjectCollection results = searcher.Get())
+        {
+            foreach (ManagementBaseObject obj in results)
+            {
+                using (obj)
+                {
+                    object pid = obj["ProcessId"];
+                    object ppid = obj["ParentProcessId"];
+                    object cmd = obj["CommandLine"];
+                    string line = cmd == null ? string.Empty : cmd.ToString().Replace("\\r", " ").Replace("\\n", " ");
+                    Console.WriteLine(string.Format("{0}\\t{1}\\t{2}", pid, ppid, line));
+                }
+            }
+        }
+        return 0;
+    }
+}
+`;
+let windowsProcHelper;
+
+export function ensureWindowsProcHelper(){
+  if(process.platform!=='win32')return null;
+  if(windowsProcHelper!==undefined)return windowsProcHelper||null;
+  const winDir=process.env.windir||process.env.SystemRoot||'C:\\Windows';
+  const fxDir=join(winDir,'Microsoft.NET','Framework','v4.0.30319');
+  const csc=join(fxDir,'csc.exe'),mgmt=join(fxDir,'System.Management.dll');
+  if(!existsSync(csc)||!existsSync(mgmt)){windowsProcHelper=false;return null;}
+  const dir=join(tmpdir(),'zee-rp-win-proc');
+  const key=createHash('sha256').update(WIN_PROC_SOURCE+'|'+csc).digest('hex').slice(0,16);
+  const exe=join(dir,`ProcList-${key}.exe`);
+  if(existsSync(exe)){windowsProcHelper=exe;return exe;}
+  mkdirSync(dir,{recursive:true});
+  const stage=mkdtempSync(join(dir,'.stage-'));
+  try{
+    const cs=join(stage,'ProcList.cs'),stagedExe=join(stage,'ProcList.exe');
+    writeFileSync(cs,WIN_PROC_SOURCE,'utf8');
+    const compiled=spawnSync(csc,['/nologo','/codepage:65001',`/out:${stagedExe}`,'/r:System.dll',`/r:${mgmt}`,cs],{encoding:'utf8',timeout:30000,windowsHide:true});
+    if(compiled.error||compiled.status!==0){windowsProcHelper=false;return null;}
+    try{renameSync(stagedExe,exe);}catch{if(!existsSync(exe)){windowsProcHelper=false;return null;}}
+    windowsProcHelper=exe;
+    return exe;
+  }finally{rmSync(stage,{recursive:true,force:true});}
+}
+
 export function queryWindowsProcesses(){
+  const helper=ensureWindowsProcHelper();
+  if(helper){
+    const fast=spawnSync(helper,[],{encoding:'utf8',timeout:5000,maxBuffer:8*1024*1024,windowsHide:true});
+    if(!fast.error&&fast.status===0)return fast.stdout;
+  }
   const script='[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(($_.CommandLine -replace \'[\\r\\n]+\', \' \'))" }';
   const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],{encoding:'utf8',timeout:5000,maxBuffer:8*1024*1024,windowsHide:true});
   if(result.error||result.status!==0)fail('E_OPERATION_PROCESS_QUERY','不能核实进程是否已停止；保留当前状态');
@@ -188,6 +248,7 @@ export class StudioOperations{
     return withOperationLock(this.root,async()=>{
       if(existsSync(key)){const prior=read(key);if(prior.requestHash!==requestHash)fail('E_OPERATION_KEY_REUSED','同一requestKey已经对应不同参数；未重做');return {...await this.get({id:prior.id}),replayed:true};}
       if(input.baseRevision!==doc.revision)fail('E_OPERATION_STALE','画布版本已变化，请确认后启动；未创建任务');
+      ensureWindowsProcHelper();
       const resources=collectResources(doc,this.projectDir,input,kind);
       const id='op_'+randomUUID(),directory=this.directory(id);mkdirSync(directory);mkdirSync(join(directory,'tmp'));
       const binding={documentId:doc.documentId,revision:doc.revision,contentHash:doc.contentHash};

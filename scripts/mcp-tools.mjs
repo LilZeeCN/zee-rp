@@ -7,7 +7,7 @@ import { validateInput } from '../studio/schema-validation.mjs';
 export { validateInput } from '../studio/schema-validation.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1631,6 +1631,16 @@ function behaviorFingerprint(spec, plan, compiled) {
   return createHash('sha256').update(JSON.stringify([source, geometry])).digest('hex');
 }
 
+function copyDirStrict(src, dst) {
+  mkdirSync(dst, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const from = join(src, entry.name);
+    const to = join(dst, entry.name);
+    if (entry.isDirectory()) copyDirStrict(from, to);
+    else if (entry.isFile()) copyFileSync(from, to, constants.COPYFILE_EXCL);
+  }
+}
+
 function publishBuildDirectory(stage, target, { consumeStage = false } = {}) {
   assertNotProtected(target);
   assertWritable(target);
@@ -1638,7 +1648,7 @@ function publishBuildDirectory(stage, target, { consumeStage = false } = {}) {
   const previous = join(dirname(target), '.zee-publish-' + randomUUID());
   let retired = false;
   try {
-    if (!consumeStage) cpSync(stage, next, { recursive: true, errorOnExist: true });
+    if (!consumeStage) copyDirStrict(stage, next);
     const rewrite = dir => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);

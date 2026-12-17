@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { assertWritable, resolveWorkDir } from '../scripts/engine.mjs';
 import { acquireOutputLock } from '../scripts/file-lock.mjs';
@@ -149,10 +149,22 @@ export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
     data(exp.reportPath,mapValue(exp.report));
     const projectionReport=join(artifact+'.source','design-projection.json');
     data(projectionReport,{...projected.report,native:checked});
+    const copyDirStrict=(src,dst)=>{
+      mkdirSync(dst,{recursive:true});
+      for(const entry of readdirSync(src,{withFileTypes:true})){
+        const from=join(src,entry.name),to=join(dst,entry.name);
+        if(entry.isDirectory())copyDirStrict(from,to);
+        else if(entry.isFile())copyFileSync(from,to,constants.COPYFILE_EXCL);
+      }
+    };
     const publishDir=(src,dst)=>{
       mkdirSync(dst);
       created.push(dst);
-      for(const p of readdirSync(src))cpSync(join(src,p),join(dst,p),{recursive:true,force:false,errorOnExist:true});
+      for(const entry of readdirSync(src,{withFileTypes:true})){
+        const from=join(src,entry.name),to=join(dst,entry.name);
+        if(entry.isDirectory())copyDirStrict(from,to);
+        else if(entry.isFile())copyFileSync(from,to,constants.COPYFILE_EXCL);
+      }
     };
     const publishFile=(src,dst)=>{
       copyFileSync(src,dst,constants.COPYFILE_EXCL);

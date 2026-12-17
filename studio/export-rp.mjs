@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { copyDesignProvenance } from '../scripts/html-native-design.mjs';
 import { spawn } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1747,7 +1747,16 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     const studioSourcePath=join(sourceDir,'studio-document.json');
     assertNotProtected(sourcePath);
     mkdirSync(sourceDir, { recursive: true });
-    cpSync(workAssetsDir, join(sourceDir, 'assets'), { recursive: true });
+    const copyDirectory = (source, target) => {
+      mkdirSync(target, { recursive: true });
+      for (const entry of readdirSync(source, { withFileTypes: true })) {
+        const from = join(source, entry.name);
+        const to = join(target, entry.name);
+        if (entry.isDirectory()) copyDirectory(from, to);
+        else if (entry.isFile()) copyFileSync(from, to);
+      }
+    };
+    copyDirectory(workAssetsDir, join(sourceDir, 'assets'));
     copyFileSync(specPath, sourcePath);
     if(lineage?.draftSha256&&projectDir)copyDesignProvenance(projectDir,sourceDir,lineage.draftSha256);
     const studioSourceBytes=JSON.stringify(snapshotDoc,null,2)+'\n';

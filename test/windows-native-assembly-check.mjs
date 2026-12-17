@@ -113,16 +113,19 @@ function parseAssemblyRows(stdout) {
   });
 }
 
-test('Single unified C# 5 Worker.cs is shipped and Worker.Win.cs is removed', () => {
+test('Single unified C# 5 Worker.cs and text-shaping.cs are shipped and Worker.Win.cs is removed', () => {
   const unifiedPath = 'tools/native-assembly/Worker.cs';
+  const shaperPath = 'studio/text-shaping.cs';
   const removedPath = 'tools/native-assembly/Worker.Win.cs';
   assert.equal(releaseCandidate(unifiedPath), true);
+  assert.equal(releaseCandidate(shaperPath), true);
   assert.equal(releaseCandidate(removedPath), false);
   assert.equal(releaseCandidate('tools/native-assembly/Other.cs'), false);
   assert.equal(existsSync(new URL('../tools/native-assembly/Worker.Win.cs', import.meta.url)), false);
 
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.ok(pkg.files.includes(unifiedPath));
+  assert.ok(pkg.files.includes(shaperPath));
   assert.equal(pkg.files.includes(removedPath), false);
 
   const source = readFileSync(new URL('../tools/native-assembly/Worker.cs', import.meta.url), 'utf8');
@@ -149,7 +152,8 @@ test('Worker.cs #if WIN32 compiles cleanly under Roslyn -langversion:5', t => {
   const runtimeDir = join(runtime[2], runtime[1]);
   const refs = [
     'System.Private.CoreLib.dll', 'System.Runtime.dll', 'System.Console.dll', 'System.Linq.dll',
-    'System.Collections.dll', 'System.IO.FileSystem.dll', 'System.Runtime.Extensions.dll', 'netstandard.dll',
+    'System.Collections.dll', 'System.IO.FileSystem.dll', 'System.Runtime.Extensions.dll',
+    'System.Private.Uri.dll', 'netstandard.dll',
   ].map(name => join(runtimeDir, name)).filter(existsSync);
 
   const stage = mkdtempSync(join(tmpdir(), 'zee-win-cs5-gate-'));
@@ -163,6 +167,56 @@ test('Worker.cs #if WIN32 compiles cleanly under Roslyn -langversion:5', t => {
       '-target:exe', ...refs.map(ref => `-r:${ref}`), `-out:${outExe}`, workerPath, stubs,
     ], { encoding: 'utf8' });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+
+    const shaperStubs = join(stage, 'ShaperStubs.cs');
+    writeFileSync(shaperStubs, `
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+namespace System.Web.Script.Serialization {
+  public class JavaScriptSerializer {
+    public T Deserialize<T>(string s) { return default(T); }
+    public string Serialize(object o) { return "{}"; }
+  }
+}
+namespace System.Windows {
+  public enum FlowDirection { LeftToRight }
+  public struct FontWeight { public static FontWeight FromOpenTypeWeight(int w) { return default(FontWeight); } }
+  public struct FontStyle {}
+  public static class FontStyles { public static FontStyle Normal { get { return default(FontStyle); } } public static FontStyle Italic { get { return default(FontStyle); } } }
+  public struct FontStretch {}
+  public static class FontStretches { public static FontStretch Normal { get { return default(FontStretch); } } }
+  namespace Markup { public class XmlLanguage { public static XmlLanguage GetLanguage(string tag) { return new XmlLanguage(); } } }
+  namespace Media {
+    public static class Brushes { public static object Black { get { return null; } } }
+    public enum TextFormattingMode { Ideal }
+    public class FontFamily { public FontFamily(string s) {} public FontFamily(Uri u, string s) {} }
+    public class GlyphTypeface {
+      public GlyphTypeface(Uri u) {}
+      public IDictionary<System.Windows.Markup.XmlLanguage, string> FamilyNames { get { return null; } }
+      public double Baseline { get { return 0.8; } }
+      public double Height { get { return 1.0; } }
+    }
+    public class Typeface {
+      public Typeface(FontFamily f, System.Windows.FontStyle s, System.Windows.FontWeight w, System.Windows.FontStretch st) {}
+      public bool TryGetGlyphTypeface(out GlyphTypeface gt) { gt = null; return false; }
+    }
+    public class FormattedText {
+      public FormattedText(string t, CultureInfo c, System.Windows.FlowDirection f, Typeface tf, double em, object b, object ns, TextFormattingMode m) {}
+      public double WidthIncludingTrailingWhitespace { get { return 0; } }
+      public double Baseline { get { return 0; } }
+      public double Height { get { return 0; } }
+    }
+  }
+}
+`, 'utf8');
+    const shaperOut = join(stage, 'TextShaperGate.exe');
+    const shaperPath = fileURLToPath(new URL('../studio/text-shaping.cs', import.meta.url));
+    const shaperRes = spawnSync(dotnet, [
+      csc, '-nologo', '-noconfig', '-nostdlib', '-langversion:5',
+      '-target:exe', ...refs.map(ref => `-r:${ref}`), `-out:${shaperOut}`, shaperPath, shaperStubs,
+    ], { encoding: 'utf8' });
+    assert.equal(shaperRes.status, 0, `${shaperRes.stdout}\n${shaperRes.stderr}`);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
