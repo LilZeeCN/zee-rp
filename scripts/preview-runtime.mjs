@@ -1189,13 +1189,16 @@ function defaultProofDirectory(owner, workDir) {
   }
 }
 
-// Axure's official HTML keeps a hint active until a trusted keydown starts an
-// edit and input arrives before keyup. Keep the key pending across insertText
-// so only the requested value reaches Axure (no synthetic placeholder chars).
-// Clearing uses a real Backspace so Axure's own input state is updated too.
-export async function fillOfficialAxureText(page, inputId, value) {
+// One browser-level edit transaction for every native text control. Axure's
+// official HTML treats a grey hint as the real input value and commits
+// OnTextChange on keyup, so DOM writes or untrusted synthetic input events are
+// not equivalent to editing. Keep a non-printable key pending across
+// Input.insertText; clearing uses a real Backspace on the selected text.
+// The browser emits the trusted input/keyup/change events for both official
+// and studio-html previews. Only blur is needed to commit the edit.
+export async function fillNativeTextControl(page, inputId, value) {
   const text = String(value ?? '');
-  const selectInput = () => page.evaluate(`(() => {
+  const selectInput = await page.evaluate(`(() => {
     const wins = [window];
     for (let k = 0; k < wins.length && k < 20; k++) {
       const w = wins[k];
@@ -1211,20 +1214,36 @@ export async function fillOfficialAxureText(page, inputId, value) {
     }
     return false;
   })()`);
-  if (!(await selectInput())) throw Object.assign(new Error(`无法聚焦输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
+  if (!selectInput) throw Object.assign(new Error(`无法聚焦输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
   if (!text) {
     const backspace = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 };
     await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'rawKeyDown' });
     await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'keyUp' });
-    return;
+  } else {
+    const pending = { key: 'Unidentified' };
+    await page.send('Input.dispatchKeyEvent', { ...pending, type: 'keyDown' });
+    try {
+      await page.send('Input.insertText', { text });
+    } finally {
+      await page.send('Input.dispatchKeyEvent', { ...pending, type: 'keyUp' });
+    }
   }
-  const pending = { key: 'Unidentified' };
-  await page.send('Input.dispatchKeyEvent', { ...pending, type: 'keyDown' });
-  try {
-    await page.send('Input.insertText', { text });
-  } finally {
-    await page.send('Input.dispatchKeyEvent', { ...pending, type: 'keyUp' });
-  }
+  const blurred = await page.evaluate(`(() => {
+    const wins = [window];
+    for (let k = 0; k < wins.length && k < 20; k++) {
+      const w = wins[k];
+      try {
+        const el = w.document.getElementById(${JSON.stringify(inputId)});
+        if (el) {
+          el.blur();
+          return true;
+        }
+        for (let n = 0; n < w.frames.length; n++) { try { if (w.frames[n].document) wins.push(w.frames[n]); } catch {} }
+      } catch {}
+    }
+    return false;
+  })()`);
+  if (!blurred) throw Object.assign(new Error(`无法结束输入框 "${inputId}" 的编辑。`), { code: 'E_PREVIEW_INPUT' });
 }
 
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
@@ -1781,10 +1800,6 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
                     el.click();
                     return { mode: 'check', ok: true };
                   }
-                  if (${activeEngine === 'official'}) return { mode: 'text', ok: true, nativeHint: true };
-                  el.value = '';
-                  el.dispatchEvent(new Event('input', { bubbles: true }));
-                  if (typeof el.select === 'function') el.select();
                   return { mode: 'text', ok: true };
                 }
                 for (let n = 0; n < w.frames.length; n++) { try { if (w.frames[n].document) wins.push(w.frames[n]); } catch {} }
@@ -1793,30 +1808,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
             return { ok: false };
           })()`);
           if (!fillResult?.ok) throw Object.assign(new Error(`无法聚焦输入框 "${step.target}"。`), { code: 'E_PREVIEW_INPUT', stepIndex: i });
-          if (fillResult.mode === 'text') {
-            if (fillResult.nativeHint) await fillOfficialAxureText(page, widget.inputId, step.value ?? '');
-            else await page.send('Input.insertText', { text: String(step.value ?? '') });
-            // The official path already produced trusted input/keyup events;
-            // only the legacy DOM-set path still needs synthetic equivalents.
-            const syntheticEdits = fillResult.nativeHint ? '' : "el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true, key: 'Unidentified' }));";
-            await page.evaluate(`(() => {
-              const wins = [window];
-              for (let k = 0; k < wins.length && k < 20; k++) {
-                const w = wins[k];
-                try {
-                  const el = w.document.getElementById(${JSON.stringify(widget.inputId)});
-                  if (el) {
-                    ${syntheticEdits}
-                    el.dispatchEvent(new Event('change', { bubbles: true }));
-                    el.blur();
-                    return true;
-                  }
-                  for (let n = 0; n < w.frames.length; n++) { try { if (w.frames[n].document) wins.push(w.frames[n]); } catch {} }
-                } catch {}
-              }
-              return false;
-            })()`);
-          }
+          if (fillResult.mode === 'text') await fillNativeTextControl(page, widget.inputId, step.value ?? '');
           if (!input.fast) await new Promise(r => setTimeout(r, 60));
         } else if (step.action === 'drag') {
           const dx = Number(step.dx ?? 0);

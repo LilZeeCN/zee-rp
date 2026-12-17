@@ -8,7 +8,7 @@ import { generatePrototype, sessionTools } from '../scripts/mcp-tools.mjs';
 import { nativeCheck } from '../scripts/native-check.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 import { findChromeExecutable, launchChrome } from '../studio/cdp.mjs';
-import { fillOfficialAxureText } from '../scripts/preview-runtime.mjs';
+import { fillNativeTextControl } from '../scripts/preview-runtime.mjs';
 
 const HAS_RP9_APP = existsSync('/Applications/Axure RP 9.app');
 
@@ -376,56 +376,83 @@ test('repeater actions follow visual rows and refresh visible and dataset aggreg
   }
 });
 
-test('official HTML 文本填充用真实按键提交目标值，保留 Unicode 并支持清空 Axure 提示值', { timeout: 90_000 }, async t => {
+test('原生文本输入事务只用可信浏览器事件，提交目标值、Unicode、清空与首次空值', { timeout: 90_000 }, async t => {
   try { findChromeExecutable(); } catch { return t.skip('未检测到 Chrome/Chromium'); }
+  // Constructed browser model of the official RP9 hint lifecycle observed on this tree:
+  // keydown retires an active hint, input changes the DOM, keyup commits OnTextChange,
+  // and an empty value reactivates the grey hint (including on blur).
   const html = `<!doctype html><meta charset="utf-8">
     <input id="hinted" value="name@example.com" style="color:rgb(153,153,153)">
     <script>
       const input = document.getElementById('hinted');
+      const HINT = 'name@example.com';
       let hinted = true;
-      let editing = false;
       window.__hintState = '';
-      window.__edits = [];
+      window.__commits = [];
+      window.__untrusted = [];
       input.addEventListener('keydown', () => {
         if (!hinted) return;
-        editing = true;
         input.value = '';
+        hinted = false;
         input.style.color = 'rgb(17,17,17)';
+        window.__hintState = '';
       });
       input.addEventListener('keyup', () => {
-        if (hinted && editing) {
-          editing = false;
-          input.value = 'name@example.com';
-          input.style.color = 'rgb(153,153,153)';
-        }
+        window.__hintState = hinted ? '' : input.value;
+        window.__commits.push(window.__hintState);
       });
       input.addEventListener('input', () => {
         // Like Axure: DOM-only edits while the hint is active never enter state.
-        if (hinted && !editing) return;
-        if (hinted) {
+        if (hinted) return;
+        if (!input.value) {
+          hinted = true;
+          input.value = HINT;
+          input.style.color = 'rgb(153,153,153)';
+        } else {
           hinted = false;
-          editing = false;
           input.style.color = 'rgb(17,17,17)';
         }
-        window.__hintState = input.value;
-        window.__edits.push(input.value);
       });
+      input.addEventListener('blur', () => {
+        if (!hinted && input.value === '') {
+          hinted = true;
+          input.value = HINT;
+          input.style.color = 'rgb(153,153,153)';
+        }
+      });
+      for (const type of ['keydown', 'keyup', 'beforeinput', 'input', 'change', 'focus', 'blur']) {
+        input.addEventListener(type, event => {
+          if (!event.isTrusted) window.__untrusted.push(type);
+        });
+      }
     </script>`;
   const browser = await launchChrome({ headless: true, width: 640, height: 360, dpr: 1 });
   try {
-    const page = await browser.openPage('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-    const read = () => page.evaluate(`(() => {
-      const el = document.getElementById('hinted');
-      return { value: el.value, color: el.style.color, state: window.__hintState };
-    })()`);
-    assert.deepEqual(await read(), { value: 'name@example.com', color: 'rgb(153, 153, 153)', state: '' });
-    await fillOfficialAxureText(page, 'hinted', 'alice@example.com');
-    assert.deepEqual(await read(), { value: 'alice@example.com', color: 'rgb(17, 17, 17)', state: 'alice@example.com' });
-    await fillOfficialAxureText(page, 'hinted', '张伟@例子.测试');
-    assert.deepEqual(await read(), { value: '张伟@例子.测试', color: 'rgb(17, 17, 17)', state: '张伟@例子.测试' });
-    await fillOfficialAxureText(page, 'hinted', '');
-    assert.deepEqual(await page.evaluate("window.__edits"), ['alice@example.com', '张伟@例子.测试', '']);
-    assert.deepEqual(await read(), { value: '', color: 'rgb(17, 17, 17)', state: '' });
+    const openFixture = async () => {
+      const page = await browser.openPage('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+      const read = () => page.evaluate(`(() => {
+        const el = document.getElementById('hinted');
+        return { value: el.value, color: el.style.color, state: window.__hintState,
+          commits: window.__commits, untrusted: window.__untrusted };
+      })()`);
+      return { page, read };
+    };
+    const first = await openFixture();
+    assert.deepEqual(await first.read(), { value: 'name@example.com', color: 'rgb(153, 153, 153)', state: '', commits: [], untrusted: [] });
+    await fillNativeTextControl(first.page, 'hinted', 'alice@example.com');
+    assert.deepEqual(await first.read(), { value: 'alice@example.com', color: 'rgb(17, 17, 17)', state: 'alice@example.com', commits: ['alice@example.com'], untrusted: [] });
+    await fillNativeTextControl(first.page, 'hinted', '张伟@例子.测试');
+    assert.deepEqual(await first.read(), { value: '张伟@例子.测试', color: 'rgb(17, 17, 17)', state: '张伟@例子.测试', commits: ['alice@example.com', '张伟@例子.测试'], untrusted: [] });
+    await fillNativeTextControl(first.page, 'hinted', 'abc');
+    await fillNativeTextControl(first.page, 'hinted', '');
+    assert.deepEqual(await first.read(), { value: 'name@example.com', color: 'rgb(153, 153, 153)', state: '', commits: ['alice@example.com', '张伟@例子.测试', 'abc', ''], untrusted: [] });
+
+    // Clearing a pristine hint must still commit the empty value and restore the placeholder.
+    const pristine = await openFixture();
+    await fillNativeTextControl(pristine.page, 'hinted', '');
+    assert.deepEqual(await pristine.read(), { value: 'name@example.com', color: 'rgb(153, 153, 153)', state: '', commits: [''], untrusted: [] });
+    await fillNativeTextControl(pristine.page, 'hinted', '张伟@例子.测试');
+    assert.deepEqual(await pristine.read(), { value: '张伟@例子.测试', color: 'rgb(17, 17, 17)', state: '张伟@例子.测试', commits: ['', '张伟@例子.测试'], untrusted: [] });
   } finally {
     await browser.close();
   }
