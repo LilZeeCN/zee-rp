@@ -689,7 +689,7 @@
     "test/version-check.mjs": "50499c44d740c3438d80781bf1667555b6afd5f771ab1b65a40f04bf69b7814d",
     "test/visual-polish-check.py": "da1ca3962fcd2a78bfba906e5afa334ff05c1cc294d745e3c277e520df6e1448",
     "test/visual-relations-mcp-check.mjs": "002941f37fdd6b289744d50fdc1730d3f216ec6319393d0698df1cd642b5b654",
-    "test/windows-native-assembly-check.mjs": "178e44850ef7be1939cf37fa102d8d11b21cb6e9e13eea66e7c5528fdcd15c89",
+    "test/windows-native-assembly-check.mjs": "dff3e79c57dc4c877e776b34d953e19174fd6f23cafc2eaf3e07be1f4db52405",
     "test/writer-semantics-check.mjs": "2f3f75716e2ae2045187b56e2cab0cf3c627ea2df934ec8b2d9f33ee87cbca28",
     "tools/axclick.swift": "e2d7d78c830a7b251e65272173a4f8be589cd9dab3068a4c038f27781caf77ac",
     "tools/axnudge.swift": "05e262e4743af1f8443ec22ed453e16d1aebe4274cf5c59462e9a589b653f7f6",

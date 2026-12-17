@@ -25,8 +25,13 @@ namespace Axure.Constants { public enum IxEventType { OnClick = 0 } }
 namespace Axure.IO { public enum AccessMode { Read } }
 namespace Axure.Platform {
   public enum Browser { Default }
+  public sealed class FakeApplicationFiles {
+    public string StartupPath { get; internal set; }
+    public void Initialize() {}
+  }
   public static class AxPlatform {
-    public static object ApplicationFiles { get { return null; } }
+    private static readonly FakeApplicationFiles Files = new FakeApplicationFiles();
+    public static object ApplicationFiles { get { return Files; } }
     public static void RegisterPlatformInformation(object info) {}
     public static void RegisterPlatformServiceProvider(object provider) {}
   }
