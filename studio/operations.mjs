@@ -15,9 +15,20 @@ const safeId = id => typeof id==='string' && /^op_[0-9a-f-]{36}$/.test(id);
 
 export { OPERATION_PROPERTIES } from './operation-contract.mjs';
 
+const retryWait=new Int32Array(new SharedArrayBuffer(4));
+
 export function writeOperationFile(path,value){
   mkdirSync(dirname(path),{recursive:true});const tmp=`${path}.tmp-${randomUUID()}`;
-  try{writeFileSync(tmp,JSON.stringify(value,null,2));renameSync(tmp,path);}finally{rmSync(tmp,{force:true});}
+  try{
+    writeFileSync(tmp,JSON.stringify(value,null,2));
+    for(let attempt=0;;attempt++){
+      try{renameSync(tmp,path);break;}
+      catch(error){
+        if(process.platform!=='win32'||!['EPERM','EBUSY','EACCES'].includes(error.code)||attempt>=5)throw error;
+        Atomics.wait(retryWait,0,0,15*(attempt+1));
+      }
+    }
+  }finally{rmSync(tmp,{force:true});}
 }
 
 export async function withOperationLock(directory,run){
@@ -27,7 +38,7 @@ export async function withOperationLock(directory,run){
     catch(error){
       if(error.code!=='EEXIST')throw error;
       let owner;try{owner=read(join(lock,'owner.json'));}catch{}
-      let alive=false;if(owner?.pid){try{process.kill(owner.pid,0);alive=true;}catch{}}
+      let alive=false;if(owner?.pid){try{process.kill(owner.pid,0);alive=true;}catch(err){if(err.code==='EPERM')alive=true;}}
       let age;try{age=Date.now()-lstatSync(lock).mtimeMs;}catch(error){if(error.code==='ENOENT')continue;throw error;}
       if(!alive&&(owner||age>2000)){rmSync(lock,{recursive:true,force:true});continue;}
       if(Date.now()>=deadline)fail('E_OPERATION_BUSY','操作状态正在提交，请按原身份重新核对；未重做任务');
@@ -37,8 +48,64 @@ export async function withOperationLock(directory,run){
   try{return await run();}finally{rmSync(lock,{recursive:true,force:true});}
 }
 
+export function parseWindowsProcessRows(stdout,state,workerPath=worker){
+  if(!state.pid)return {members:[],verified:false};
+  const rows=[];
+  for(const line of String(stdout||'').split(/\r?\n/)){
+    if(!line)continue;
+    const t1=line.indexOf('\t');
+    if(t1<=0)continue;
+    const t2=line.indexOf('\t',t1+1);
+    if(t2<=t1)continue;
+    const pid=Number(line.slice(0,t1).trim());
+    const ppid=Number(line.slice(t1+1,t2).trim());
+    const command=line.slice(t2+1);
+    if(!Number.isInteger(pid)||pid<=0)continue;
+    rows.push({pid,ppid:Number.isInteger(ppid)?ppid:0,command});
+  }
+  const byPid=new Map(),children=new Map();
+  for(const row of rows){
+    byPid.set(row.pid,row);
+    if(!children.has(row.ppid))children.set(row.ppid,[]);
+    children.get(row.ppid).push(row);
+  }
+  const dirLower=String(state.directory||'').toLowerCase();
+  const workerLower=String(workerPath||'').toLowerCase();
+  const idLower=String(state.id||'').toLowerCase();
+  const selected=new Map();
+  const queue=[];
+  if(byPid.has(state.pid)){const root=byPid.get(state.pid);selected.set(root.pid,root);queue.push(root.pid);}
+  for(const directChild of children.get(state.pid)||[]){if(!selected.has(directChild.pid)){selected.set(directChild.pid,directChild);queue.push(directChild.pid);}}
+  while(queue.length){
+    const current=queue.shift();
+    for(const child of children.get(current)||[]){
+      if(!selected.has(child.pid)){selected.set(child.pid,child);queue.push(child.pid);}
+    }
+  }
+  if(dirLower){
+    for(const row of rows){
+      if(!selected.has(row.pid)&&row.command.toLowerCase().includes(dirLower))selected.set(row.pid,row);
+    }
+  }
+  const members=[...selected.values()];
+  const leader=members.find(p=>p.pid===state.pid);
+  const leaderCmd=leader?leader.command.toLowerCase():'';
+  const verified=leader
+    ? Boolean(workerLower&&dirLower&&idLower&&leaderCmd.includes(workerLower)&&leaderCmd.includes(dirLower)&&leaderCmd.includes(idLower))
+    : members.length>0&&Boolean(dirLower)&&members.every(p=>p.command.toLowerCase().includes(dirLower));
+  return {members,verified};
+}
+
+export function queryWindowsProcesses(){
+  const script='Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(($_.CommandLine -replace \'[\\r\\n]+\', \' \'))" }';
+  const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],{encoding:'utf8',timeout:5000,maxBuffer:8*1024*1024,windowsHide:true});
+  if(result.error||result.status!==0)fail('E_OPERATION_PROCESS_QUERY','不能核实进程是否已停止；保留当前状态');
+  return result.stdout;
+}
+
 function processGroup(state){
   if(!state.pid)return {members:[],verified:false};
+  if(process.platform==='win32')return parseWindowsProcessRows(queryWindowsProcesses(),state);
   const result=spawnSync('ps',['-ww','-axo','pid=,pgid=,stat=,command='],{encoding:'utf8',timeout:1000,maxBuffer:4*1024*1024});
   if(result.status!==0)fail('E_OPERATION_PROCESS_QUERY','不能核实进程是否已停止；保留当前状态');
   const members=result.stdout.split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)).filter(Boolean).map(m=>({pid:Number(m[1]),group:Number(m[2]),stat:m[3],command:m[4]})).filter(p=>p.group===state.pid&&!p.stat.startsWith('Z'));
@@ -52,7 +119,19 @@ function processGroup(state){
 function signalOwned(state,signal){
   const group=processGroup(state);
   if(group.members.length&&!group.verified)fail('E_OPERATION_OWNER','进程身份与本操作不符，未发送终止信号');
-  if(group.members.length){try{process.kill(-state.pid,signal);}catch(error){if(error.code!=='ESRCH')throw error;}}
+  if(group.members.length){
+    if(process.platform==='win32'){
+      const targets=group.members.some(p=>p.pid===state.pid)
+        ?[state.pid,...group.members.filter(p=>p.pid!==state.pid).map(p=>p.pid)]
+        :group.members.map(p=>p.pid);
+      for(const pid of targets){
+        const res=spawnSync('taskkill.exe',['/PID',String(pid),'/T','/F'],{encoding:'utf8',timeout:5000,windowsHide:true});
+        if(res.error)throw res.error;
+      }
+    }else{
+      try{process.kill(-state.pid,signal);}catch(error){if(error.code!=='ESRCH')throw error;}
+    }
+  }
   return group;
 }
 
@@ -93,7 +172,6 @@ export class StudioOperations{
     const directory=this.directory(id);if(!existsSync(join(directory,'state.json')))fail('E_OPERATION_NOT_FOUND','操作记录不存在；未自动执行');return {id,directory};
   }
   async start(kind,args,doc){
-    if(process.platform==='win32')fail('E_OPERATION_PLATFORM','当前异步操作的进程组终止仅支持macOS/Linux；同步入口仍可用');
     if(!['export-rp','explore','media','sync-native','export-code'].includes(kind))fail('E_OPERATION_KIND','不支持的操作类型');
     const requestKey=args.requestKey,input=structuredClone(args);
     for(const key of ['async','requestKey','url','port','projectDir'])delete input[key];
@@ -117,8 +195,9 @@ export class StudioOperations{
       writeOperationFile(join(directory,'request.json'),{id,kind,input,doc,resources,binding,projectDir:this.projectDir});
       writeOperationFile(join(directory,'state.json'),state);writeOperationFile(key,{id,requestHash});
       const log=openSync(join(directory,'worker.log'),'a');let child;
+      const tmpDir=join(directory,'tmp');
       try{
-        child=spawn(process.execPath,[worker,directory,id],{detached:true,stdio:['ignore',log,log],env:{...process.env,TMPDIR:join(directory,'tmp'),ZEE_STUDIO_OPERATION_DIR:directory}});
+        child=spawn(process.execPath,[worker,directory,id],{detached:true,stdio:['ignore',log,log],windowsHide:true,env:{...process.env,TMPDIR:tmpDir,TEMP:tmpDir,TMP:tmpDir,ZEE_STUDIO_OPERATION_DIR:directory}});
         await withOperationLock(directory,()=>{const current=read(join(directory,'state.json'));writeOperationFile(join(directory,'state.json'),{...current,pid:child.pid||current.pid});});
         child.on('error',error=>{void this.update(id,current=>terminal.has(current.status)?current:{...current,status:'failed',phase:'spawn',diagnostic:{code:error.code||'E_OPERATION_SPAWN',message:error.message}}).catch(()=>{});});
         child.unref();
@@ -141,9 +220,9 @@ export class StudioOperations{
     if(!group.members.length&&(state.pid||Date.now()-Date.parse(state.createdAt)>2000))state=await this.update(id,current=>terminal.has(current.status)?current:{...current,status:current.cancelRequested?'cancelled':'interrupted',phase:current.pid?'stopped':'interrupted-before-start',stoppedAt:stamp(),stopConfirmed:Boolean(current.pid),diagnostic:current.cancelRequested?null:{code:'E_OPERATION_INTERRUPTED',message:'工作进程已停止但没有确认完成；保留现场，未自动重做'}});
     return state;
   }
-  async get(args={}){
+  async get(args={}, {skipReconcile=false}={}){
     if(Object.keys(args).some(key=>!['id','requestKey','includeResult'].includes(key)))fail('E_OPERATION_FIELD','get只接受id/requestKey与includeResult');
-    const {id,directory}=this.locate(args);const state=await this.reconcile(id);
+    const {id,directory}=this.locate(args);const state=skipReconcile?read(join(directory,'state.json')):await this.reconcile(id);
     const {pid,requestHash,...publicState}=state;
     let current;try{current=read(join(this.projectDir,'document.json'));}catch{}
     let applicable=!!current&&current.documentId===state.binding.documentId&&current.revision===state.binding.revision&&current.contentHash===state.binding.contentHash;
@@ -171,9 +250,9 @@ export class StudioOperations{
     });
     if(accepted){
       signalOwned(state,'SIGTERM');
-      const child=spawn(process.execPath,[worker,directory,id,'cancel-watch'],{detached:true,stdio:'ignore'});child.on('error',()=>{});child.unref();
+      const child=spawn(process.execPath,[worker,directory,id,'cancel-watch'],{detached:true,stdio:'ignore',windowsHide:true});child.on('error',()=>{});child.unref();
     }
-    return {...await this.get({id}),cancellation:{accepted,reason:accepted?'requested':state.phase==='publishing'?'completion_in_progress':`already_${state.status}`}};
+    return {...await this.get({id},{skipReconcile:accepted}),cancellation:{accepted,reason:accepted?'requested':state.phase==='publishing'?'completion_in_progress':`already_${state.status}`}};
   }
 }
 
