@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { synthesizeBlankProject } from '../scripts/blank-synthesizer.mjs';
 import { addInteractions } from '../scripts/ix-actions.mjs';
-import { inspectEditorReadiness, nativeCheck } from '../scripts/native-check.mjs';
+import { classifyOfficialCompile, inspectEditorReadiness, nativeCheck } from '../scripts/native-check.mjs';
 import { writeNativeScene } from '../scripts/native-scene.mjs';
 import { encodeManifest, readManifest, readRecords } from '../scripts/rp-records.mjs';
 
@@ -59,6 +59,32 @@ test('editorReadiness 检出完整版本自述与缺失 .version 部件的升级
     assert.equal(risky.versionPart, false);
     assert.equal(risky.upgradeModalRisk, true);
   }
+});
+
+test('官方 STO 扫描不完整或无页面数据时不能报 accepted', () => {
+  const warning = { code: 'W_AXURE_DATA_UNREADABLE', severity: 'warning', file: 'files\\page\\data.js', message: 'Invalid Axure object constructor' };
+  const incomplete = classifyOfficialCompile({ status: 'incomplete', pagesScanned: 0, pageFiles: 8, errorCount: 0, diagnostics: [warning] });
+  assert.equal(incomplete.status, 'unavailable');
+  assert.equal(incomplete.officialCompile.status, 'incomplete');
+  assert.equal(incomplete.officialCompile.pagesScanned, 0);
+  assert.equal(incomplete.officialCompile.pageFiles, 8);
+  assert.deepEqual(incomplete.officialCompile.diagnostics, [warning]);
+
+  const empty = classifyOfficialCompile({ status: 'unavailable', pagesScanned: 0, pageFiles: 0, errorCount: 0, diagnostics: [] });
+  assert.equal(empty.status, 'unavailable');
+  assert.equal(empty.officialCompile.status, 'unavailable');
+
+  const passed = classifyOfficialCompile({ status: 'passed', pagesScanned: 8, pageFiles: 8, errorCount: 0, diagnostics: [] });
+  assert.equal(passed.status, 'accepted');
+  assert.equal(passed.officialCompile.status, 'accepted');
+  assert.equal('diagnostics' in passed.officialCompile, false);
+
+  const error = { code: 'E_AXURE_STO_COMPILE', severity: 'error', message: 'bad expression' };
+  const failed = classifyOfficialCompile({ status: 'failed', pagesScanned: 1, pageFiles: 1, errorCount: 1, diagnostics: [error] });
+  assert.equal(failed.status, 'rejected');
+  assert.equal(failed.officialCompile.status, 'rejected');
+  assert.equal(failed.officialCompile.errorCount, 1);
+  assert.deepEqual(failed.officialCompile.errors, [error]);
 });
 
 test('有判据时：良好文件被接受，破坏容器与 STO 错误在 --compile 下被拒绝', { timeout: 180_000 }, async t => {

@@ -129,6 +129,7 @@ export function nativeHostReadiness(version = 9) {
       ready: true, installed: true, platform: installation.platform, build: profile.build,
       workerArch: profile.workerArch, managedEntry: installation.managedEntry ?? installation.entry,
       root: installation.root, clr: installation.platform === 'win32' ? '.NETFramework,Version=v4.5.2' : null,
+      reason: null,
     };
   } catch (error) {
     return {
