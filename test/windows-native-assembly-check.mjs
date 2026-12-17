@@ -186,14 +186,13 @@ namespace System.Windows {
   public static class FontStyles { public static FontStyle Normal { get { return default(FontStyle); } } public static FontStyle Italic { get { return default(FontStyle); } } }
   public struct FontStretch {}
   public static class FontStretches { public static FontStretch Normal { get { return default(FontStretch); } } }
-  namespace Markup { public class XmlLanguage { public static XmlLanguage GetLanguage(string tag) { return new XmlLanguage(); } } }
   namespace Media {
     public static class Brushes { public static object Black { get { return null; } } }
     public enum TextFormattingMode { Ideal }
     public class FontFamily { public FontFamily(string s) {} public FontFamily(Uri u, string s) {} }
     public class GlyphTypeface {
       public GlyphTypeface(Uri u) {}
-      public IDictionary<System.Windows.Markup.XmlLanguage, string> FamilyNames { get { return null; } }
+      public IDictionary<CultureInfo, string> FamilyNames { get { return null; } }
       public double Baseline { get { return 0.8; } }
       public double Height { get { return 1.0; } }
     }

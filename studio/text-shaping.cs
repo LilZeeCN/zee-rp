@@ -7,22 +7,21 @@ using System.IO;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows;
-using System.Windows.Markup;
 using System.Windows.Media;
 
 internal static class TextShaper
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
-    private static string ReadFamilyName(IDictionary<XmlLanguage, string> names)
+    private static string ReadFamilyName(IDictionary<CultureInfo, string> names)
     {
         if (names == null || names.Count == 0) return null;
         string english;
-        if (names.TryGetValue(XmlLanguage.GetLanguage("en-US"), out english) && !string.IsNullOrEmpty(english))
+        if (names.TryGetValue(CultureInfo.GetCultureInfo("en-US"), out english) && !string.IsNullOrEmpty(english))
         {
             return english;
         }
-        foreach (KeyValuePair<XmlLanguage, string> pair in names)
+        foreach (KeyValuePair<CultureInfo, string> pair in names)
         {
             if (!string.IsNullOrEmpty(pair.Value)) return pair.Value;
         }
