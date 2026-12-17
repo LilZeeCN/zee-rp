@@ -868,6 +868,11 @@ function stringNode(strings, text) {
   return { tag: 8, value: index + 1, text };
 }
 
+const integer = value => ({ tag: 5, value });
+const bool = value => ({ tag: 0x19, value });
+const list = (items = []) => ({ tag: 2, items });
+const dict = (entries = []) => ({ tag: 1, entries });
+
 // Desktop Preview deserializes this stored record before starting its local server.
 // Keep the RP9/RP11 typed defaults in the standalone browser kernel so the Node
 // writer and the embedded inspector use the same contract. These defaults do
@@ -899,6 +904,27 @@ export function defaultHtmlPreviewFields({ string, bool, integer, list, dict }) 
   };
 }
 
+// #7. Only the single, empty record emitted by earlier writers can be
+// upgraded automatically. A sparse user preset is still an authored preset.
+export function htmlPreviewEdit(records) {
+  const matches = records.filter(r => r.className === 'Axure:HtmlPrototypeGeneratorConfiguration');
+  if (matches.length !== 1) return null;
+  const record = matches[0];
+  let graph;
+  try { graph = record.graph ?? parsePayloadBytes(record); }
+  catch { return null; }
+  const config = graph.objects.get(1);
+  if (graph.objects.size !== 1 || !graph.roots.includes(config) || config?.className !== record.className ||
+      config.body?.tag !== 1 || config.body.entries.length !== 0) return null;
+
+  const strings = [...record.strings];
+  const string = text => stringNode(strings, text);
+  const fields = defaultHtmlPreviewFields({ string, bool, integer, list, dict });
+  const entries = Object.entries(fields).map(([key, value]) => [string(key), value]);
+  const roots = graph.roots.map(node => node === config ? { ...config, body: { tag: 1, entries } } : node);
+  return { record, raw: encodeRecordBytes(record, strings, encodePayloadBytes(roots)) };
+}
+
 // ---- Synced blank synthesizer (RP9 & RP11) ----
 const BLANK_THUMBNAIL = base64ToBytes('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC');
 const CONFIGS = [
@@ -923,13 +949,9 @@ export async function synthesizeBlankProjectBytes({ version = 11, pageName = 'Pa
   if (typeof pageName !== 'string' || !pageName.trim()) throw new Error('Page name must not be empty');
   const newGuid = () => guidKey(randomGuidHex());
   const scalar = (tag, value) => ({ tag, value });
-  const integer = value => scalar(5, value);
   const number = value => scalar(6, value);
-  const bool = value => scalar(0x19, value);
   const ref = value => scalar(3, value);
   const guid = value => scalar(0x11, value);
-  const list = (items = []) => ({ tag: 2, items });
-  const dict = (entries = []) => ({ tag: 1, entries });
 
   const blankRec = async (className, packageGuid, build) => {
     const strings = [];
@@ -1495,6 +1517,46 @@ export async function fixPanelRegistryBytes(file, { version } = {}) {
 }
 
 // ---- High-level Browser Repair (D3) ----
+// Do not rebuild the sitemap or discard masters to fix a preview preset.
+// A scan can also recover gzip streams with broken length prefixes, so check
+// the original container before taking the record-only path.
+export function intactRepairInput(file, manifest, records, discarded) {
+  if (!manifest || discarded.length || file[0] !== 0xac || file[1] !== 0xef) return false;
+  const version = u16le(file, 2);
+  if (version !== 9 && version !== 11) return false;
+  const byOffset = new Map(records.map(r => [r.offset - manifest.dataStart - 8, r]));
+  const parts = manifest.value?.root?.parts;
+  if (byOffset.get(parts?.DesignDocument)?.className !== 'Axure:DesignDocument' ||
+      byOffset.get(parts?.DocumentSettings)?.className !== 'Axure:DocumentSettings' ||
+      !Object.keys(parts).some(key => key.endsWith('.version')) ||
+      !records.some(r => r.className === 'Axure:Page')) return false;
+  function complete(node) {
+    for (const [key, offset] of Object.entries(node.parts ?? {})) {
+      const at = manifest.dataStart + offset;
+      if (!Number.isInteger(offset) || offset < 0 || at + 8 > file.length) return false;
+      const length = u32le(file, at + 4);
+      if (at + 8 + length > file.length) return false;
+      if (key === 'package' || key === 'DesignDocument' || key === 'DocumentSettings' || key.endsWith('.version')) {
+        if (byOffset.get(offset)?.compressedSize !== length) return false;
+      }
+    }
+    return Object.values(node.children ?? {}).every(complete);
+  }
+  return complete(manifest.value.root);
+}
+
+export function repairReport(verification, recordCount, sourceBytes, outputBytes, discarded, mode) {
+  const { counts, records, version } = verification;
+  const structure = { unparseable: records.unparseable, danglingRefs: counts.danglingRefs, problems: counts.problems };
+  return {
+    ok: !structure.unparseable && !structure.danglingRefs && !structure.problems,
+    evidence: 'structure', mode, sourceBytes, outputBytes, version,
+    salvaged: { records: recordCount, pages: counts.pages, widgets: counts.widgets,
+      panelStates: counts.panelStates, interactions: counts.interactions, globalVariables: counts.globalVariables },
+    structure, discardedCount: discarded.length, discarded,
+  };
+}
+
 export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
   const file = toUint8Array(corruptInput);
   const discarded = [];
@@ -1527,6 +1589,15 @@ export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
     }
     salvaged.push(record);
     offset += dec.compressedSize - 1;
+  }
+
+  if (intactRepairInput(file, origManifest, salvaged, discarded)) {
+    const edit = htmlPreviewEdit(salvaged);
+    const bytes = edit ? await replaceRecordAsync(file, edit.record, edit.raw) : file;
+    const verification = await inspectRpBytes(bytes);
+    const report = repairReport(verification, salvaged.length, file.length, bytes.length, discarded,
+      edit ? 'preview-defaults' : 'unchanged');
+    if (report.ok && verification.pages.length === report.salvaged.pages && report.salvaged.pages) return { bytes, report };
   }
 
   let version = 11;
@@ -1790,31 +1861,7 @@ export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
   if (version === 9) outBuf = (await fixPanelRegistryBytes(outBuf, { version: 9 })).file;
 
   const verification = await inspectRpBytes(outBuf, { path: '(repaired.rp)' });
-  return {
-    bytes: outBuf,
-    report: {
-      ok: verification.records.unparseable === 0 && verification.counts.danglingRefs === 0 && verification.counts.problems === 0,
-      evidence: 'structure',
-      sourceBytes: file.length,
-      outputBytes: outBuf.length,
-      version,
-      salvaged: {
-        records: salvaged.length,
-        pages: verification.counts.pages,
-        widgets: verification.counts.widgets,
-        panelStates: verification.counts.panelStates,
-        interactions: verification.counts.interactions,
-        globalVariables: verification.counts.globalVariables,
-      },
-      structure: {
-        unparseable: verification.records.unparseable,
-        danglingRefs: verification.counts.danglingRefs,
-        problems: verification.counts.problems,
-      },
-      discardedCount: discarded.length,
-      discarded,
-    },
-  };
+  return { bytes: outBuf, report: repairReport(verification, salvaged.length, file.length, outBuf.length, discarded, 'salvage') };
 }
 
 // ---- High-level Browser Downgrade RP11 -> RP9 (D4) ----

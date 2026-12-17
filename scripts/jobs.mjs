@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, readFileSync, statSync, lstatSync, unlinkSync, realpathSync, constants } from 'node:fs';
+import { existsSync, readFileSync, statSync, lstatSync, unlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, basename, join, extname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
 import { PROTOTYPE_SUCCESS_STATUSES } from './prototype-status.mjs';
-import { readRp } from './rp-read.mjs';
+import { readRp, readRpForEdit } from './rp-read.mjs';
 import { readManifest } from './rp-records.mjs';
 import { resolvePasteTarget } from './version.mjs';
 
@@ -122,11 +122,11 @@ export class JobManager {
     output = join(realpathSync.native(dirname(output)), basename(output));
     assertNotProtected(source); assertWritable(output);
     if (extname(source).toLowerCase() !== '.rp' || extname(output).toLowerCase() !== '.rp') throw new Error('source/output 必须是 .rp');
-    const before = readRp(readFileSync(source));
+    const { bytes, rp: before, repairedPreviewDefaults } = readRpForEdit(readFileSync(source));
     if (before.records.unparseable || before.counts.danglingRefs || before.counts.problems) throw new Error('源文件结构检查失败，拒绝 GUI job');
     // 宿主版本：显式参数 > 源文件版本。双版本并行时不能靠「第一个 Axure 进程」。
     const host = resolvePasteTarget({ version: version ?? before.version });
-    try { copyFileSync(source, output, constants.COPYFILE_EXCL); }
+    try { writeFileSync(output, bytes, { flag: 'wx' }); }
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
       throw Object.assign(new Error(`输出文件已存在，未覆盖：${output}。请换用新路径；若这是上次失败留下的文件，先核对失败记录与内容再删除重试。`), { code: 'EEXIST', path: output });
@@ -135,8 +135,9 @@ export class JobManager {
     const id = randomUUID();
     const job = { id, type: 'gui-roundtrip', source, output, preview: Boolean(preview), host: { version: host.version, label: host.label, bundleId: host.bundleId },
       status: 'queued', stdout: '', stderr: '', phase: 'queued', validation: null,
+      ...(repairedPreviewDefaults && { repairedPreviewDefaults }),
       outputCopy: { dev: copied.dev, ino: copied.ino, mtimeMs: copied.mtimeMs, bytes: copied.size,
-        sha256: createHash('sha256').update(readFileSync(output)).digest('hex') } };
+        sha256: createHash('sha256').update(bytes).digest('hex') } };
     job.done = new Promise(resolveDone => { job.finish = resolveDone; });
     this.jobs.set(id, job);
     setImmediate(() => this.pump());

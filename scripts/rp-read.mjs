@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readManifest, readRecords } from './rp-records.mjs';
+import { fillEmptyHtmlPreviewPreset } from './blank-synthesizer.mjs';
 import { parsePayload, field, walkNodes } from './parse-payload.mjs';
 import { guidKey } from './duplicate-page.mjs';
 import { EVENTS } from './ix-actions.mjs';
@@ -638,12 +639,25 @@ function rawDump(graph, node, depth = 0, seen = new Set()) {
 }
 
 // ---- 主分析 ----
-export function readRp(file, { full = false, path = null, includeMasterWidgets = false, includeVectors = false, includeUsage = false, includeLayout = false } = {}) {
+export function readRp(file, options) {
+  return describeRp(file, detectFileVersion(file), readRecords(file), options);
+}
+
+// Only prepare writable copies. Inspection, comparisons and source hashes
+// must always describe the original bytes. Reuse the scan on ordinary files.
+export function readRpForEdit(source, options) {
+  const version = detectFileVersion(source);
+  const records = readRecords(source);
+  const bytes = fillEmptyHtmlPreviewPreset(source, records);
+  const repairedPreviewDefaults = bytes !== source;
+  const rp = repairedPreviewDefaults ? readRp(bytes, options) : describeRp(bytes, version, records, options);
+  return { bytes, rp, repairedPreviewDefaults };
+}
+
+function describeRp(file, version, records, { full = false, path = null, includeMasterWidgets = false, includeVectors = false, includeUsage = false, includeLayout = false } = {}) {
   const problems = [];
   const problem = (kind, message, extra = {}) => problems.push({ kind, message, ...extra });
 
-  const version = detectFileVersion(file);
-  const records = readRecords(file);
   const manifest = readManifest(file);
 
   // 每个记录只解析一次，缓存起来给后面所有查询用。

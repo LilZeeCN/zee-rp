@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { guidKey } from './duplicate-page.mjs';
-import { encodePayload, parsePayload } from './parse-payload.mjs';
+import { encodePayload } from './parse-payload.mjs';
 import { encodeManifest, encodeRecord, readRecords, replaceRecord } from './rp-records.mjs';
-import { defaultHtmlPreviewFields } from './rp-browser-core.mjs';
+import { defaultHtmlPreviewFields, htmlPreviewEdit } from './rp-browser-core.mjs';
 import { MAGIC0, MAGIC1, resolveTargetVersion } from './version.mjs';
 
 const newGuid = () => guidKey(randomUUID().replaceAll('-', ''));
@@ -49,27 +49,9 @@ function blankRecord(version, className, packageGuid, build) {
   ])));
 }
 
-// Older template-free builds wrote a valid package with an empty configuration.
-// Upgrade only that unmistakable empty state when using an old blank as a seed.
-// An authored preset, even a sparse one, is never reset or rewritten.
-export function fillEmptyHtmlPreviewPreset(bytes) {
-  const matches = readRecords(bytes).filter(record => record.className === 'Axure:HtmlPrototypeGeneratorConfiguration');
-  if (matches.length !== 1) return bytes;
-  const record = matches[0];
-  let graph;
-  try { graph = parsePayload(record); }
-  catch { return bytes; } // Keep unfamiliar authored presets opaque.
-  const config = graph.objects.get(1);
-  if (graph.objects.size !== 1 || config?.className !== record.className
-      || config.body?.tag !== 1 || config.body.entries?.length !== 0) return bytes;
-  const strings = [...record.strings];
-  const string = text => {
-    const existing = strings.indexOf(text);
-    return scalar(8, existing === -1 ? strings.push(text) : existing + 1);
-  };
-  config.body.entries = Object.entries(defaultHtmlPreviewFields({ string, bool, integer, list, dict }))
-    .map(([key, value]) => [string(key), value]);
-  return replaceRecord(bytes, record, encodeRecord(record, strings, encodePayload(graph.roots)));
+export function fillEmptyHtmlPreviewPreset(bytes, records = readRecords(bytes)) {
+  const edit = htmlPreviewEdit(records);
+  return edit ? replaceRecord(bytes, edit.record, edit.raw) : bytes;
 }
 
 const configs = [

@@ -55,9 +55,13 @@ export function readNativeWidgetMap(rp, explicitBaseline) {
   return { widgets, symbols, baseline };
 }
 
-export function saveIdentityBaseline(source, target, rp, explicitBaseline) {
+export function saveIdentityBaseline(source, target, rp, explicitBaseline, previewRepair) {
   const baseline = readSourceBaseline(source, explicitBaseline);
   if (!baseline?.sourceMap) return null;
+  if (previewRepair && baseline.rpSha256 === previewRepair.from) {
+    baseline.rpSha256 = previewRepair.to;
+    if (baseline.baseRpBase64) baseline.baseRpBase64 = readFileSync(target).toString('base64');
+  }
   const path = `${target}.baseline.json`;
   assertNotProtected(path);
   writeFileSync(path, JSON.stringify({

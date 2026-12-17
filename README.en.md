@@ -86,6 +86,8 @@ Install **Node.js 18+** and **Python 3.10+**. Blank projects and basic RP/1 layo
 
 To verify a repair, run `zee-rp preview-compare original.rp recording.json revision.rp --checks checks.json`. The checks are an array of `expect` steps; `hitTarget` checks whether the widget’s click point is reachable in the official preview. A repair is marked verified only if a check reproduces the issue before and all checks pass after the same replay.
 
+If an older project opens but F5 fails, run `zee-rp repair-rp original.rp repaired.rp --json`. On an intact project, `preview-defaults` fills only an empty HTML preview preset and `unchanged` copies the original bytes. For damaged projects, review the discarded items in the `salvage` report. MCP's `axure_open` automatically fills an empty preset on the working copy. Use `axure_save` with a new path and preview that copy in Axure. The original stays untouched.
+
 ### One-command install (straight from GitHub)
 
 ```sh
@@ -94,7 +96,7 @@ npm i -g github:LilZeeCN/zee-rp                      # or install the CLI, then 
 zee-rp doctor                                        # check Node / Python / Chrome / template readiness
 ```
 
-Install the Python dependencies once: `python3 -m pip install pillow numpy jsonschema` (screenshot reconstruction also needs SciPy). Pin a version with `github:LilZeeCN/zee-rp#v0.4.0`.
+Install the Python dependencies once: `python3 -m pip install pillow numpy jsonschema` (screenshot reconstruction also needs SciPy). To pin a version, replace `<tag>` in `github:LilZeeCN/zee-rp#<tag>` with a tag from [Releases](https://github.com/LilZeeCN/zee-rp/releases). After upgrading, reconnect MCP and check the running version with `runtime_info`.
 
 On Linux, install a real system CJK font before generating prototypes with Chinese text. On Debian or Ubuntu, run `sudo apt-get install fonts-noto-cjk`. Missing glyphs are reported, not accepted as placeholder boxes.
 

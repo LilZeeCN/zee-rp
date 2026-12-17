@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fillEmptyHtmlPreviewPreset, synthesizeBlankProject } from '../scripts/blank-synthesizer.mjs';
-import { synthesizeBlankProjectBytes } from '../scripts/rp-browser-core.mjs';
-import { generatePrototype } from '../scripts/mcp-tools.mjs';
+import { repairRpBytes, synthesizeBlankProjectBytes } from '../scripts/rp-browser-core.mjs';
+import { repairRp } from '../scripts/repair-rp.mjs';
+import { callCommandTool, generatePrototype } from '../scripts/mcp-tools.mjs';
 import { listCustomStyles } from '../scripts/custom-styles.mjs';
 import { encodePayload, field, parsePayload, walkNodes } from '../scripts/parse-payload.mjs';
 import { encodeRecord, readManifest, readRecords, replaceRecord } from '../scripts/rp-records.mjs';
@@ -25,6 +27,24 @@ const assertBlank = (bytes, version, name) => {
 };
 
 const previewClass = 'Axure:HtmlPrototypeGeneratorConfiguration';
+function emptyPreviewPreset(bytes, record, strings = record.strings) {
+  const graph = parsePayload(record);
+  graph.objects.get(1).body.entries = [];
+  return replaceRecord(bytes, record, encodeRecord(record, strings, encodePayload(graph.roots)));
+}
+
+function assertPreviewRepair(legacy) {
+  const updated = fillEmptyHtmlPreviewPreset(legacy);
+  assertDesktopPreviewFields(updated);
+  assert.equal(fillEmptyHtmlPreviewPreset(updated), updated);
+  const oldRecords = readRecords(legacy), newRecords = readRecords(updated);
+  assert.equal(oldRecords.length, newRecords.length);
+  for (const [i, old] of oldRecords.entries()) {
+    if (old.className !== previewClass) assert.ok(old.raw.equals(newRecords[i].raw), old.className);
+  }
+  return updated;
+}
+
 function assertDesktopPreviewFields(bytes) {
   const matches = readRecords(Buffer.from(bytes)).filter(r => r.className === previewClass);
   assert.equal(matches.length, 1);
@@ -67,9 +87,19 @@ test('both fresh project writers store desktop HTML Preview defaults in RP9 and 
   }
 });
 
-test('the RP/1 generation entry preserves HTML Preview defaults through page compilation', t => {
+test('RP/1 pages retain Preview defaults and editing an old copy keeps interactions and sync status', t => {
   const dir = mkdtempSync(join(tmpdir(), 'zee-preview-config-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Installed Axure templates may supply their own note mappings. Exercise the
+  // synthesized preset even on those machines, without changing the template.
+  const template = join(dir, 'synthesized.rp');
+  writeFileSync(template, synthesizeBlankProject({ version: 9 }));
+  const previous = process.env.AXURE_BLANK_TEMPLATE;
+  process.env.AXURE_BLANK_TEMPLATE = template;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AXURE_BLANK_TEMPLATE;
+    else process.env.AXURE_BLANK_TEMPLATE = previous;
+  });
   const output = join(dir, 'from-rp1.rp');
   const result = generatePrototype({ output, cwd: dir, rp1: [
     'rp/1 target=9 name="Desktop preview audit"',
@@ -81,23 +111,46 @@ test('the RP/1 generation entry preserves HTML Preview defaults through page com
     '    label #confirm [250x36] "This page is editable"',
   ].join('\n') });
   assert.equal(result.status, 'completed', JSON.stringify(result.diagnostics ?? result));
-  assertDesktopPreviewFields(readFileSync(output));
+  const bytes = readFileSync(output);
+  assertDesktopPreviewFields(bytes);
+
+  // Issue #7: v0.4.8 stored only the class name in the string table.
+  const cfg = readRecords(bytes).find(r => r.className === previewClass);
+  const legacy = emptyPreviewPreset(bytes, cfg, [previewClass]);
+  const fixed = assertPreviewRepair(legacy);
+  const repaired = readRp(fixed);
+  assert.deepEqual(repaired.pages.map(page => page.name), ['Home', 'Next']);
+  assert.equal(repaired.counts.interactions, 1);
+  assert.deepEqual(repaired.counts, readRp(bytes).counts);
+
+  const path = join(dir, 'legacy.rp');
+  const as = join(dir, 'repaired.rp');
+  const sha = buf => createHash('sha256').update(buf).digest('hex');
+  writeFileSync(path, legacy);
+  const baseline = JSON.stringify({ sourceMap: [], rpSha256: sha(legacy), baseRpBase64: legacy.toString('base64') });
+  writeFileSync(path + '.baseline.json', baseline);
+  const opened = callCommandTool('axure_open', { path }).structuredContent;
+  assert.equal(opened.repairedPreviewDefaults, true);
+  assert.equal(opened.syncStatus.state, 'in_sync');
+  assert.deepEqual(readFileSync(opened.session.chainTail), fixed);
+  const saved = callCommandTool('axure_save', { as, cleanup: true }).structuredContent;
+  assert.equal(saved.repairedPreviewDefaults, true);
+  assert.deepEqual(readFileSync(as), fixed);
+  assert.deepEqual(readFileSync(path), legacy);
+  assert.equal(readFileSync(path + '.baseline.json', 'utf8'), baseline);
+  assert.equal(JSON.parse(readFileSync(saved.baseline)).baseRpBase64, fixed.toString('base64'));
+  const reopened = callCommandTool('axure_open', { path: as }).structuredContent;
+  assert.equal(reopened.repairedPreviewDefaults, undefined);
+  assert.equal(reopened.syncStatus.state, 'in_sync');
+  writeFileSync(path + '.baseline.json', JSON.stringify({ sourceMap: [], rpSha256: sha(readFileSync(template)) }));
+  assert.equal(callCommandTool('axure_open', { path }).structuredContent.syncStatus.state, 'native_ahead');
 });
 
-test('legacy empty seeds are repaired without touching other packages or authored settings', () => {
+test('legacy seeds, CLI and browser repair preserve other packages and authored settings', async () => {
   for (const version of [9, 11]) {
     const fresh = synthesizeBlankProject({ version });
     const cfg = readRecords(fresh).find(r => r.className === previewClass);
-    const empty = parsePayload(cfg);
-    empty.objects.get(1).body.entries = [];
-    const legacy = replaceRecord(fresh, cfg, encodeRecord(cfg, cfg.strings, encodePayload(empty.roots)));
-    const updated = fillEmptyHtmlPreviewPreset(legacy);
-    assertDesktopPreviewFields(updated);
-    const oldRecords = readRecords(legacy), newRecords = readRecords(updated);
-    assert.equal(oldRecords.length, newRecords.length);
-    for (const [i, old] of oldRecords.entries()) {
-      if (old.className !== previewClass) assert.ok(old.raw.equals(newRecords[i].raw), old.className);
-    }
+    assertPreviewRepair(emptyPreviewPreset(fresh, cfg));
     const configured = parsePayload(cfg);
     const fieldNode = field(configured.objects.get(1).body, 'show-notes');
     const customIndex = cfg.strings.indexOf('False') + 1;
@@ -105,6 +158,29 @@ test('legacy empty seeds are repaired without touching other packages or authore
     fieldNode.value = customIndex;
     const custom = replaceRecord(fresh, cfg, encodeRecord(cfg, cfg.strings, encodePayload(configured.roots)));
     assert.equal(fillEmptyHtmlPreviewPreset(custom), custom, 'preserve authored settings byte for byte');
+    configured.objects.get(1).body.entries = configured.objects.get(1).body.entries.filter(([key]) => key.text === 'show-notes');
+    const sparse = replaceRecord(fresh, cfg, encodeRecord(cfg, cfg.strings, encodePayload(configured.roots)));
+    const legacy = emptyPreviewPreset(fresh, cfg, [previewClass]);
+    const fixed = assertPreviewRepair(legacy);
+    const damaged = Buffer.from(legacy);
+    damaged.fill(0, 0, 32);
+    for (const repair of [repairRp, repairRpBytes]) {
+      const result = await repair(legacy);
+      assert.equal(result.report.mode, 'preview-defaults');
+      assert.equal(result.report.discardedCount, 0);
+      const copy = Buffer.from(result.file ?? result.bytes);
+      assertDesktopPreviewFields(copy);
+      assert.deepEqual(readRecords(copy).map(r => r.raw), readRecords(fixed).map(r => r.raw));
+      for (const good of [custom, sparse, copy]) {
+        const unchanged = await repair(good);
+        assert.equal(unchanged.report.mode, 'unchanged');
+        assert.deepEqual(Buffer.from(unchanged.file ?? unchanged.bytes), good);
+      }
+      const recovered = await repair(damaged);
+      assert.equal(recovered.report.mode, 'salvage');
+      assert.equal(recovered.report.ok, true);
+      assertDesktopPreviewFields(recovered.file ?? recovered.bytes);
+    }
   }
 });
 
@@ -199,6 +275,7 @@ test('the public command synthesizes without installed templates and keeps expli
     assert.equal(made.status, 0, made.stderr);
     assert.equal(JSON.parse(made.stdout).templateSource, 'synthesized');
     assertBlank(readFileSync(file), version, 'Page 1');
+    assertDesktopPreviewFields(readFileSync(file));
 
     const extra = join(work, `with-second-page-${version}.rp`);
     const added = cli(['create-blank-page', file, extra, '第二页']);
@@ -210,9 +287,7 @@ test('the public command synthesizes without installed templates and keeps expli
     assert.equal(explicit.status, 0, explicit.stderr);
     assert.deepEqual(readFileSync(usingTemplate), readFileSync(file));
     const conf = readRecords(readFileSync(file)).find(r => r.className === previewClass);
-    const graph = parsePayload(conf);
-    graph.objects.get(1).body.entries = [];
-    const legacy = replaceRecord(readFileSync(file), conf, encodeRecord(conf, conf.strings, encodePayload(graph.roots)));
+    const legacy = emptyPreviewPreset(readFileSync(file), conf);
     const legacyFile = join(work, `legacy-seed-${version}.rp`);
     const fromLegacy = join(work, `from-legacy-${version}.rp`);
     writeFileSync(legacyFile, legacy);

@@ -6,8 +6,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
-import { synthesizeBlankProject } from './blank-synthesizer.mjs';
-import { restoreRepairVariables } from './rp-browser-core.mjs';
+import { fillEmptyHtmlPreviewPreset, synthesizeBlankProject } from './blank-synthesizer.mjs';
+import { intactRepairInput, repairReport, restoreRepairVariables } from './rp-browser-core.mjs';
 import { guidKey } from './duplicate-page.mjs';
 import { assertNotProtected, assertWritable } from './engine.mjs';
 import { fixPanelRegistry } from './fix-panel-registry.mjs';
@@ -274,6 +274,14 @@ export function repairRp(corruptInput, { allowEmpty = false } = {}) {
   }
 
   const salvaged = scanSalvageableRecords(buf, discarded);
+  if (intactRepairInput(buf, origManifest, salvaged, discarded)) {
+    const file = fillEmptyHtmlPreviewPreset(buf, salvaged);
+    const verification = readRp(file);
+    const report = repairReport(verification, salvaged.length, buf.length, file.length, discarded,
+      file === buf ? 'unchanged' : 'preview-defaults');
+    if (report.ok && report.salvaged.pages) return { file, report: { ...report, sourcePath: inputPath } };
+  }
+
   let version = 11;
   if (buf.length >= 8 && buf[0] === 0xac && buf[1] === 0xef) {
     const hv = buf.readUInt16LE(2);
@@ -483,39 +491,17 @@ export function repairRp(corruptInput, { allowEmpty = false } = {}) {
   if (version === 9) outBuf = fixPanelRegistry(outBuf).file;
 
   const verification = readRp(outBuf);
-  return {
-    file: outBuf,
-    report: {
-      ok: true,
-      evidence: 'structure',
-      sourcePath: inputPath,
-      sourceBytes: buf.length,
-      outputBytes: outBuf.length,
-      version,
-      salvaged: {
-        records: salvaged.length,
-        pages: verification.counts.pages,
-        widgets: verification.counts.widgets,
-        panelStates: verification.counts.panelStates,
-        interactions: verification.counts.interactions,
-        globalVariables: verification.counts.globalVariables,
-      },
-      structure: {
-        unparseable: verification.records.unparseable,
-        danglingRefs: verification.counts.danglingRefs,
-        problems: verification.counts.problems,
-      },
-      discardedCount: discarded.length,
-      discarded,
-    },
-  };
+  const report = repairReport(verification, salvaged.length, buf.length, outBuf.length, discarded, 'salvage');
+  return { file: outBuf, report: { ...report, sourcePath: inputPath } };
 }
 
 export function formatRepairReport(report) {
   const s = report.salvaged;
+  const action = report.mode === 'preview-defaults' ? '仅补齐空 HTML 预览配置' :
+    report.mode === 'unchanged' ? '原样复制，无需补齐预览配置' : '重建';
   const lines = [
-    `# Axure 损坏文件抢救报告 (RP${report.version})`,
-    `输入：${report.sourcePath} (${report.sourceBytes} B) -> 重建：${report.outputBytes} B`,
+    `# Axure 文件修复报告 (RP${report.version})`,
+    `输入：${report.sourcePath} (${report.sourceBytes} B) -> ${action}：${report.outputBytes} B`,
     `抢救成果：${s.pages} 页、${s.widgets} 元件、${s.panelStates} 面板状态、${s.interactions} 交互、${s.globalVariables} 全局变量`,
     `结构三零：unparseable=${report.structure.unparseable} danglingRefs=${report.structure.danglingRefs} problems=${report.structure.problems}`,
     '',

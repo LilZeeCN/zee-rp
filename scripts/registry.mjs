@@ -288,7 +288,7 @@ const COMMANDS = [
   {
     "command": "repair-rp",
     "script": "repair-rp.mjs",
-    "summary": "从截断/置零/破坏 manifest 的损坏 .rp 中打捞完整记录并重建可打开文件，附丢弃清单",
+    "summary": "为旧 .rp 副本补齐空 HTML 预览配置，保留已有设置。遇截断、置零或 manifest 损坏时抢救完整记录并列出丢弃项",
     "usage": "node repair-rp.mjs <corrupt.rp> <recovered.rp> [--json]",
     "output": "index:3",
     "evidence": "loaded"

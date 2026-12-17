@@ -18,7 +18,7 @@ import { cacheDirectory, pruneBuildCache } from './build-cache.mjs';
 import { localizeDiagnostic } from './diagnostics-i18n.mjs';
 import { assertNotProtected, assertWritable, AxureSession, resolveWorkDir } from './engine.mjs';
 import { spawnPythonSync } from './python.mjs';
-import { readRp } from './rp-read.mjs';
+import { readRp, readRpForEdit } from './rp-read.mjs';
 import { readRecords, encodeRecord, replaceRecord } from './rp-records.mjs';
 import { parsePayload, encodePayload, field, walkNodes } from './parse-payload.mjs';
 import { setWidgetRichText } from './set-widget-richtext.mjs';
@@ -197,7 +197,15 @@ function runCommandPayload(command, input, { cwd } = {}) {
       // 显式模式只增加前后摘要，不改变原始参数或活动会话。
       const rawSource = raw ? args.filter(a => !a.startsWith('--'))[io.external ? 1 : 0] : input[io.source];
       source = io.source && rawSource ? resolveInWork(rawSource, workDir) : null;
-      if (source) { assertNotProtected(source); before = countsOf(readRp(readFileSync(source), { path: source })); }
+      if (source) {
+        assertNotProtected(source);
+        const bytes = readFileSync(source);
+        try { before = countsOf(readRp(bytes, { path: source })); }
+        catch (error) {
+          // A damaged manifest may be unreadable until repair-rp recovers it.
+          if (command.command !== 'repair-rp') throw error;
+        }
+      }
     }
   }
   if (command.command.startsWith('axvg ')) args = [command.command.split(' ')[1], ...args];
@@ -254,9 +262,10 @@ async function runInteractionCommand(input, cwd, dryRun) {
   }
   const source = state?.chain.at(-1) ?? resolve(workDir, input.source);
   assertNotProtected(source);
-  const originalHash = sha256Of(source);
-  const file = readFileSync(source);
-  const rp = state?.rp ?? readRp(file, { path: source });
+  const original = readFileSync(source);
+  const originalHash = createHash('sha256').update(original).digest('hex');
+  const { bytes: file, rp, repairedPreviewDefaults } = state
+    ? { bytes: original, rp: state.rp } : readRpForEdit(original, { path: source });
   const fail = (code, message, diagnostics, extra = {}) => ({ status: 'failed', code, message, diagnostics,
     ...(state ? { chainTail: state.chain.at(-1) } : {}), ...extra });
   if (Object.values(zerosOf(rp)).some(Boolean)) throw new Error('宿主未通过结构三零，请先用 rp_inspect(view="verify") 检查。');
@@ -347,6 +356,7 @@ async function runInteractionCommand(input, cwd, dryRun) {
   const report = input.items || programRequest ? candidate.report : candidate.report.results[0];
   const nativeProgram = candidate.program ? summarizeNativePrograms(candidate.program) : undefined;
   const detail = { command: 'add-interaction', exitCode: 0, stdout: JSON.stringify(report), stderr: '',
+    ...(!dryRun && repairedPreviewDefaults && { repairedPreviewDefaults }),
     report, lint, official, structure, before: countsOf(rp), after: countsOf(resultRp), ...(nativeProgram ? { nativeProgram } : {}) };
   if (dryRun) return { status: 'completed', dryRun: true, ...detail };
   if ((state && (session !== state || state.chain.at(-1) !== source)) || sha256Of(source) !== originalHash) {
@@ -776,8 +786,8 @@ export function openSession(path) {
   const sourceFile = realpathSync.native(path);
   assertNotProtected(sourceFile);
   if (extname(sourceFile).toLowerCase() !== '.rp') throw new Error(`axure_open 只接受 .rp 源文件：${sourceFile}`);
-  const bytes = readFileSync(sourceFile);
-  const rp = readRp(bytes, { path: sourceFile }); // 不可解析直接抛错，不建链
+  const source = readFileSync(sourceFile);
+  const { bytes, rp, repairedPreviewDefaults } = readRpForEdit(source, { path: sourceFile });
   if (Object.values(zerosOf(rp)).some(Boolean)) throw new Error(`源文件结构检查失败，不建会话：${JSON.stringify(zerosOf(rp))}`);
   let node;
   try { node = nextWorkNode({ sourceFile }); assertWritable(node); } catch (error) {
@@ -790,8 +800,10 @@ export function openSession(path) {
       throw new Error(`源目录不可写（${dirname(sourceFile)}），工作副本无法落盘。指引：把源文件复制到有写权限的本地工作目录后再 open。原始错误：${error.message}`);
     throw error;
   } finally { releaseWorkNode(node); }
-  const sourceFileShaAtOpen = createHash('sha256').update(bytes).digest('hex');
-  session = { sourceFile, sourceFileShaAtOpen, chain: [node], timeline: [{ op: 'open', at: now(), source: sourceFile, node }], rp, bytes };
+  const sourceFileShaAtOpen = createHash('sha256').update(source).digest('hex');
+  const previewRepairSha = repairedPreviewDefaults ? createHash('sha256').update(bytes).digest('hex') : null;
+  const opened = { op: 'open', at: now(), source: sourceFile, node, ...(repairedPreviewDefaults && { repairedPreviewDefaults }) };
+  session = { sourceFile, sourceFileShaAtOpen, previewRepairSha, chain: [node], timeline: [opened], rp, bytes };
   return session;
 }
 
@@ -916,6 +928,7 @@ function overviewOf(state) {
   const syncStatus = computeSyncStatus(state);
   return {
     opened: state.sourceFile,
+    ...(state.previewRepairSha && { repairedPreviewDefaults: true }),
     session: sessionSummary(state),
     pages: rp.pages.map(p => ({ name: p.name, record: p.record, widgets: p.counts.widgets, dynamicPanels: p.counts.dynamicPanels, interactions: p.counts.interactions, namedWidgets: p.counts.namedWidgets })),
     globalVariables: rp.globalVariables,
@@ -1338,8 +1351,9 @@ function rpPatch(input = {}) {
         throw new Error(`目标已存在，rp_patch 默认不覆盖（如需覆盖显式传 overwrite: true）：${target}`);
       }
 
-      const initialBuf = readFileSync(sourceFile);
-      const beforeCounts = ext === '.rp' ? countsOf(readRp(initialBuf, { path: sourceFile })) : undefined;
+      const sourceBytes = readFileSync(sourceFile);
+      const { bytes: initialBuf, rp: before, repairedPreviewDefaults } = ext === '.rp'
+        ? readRpForEdit(sourceBytes, { path: sourceFile }) : { bytes: sourceBytes };
       const { buf, applied } = input.op === 'strip-widget-names'
         ? stripWidgetNames(initialBuf, sourceFile)
         : applyPatchItemsToBuffer(initialBuf, items, { sourcePath: sourceFile });
@@ -1367,8 +1381,9 @@ function rpPatch(input = {}) {
           edits: applied,
           source: sourceFile,
           output: target,
-          beforeCounts,
+          beforeCounts: countsOf(before),
           afterCounts: countsOf(outRp),
+          ...(repairedPreviewDefaults && { repairedPreviewDefaults }),
           structure: zeros,
         };
       }
@@ -1488,8 +1503,12 @@ function computeSyncStatus(target, sourceArg, baseRpArg) {
   const currentRpSha = rpExists ? sha256Of(rpFile) : null;
   const sourceFileDiskDirty = Boolean(sessionState?.sourceFile && pathExists(sessionState.sourceFile) && sessionState.sourceFileShaAtOpen && sha256Of(sessionState.sourceFile) !== sessionState.sourceFileShaAtOpen);
   const chainEdited = Boolean(sessionState && sessionState.chain.length > 1);
+  // A preset upgrade alone is not a user edit. Match both hashes so a
+  // previously divergent source or a later change to the copy stays visible.
+  const previewOnly = sessionState?.previewRepairSha && currentRpSha === sessionState.previewRepairSha
+    && baseline?.rpSha256 === sessionState.sourceFileShaAtOpen;
   const nativeChanged = baseline?.rpSha256
-    ? ((currentRpSha !== null && currentRpSha !== baseline.rpSha256) || chainEdited)
+    ? ((currentRpSha !== null && currentRpSha !== baseline.rpSha256 && !previewOnly) || chainEdited)
     : (sourceFileDiskDirty || chainEdited);
   const resolvedSourcePath = typeof sourceArg === 'string' && sourceArg ? resolve(sourceArg) : (baseline?.sourcePath && pathExists(baseline.sourcePath) ? baseline.sourcePath : null);
   const currentSourceSha = resolvedSourcePath && pathExists(resolvedSourcePath) ? sha256Of(resolvedSourcePath) : null;
@@ -3531,14 +3550,16 @@ const sessionHandlers = {
       if (srcBaseline && pathExists(`${target}.baseline.json`)) throw new Error(`目标基线已存在：${target}.baseline.json`);
       if (stripped) writeFileSync(target, stripped.buf, { flag: 'wx' });
       else copyFileSync(tail, target, constants.COPYFILE_EXCL);
+      const digest = sha256Of(target);
       let baseline;
       try {
-        if (srcBaseline) baseline = saveIdentityBaseline(tail, target, savedRp, srcBaseline);
+        const previewOnly = state.chain.length === 1 && digest === state.previewRepairSha;
+        if (srcBaseline) baseline = saveIdentityBaseline(tail, target, savedRp, srcBaseline,
+          previewOnly ? { from: state.sourceFileShaAtOpen, to: digest } : undefined);
       } catch (error) {
         unlinkSync(target);
         throw error;
       }
-      const digest = sha256Of(target);
       const cleanedWorkFiles = [];
       if (cleanup) {
         const keep = new Set([state.sourceFile, target].filter(Boolean));
@@ -3561,6 +3582,7 @@ const sessionHandlers = {
         physicalPath: target,
         sha256: digest,
         fromChainTail: tail,
+        ...(state.previewRepairSha && { repairedPreviewDefaults: true }),
         ...(baseline ? { baseline } : {}),
         ...(stripped ? { strippedWidgetNames: stripped.applied.length, structure: zerosOf(savedRp) } : {}),
         ...(cleanup ? { cleanedWorkFiles } : {}),
@@ -4250,7 +4272,7 @@ export const sessionTools = [
   },
   {
     name: 'axure_open',
-    description: '开启原生 .rp 编辑会话并创建工作副本链。',
+    description: '打开 .rp，在工作副本补齐旧版空预览配置。',
     inputSchema: {
       type: 'object',
       properties: {

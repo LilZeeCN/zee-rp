@@ -94,6 +94,8 @@ page #details
 
 要验证改动确实有效，可以用 `zee-rp preview-compare 原始.rp 录制.json 改稿.rp --checks 断言.json`。断言是 `expect` 步骤数组；`hitTarget` 检查官方预览中控件的点击位置有没有被挡住。只有同一操作下改前复现、改后通过指定断言，报告才标记为已验证。
 
+旧工程打开正常、按 F5 却报错时，可先运行 `zee-rp repair-rp 旧工程.rp 修复副本.rp --json`。结构完整时，`preview-defaults` 表示只补齐了空的 HTML 预览配置，`unchanged` 表示原样复制。损坏文件走 `salvage` 重建，请检查丢弃清单。MCP 的 `axure_open` 会自动在工作副本补齐空配置，用 `axure_save` 另存到新路径后再用 Axure 预览。原文件保持不变。
+
 ### 一条命令安装（直接来自 GitHub）
 
 ```sh
@@ -102,7 +104,7 @@ npm i -g github:LilZeeCN/zee-rp                      # 或安装命令行：之�
 zee-rp doctor                                        # 自检 Node / Python / Chrome / 模板就绪状态
 ```
 
-Python 依赖只需装一次：`python3 -m pip install pillow numpy jsonschema`（截图重建另需 SciPy）。固定版本用 `github:LilZeeCN/zee-rp#v0.4.0`。
+Python 依赖只需装一次：`python3 -m pip install pillow numpy jsonschema`（截图重建另需 SciPy）。如需固定版本，从 [Releases](https://github.com/LilZeeCN/zee-rp/releases) 选择标签，替换 `github:LilZeeCN/zee-rp#<tag>` 中的 `<tag>`。升级后请重连 MCP，用 `runtime_info` 确认实际运行版本。
 
 Linux 上生成含中文的原型需要系统安装真实 CJK 字体。Debian / Ubuntu 可运行 `sudo apt-get install fonts-noto-cjk`；缺字会有诊断，不会把方框当成文字。
 

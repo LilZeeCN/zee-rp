@@ -73,7 +73,7 @@
   <div class="tabs">
     <button class="tab active" data-tab="inspect">透视 Inspect</button>
     <button class="tab" data-tab="diff">对比 Diff</button>
-    <button class="tab" data-tab="repair">损坏抢救 Repair</button>
+    <button class="tab" data-tab="repair">预览修复与抢救</button>
     <button class="tab" data-tab="convert">降级 &amp; 元件库</button>
   </div>
   <div class="controls">
@@ -983,6 +983,11 @@ function stringNode(strings, text) {
   return { tag: 8, value: index + 1, text };
 }
 
+const integer = value => ({ tag: 5, value });
+const bool = value => ({ tag: 0x19, value });
+const list = (items = []) => ({ tag: 2, items });
+const dict = (entries = []) => ({ tag: 1, entries });
+
 // Desktop Preview deserializes this stored record before starting its local server.
 // Keep the RP9/RP11 typed defaults in the standalone browser kernel so the Node
 // writer and the embedded inspector use the same contract. These defaults do
@@ -1014,6 +1019,27 @@ export function defaultHtmlPreviewFields({ string, bool, integer, list, dict }) 
   };
 }
 
+// #7. Only the single, empty record emitted by earlier writers can be
+// upgraded automatically. A sparse user preset is still an authored preset.
+export function htmlPreviewEdit(records) {
+  const matches = records.filter(r => r.className === 'Axure:HtmlPrototypeGeneratorConfiguration');
+  if (matches.length !== 1) return null;
+  const record = matches[0];
+  let graph;
+  try { graph = record.graph ?? parsePayloadBytes(record); }
+  catch { return null; }
+  const config = graph.objects.get(1);
+  if (graph.objects.size !== 1 || !graph.roots.includes(config) || config?.className !== record.className ||
+      config.body?.tag !== 1 || config.body.entries.length !== 0) return null;
+
+  const strings = [...record.strings];
+  const string = text => stringNode(strings, text);
+  const fields = defaultHtmlPreviewFields({ string, bool, integer, list, dict });
+  const entries = Object.entries(fields).map(([key, value]) => [string(key), value]);
+  const roots = graph.roots.map(node => node === config ? { ...config, body: { tag: 1, entries } } : node);
+  return { record, raw: encodeRecordBytes(record, strings, encodePayloadBytes(roots)) };
+}
+
 // ---- Synced blank synthesizer (RP9 & RP11) ----
 const BLANK_THUMBNAIL = base64ToBytes('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC');
 const CONFIGS = [
@@ -1038,13 +1064,9 @@ export async function synthesizeBlankProjectBytes({ version = 11, pageName = 'Pa
   if (typeof pageName !== 'string' || !pageName.trim()) throw new Error('Page name must not be empty');
   const newGuid = () => guidKey(randomGuidHex());
   const scalar = (tag, value) => ({ tag, value });
-  const integer = value => scalar(5, value);
   const number = value => scalar(6, value);
-  const bool = value => scalar(0x19, value);
   const ref = value => scalar(3, value);
   const guid = value => scalar(0x11, value);
-  const list = (items = []) => ({ tag: 2, items });
-  const dict = (entries = []) => ({ tag: 1, entries });
 
   const blankRec = async (className, packageGuid, build) => {
     const strings = [];
@@ -1610,6 +1632,46 @@ export async function fixPanelRegistryBytes(file, { version } = {}) {
 }
 
 // ---- High-level Browser Repair (D3) ----
+// Do not rebuild the sitemap or discard masters to fix a preview preset.
+// A scan can also recover gzip streams with broken length prefixes, so check
+// the original container before taking the record-only path.
+export function intactRepairInput(file, manifest, records, discarded) {
+  if (!manifest || discarded.length || file[0] !== 0xac || file[1] !== 0xef) return false;
+  const version = u16le(file, 2);
+  if (version !== 9 && version !== 11) return false;
+  const byOffset = new Map(records.map(r => [r.offset - manifest.dataStart - 8, r]));
+  const parts = manifest.value?.root?.parts;
+  if (byOffset.get(parts?.DesignDocument)?.className !== 'Axure:DesignDocument' ||
+      byOffset.get(parts?.DocumentSettings)?.className !== 'Axure:DocumentSettings' ||
+      !Object.keys(parts).some(key => key.endsWith('.version')) ||
+      !records.some(r => r.className === 'Axure:Page')) return false;
+  function complete(node) {
+    for (const [key, offset] of Object.entries(node.parts ?? {})) {
+      const at = manifest.dataStart + offset;
+      if (!Number.isInteger(offset) || offset < 0 || at + 8 > file.length) return false;
+      const length = u32le(file, at + 4);
+      if (at + 8 + length > file.length) return false;
+      if (key === 'package' || key === 'DesignDocument' || key === 'DocumentSettings' || key.endsWith('.version')) {
+        if (byOffset.get(offset)?.compressedSize !== length) return false;
+      }
+    }
+    return Object.values(node.children ?? {}).every(complete);
+  }
+  return complete(manifest.value.root);
+}
+
+export function repairReport(verification, recordCount, sourceBytes, outputBytes, discarded, mode) {
+  const { counts, records, version } = verification;
+  const structure = { unparseable: records.unparseable, danglingRefs: counts.danglingRefs, problems: counts.problems };
+  return {
+    ok: !structure.unparseable && !structure.danglingRefs && !structure.problems,
+    evidence: 'structure', mode, sourceBytes, outputBytes, version,
+    salvaged: { records: recordCount, pages: counts.pages, widgets: counts.widgets,
+      panelStates: counts.panelStates, interactions: counts.interactions, globalVariables: counts.globalVariables },
+    structure, discardedCount: discarded.length, discarded,
+  };
+}
+
 export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
   const file = toUint8Array(corruptInput);
   const discarded = [];
@@ -1642,6 +1704,15 @@ export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
     }
     salvaged.push(record);
     offset += dec.compressedSize - 1;
+  }
+
+  if (intactRepairInput(file, origManifest, salvaged, discarded)) {
+    const edit = htmlPreviewEdit(salvaged);
+    const bytes = edit ? await replaceRecordAsync(file, edit.record, edit.raw) : file;
+    const verification = await inspectRpBytes(bytes);
+    const report = repairReport(verification, salvaged.length, file.length, bytes.length, discarded,
+      edit ? 'preview-defaults' : 'unchanged');
+    if (report.ok && verification.pages.length === report.salvaged.pages && report.salvaged.pages) return { bytes, report };
   }
 
   let version = 11;
@@ -1905,31 +1976,7 @@ export async function repairRpBytes(corruptInput, { allowEmpty = false } = {}) {
   if (version === 9) outBuf = (await fixPanelRegistryBytes(outBuf, { version: 9 })).file;
 
   const verification = await inspectRpBytes(outBuf, { path: '(repaired.rp)' });
-  return {
-    bytes: outBuf,
-    report: {
-      ok: verification.records.unparseable === 0 && verification.counts.danglingRefs === 0 && verification.counts.problems === 0,
-      evidence: 'structure',
-      sourceBytes: file.length,
-      outputBytes: outBuf.length,
-      version,
-      salvaged: {
-        records: salvaged.length,
-        pages: verification.counts.pages,
-        widgets: verification.counts.widgets,
-        panelStates: verification.counts.panelStates,
-        interactions: verification.counts.interactions,
-        globalVariables: verification.counts.globalVariables,
-      },
-      structure: {
-        unparseable: verification.records.unparseable,
-        danglingRefs: verification.counts.danglingRefs,
-        problems: verification.counts.problems,
-      },
-      discardedCount: discarded.length,
-      discarded,
-    },
-  };
+  return { bytes: outBuf, report: repairReport(verification, salvaged.length, file.length, outBuf.length, discarded, 'salvage') };
 }
 
 // ---- High-level Browser Downgrade RP11 -> RP9 (D4) ----
@@ -2701,7 +2748,7 @@ self.onmessage = async (ev) => {
         ? r.globalVariables.map(v => `<div class="kv"><span>${esc(v.name)}</span><code>${esc(JSON.stringify(v.value))}</code></div>`).join("")
         : "无";
     } else if (hasFile) {
-      $("summaryStats").textContent = `已加载原始字节 (${state.bytesA.byteLength} B) · 容器头/清单异常，可切换「损坏抢救」`;
+      $("summaryStats").textContent = `已加载原始字节 (${state.bytesA.byteLength} B) · 容器头/清单异常，可切换「预览修复与抢救」`;
       $("pageTree").innerHTML = "";
       $("varList").innerHTML = "无";
     }
@@ -2711,7 +2758,7 @@ self.onmessage = async (ev) => {
     if (state.tab === "inspect") {
       if (!r) {
         $("inspectMeta").textContent = `无法常规解析：${state.inspectErr || "文件损坏"}`;
-        $("canvasHost").innerHTML = `<div class="card"><div class="card-title">容器可能已损坏 <span class="pill err">需抢救</span></div><div style="font-size:12px;color:var(--muted)">建议切换到顶部「损坏抢救 Repair」标签执行无损 gzip 打捞重建。</div><div><button class="btn primary" id="jumpRepair">前往损坏抢救</button></div></div>`;
+        $("canvasHost").innerHTML = `<div class="card"><div class="card-title">容器可能已损坏 <span class="pill err">需抢救</span></div><div style="font-size:12px;color:var(--muted)">建议切换到顶部「预览修复与抢救」标签抢救完整记录。</div><div><button class="btn primary" id="jumpRepair">前往修复</button></div></div>`;
         $("jumpRepair").onclick = () => setTab("repair");
       } else {
         $("inspectMeta").textContent = `${state.nameA} · ${r.format} · SHA-256 ${r.sha256.slice(0, 12)}… · ${r.bytes} B`;
@@ -2782,25 +2829,27 @@ self.onmessage = async (ev) => {
     if (state.tab === "repair") {
       const rr = state.repairRes;
       let body = `<div class="card">
-        <div class="card-title"><span>损坏 .rp 外科抢救 (本地无上传)</span><span class="pill">输入 ${state.bytesA.byteLength} B</span></div>
-        <div style="font-size:12px;color:var(--muted)">逐字节扫描 gzip 记录并使用纯 JS RFC 1951 引擎校验 CRC32/ISIZE，重建可读容器与版本头、修复悬空引用并列出明确丢弃台账。</div>
+        <div class="card-title"><span>修复旧工程预览或抢救损坏的 .rp（仅本地处理）</span><span class="pill">输入 ${state.bytesA.byteLength} B</span></div>
+        <div style="font-size:12px;color:var(--muted)">结构完整时，只在副本中补齐空的 HTML 预览配置，保留已有设置。文件损坏时，扫描完整记录并重建工程，列出丢弃项。</div>
         <div class="row">
           <label class="chk"><input id="chkAllowEmpty" type="checkbox" />允许 0 页回退空白工程 (allowEmpty)</label>
-          <button id="btnRunRepair" class="btn primary">执行抢救</button>
+          <button id="btnRunRepair" class="btn primary">修复副本</button>
         </div>
       </div>`;
       if (rr) {
         const rep = rr.report;
         const ok3 = rep.structure.unparseable === 0 && rep.structure.danglingRefs === 0 && rep.structure.problems === 0;
+        const action = rep.mode === "preview-defaults" ? "已补齐空 HTML 预览配置" :
+          rep.mode === "unchanged" ? "保留原文件内容" : "已重建工程";
         const ledger = rep.discarded.length
           ? `<table class="ledger"><thead><tr><th>类型</th><th>位置</th><th>说明</th></tr></thead><tbody>${rep.discarded.map(d => `<tr><td><code>${esc(d.kind)}</code></td><td>${esc(d.page || d.record || d.key || "-")}</td><td>${esc(d.reason)}</td></tr>`).join("")}</tbody></table>`
-          : `<div style="font-size:12px;color:var(--ok)">0 丢弃项，完整无损打捞。</div>`;
+          : `<div style="font-size:12px;color:var(--ok)">没有丢弃记录。</div>`;
         body += `<div class="card">
-          <div class="card-title"><span>抢救结果：RP${rep.version}（${rr.elapsedMs.toFixed(1)} ms）</span><span class="pill ${ok3?"ok":"err"}">${ok3?"结构三零通过":"存在结构异常"}</span></div>
-          <div class="kv"><span>打捞统计</span><code>${rep.salvaged.pages} 页 / ${rep.salvaged.widgets} 元件 / ${rep.salvaged.panelStates} 面板状态 / ${rep.salvaged.interactions} 交互 / ${rep.salvaged.globalVariables} 变量</code></div>
+          <div class="card-title"><span>${action} · RP${rep.version}（${rr.elapsedMs.toFixed(1)} ms）</span><span class="pill ${ok3?"ok":"err"}">${ok3?"结构三零通过":"存在结构异常"}</span></div>
+          <div class="kv"><span>副本内容</span><code>${rep.salvaged.pages} 页 / ${rep.salvaged.widgets} 元件 / ${rep.salvaged.panelStates} 面板状态 / ${rep.salvaged.interactions} 交互 / ${rep.salvaged.globalVariables} 变量</code></div>
           <div class="kv"><span>输出大小</span><code>${rep.outputBytes} B</code></div>
           <div class="row">
-            <button id="btnDlRepaired" class="btn ok">下载抢救版 .rp</button>
+            <button id="btnDlRepaired" class="btn ok">下载修复副本 .rp</button>
             <button id="btnInspectRepaired" class="btn">在透视台检查结果</button>
           </div>
           <h3>丢弃与修复台账（${rep.discardedCount} 项）</h3>
@@ -2907,10 +2956,10 @@ self.onmessage = async (ev) => {
 
   async function runRepair(opts = {}) {
     if (!state.bytesA) return;
-    $("statusText").textContent = "Worker 外科抢救中...";
+    $("statusText").textContent = "正在修复副本...";
     const res = await callWorker({ op: "repair", a: state.bytesA.slice(0), opts });
     state.repairRes = res;
-    $("statusText").textContent = `抢救完成（${res.elapsedMs.toFixed(1)} ms，${res.report.salvaged.pages} 页）`;
+    $("statusText").textContent = `修复完成（${res.elapsedMs.toFixed(1)} ms，${res.report.salvaged.pages} 页）`;
     render();
     return res;
   }
