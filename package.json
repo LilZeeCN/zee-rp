@@ -140,6 +140,7 @@
     }
   },
   "files": [
+    ".github/pull_request_template.md",
     ".github/workflows/test.yml",
     "ATTRIBUTION.md",
     "LICENSE",
