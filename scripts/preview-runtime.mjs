@@ -1189,10 +1189,8 @@ function defaultProofDirectory(owner, workDir) {
   }
 }
 
-// Axure RP9/11 official HTML renders a field hint as the real input value and
-// ignores DOM-only assignments until a trusted keydown retires the hint. Seed
-// the edit with one real key, then use insertText so arbitrary Unicode values
-// still work and Axure's own input listeners see the final text.
+// Leave the Axure hint in place until the actual edit. Its input listener
+// retires the hint without a synthetic character entering business logic.
 export async function fillOfficialAxureText(page, inputId, value) {
   const text = String(value ?? '');
   const selectInput = () => page.evaluate(`(() => {
@@ -1203,7 +1201,8 @@ export async function fillOfficialAxureText(page, inputId, value) {
         const el = w.document.getElementById(${JSON.stringify(inputId)});
         if (el) {
           el.focus();
-          if (typeof el.select === 'function') el.select();
+          if (${!text}) el.value = '';
+          else if (typeof el.select === 'function') el.select();
           return true;
         }
         for (let n = 0; n < w.frames.length; n++) { try { if (w.frames[n].document) wins.push(w.frames[n]); } catch {} }
@@ -1212,17 +1211,7 @@ export async function fillOfficialAxureText(page, inputId, value) {
     return false;
   })()`);
   if (!(await selectInput())) throw Object.assign(new Error(`无法聚焦输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
-  const key = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 };
-  await page.send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: 'a', unmodifiedText: 'a' });
-  await page.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
-  if (!text) {
-    const backspace = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 };
-    await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'keyDown' });
-    await page.send('Input.dispatchKeyEvent', { ...backspace, type: 'keyUp' });
-    return;
-  }
-  if (!(await selectInput())) throw Object.assign(new Error(`无法重新选择输入框 "${inputId}"。`), { code: 'E_PREVIEW_INPUT' });
-  await page.send('Input.insertText', { text });
+  if (text) await page.send('Input.insertText', { text });
 }
 
 export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) {
