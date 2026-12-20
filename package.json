@@ -24,7 +24,7 @@
     "zee-rp": "./bin/axure.mjs",
     "zee-rp-mcp": "./bin/mcp.mjs"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=18"
   },

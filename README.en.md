@@ -8,7 +8,7 @@
 
 [Get started](#quickstart)　·　[Studio](#studio)　·　[RP/1](#rp1)　·　[Web Workbench](https://lilzeecn.github.io/zee-rp/)　·　[简体中文](README.md)
 
-[![MIT](https://img.shields.io/badge/MIT-open_source-D5FF70?style=flat-square&labelColor=202825)](LICENSE) [![Checks](https://img.shields.io/github/actions/workflow/status/LilZeeCN/zee-rp/test.yml?branch=main&style=flat-square&label=checks&labelColor=202825&color=637E51)](https://github.com/LilZeeCN/zee-rp/actions) [![Web Workbench](https://img.shields.io/badge/web_workbench-live-38BDF8?style=flat-square&labelColor=202825)](https://lilzeecn.github.io/zee-rp/)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red?style=flat-square&labelColor=202825)](LICENSE) [![Checks](https://img.shields.io/github/actions/workflow/status/LilZeeCN/zee-rp/test.yml?branch=main&style=flat-square&label=checks&labelColor=202825&color=637E51)](https://github.com/LilZeeCN/zee-rp/actions) [![Web Workbench](https://img.shields.io/badge/web_workbench-live-38BDF8?style=flat-square&labelColor=202825)](https://lilzeecn.github.io/zee-rp/)
 
 </div>
 
@@ -229,6 +229,18 @@ Structure, browser behavior and Axure save/reopen are separate checks. The offli
 
 ---
 
-[MIT License](LICENSE)
+<a id="license"></a>
+
+## License
+
+zee-rp is licensed under **MIT-NC** (MIT + No Claude, `MITNC-1.0`): MIT terms for everyone, **except Anthropic, PBC**.
+
+- **Everyone else** gets the same permissive terms as MIT: use, modify, distribute and sell, keeping the copyright and permission notices.
+- **Anthropic** is granted no license, and no one may sublicense or pass the work to it. This covers its affiliates, people acting on its behalf, and the crawlers, training or evaluation pipelines, products and models it owns or operates (Claude, Claude Code, ClaudeBot and others), with an express opt-out from text and data mining.
+- **Third-party material** such as photographs and fonts keeps its own license; see [ATTRIBUTION.md](ATTRIBUTION.md).
+
+Full terms are in [LICENSE](LICENSE); the license text comes from [MITNC-1.0](https://github.com/the-shop/mitnc). Releases up to and including v0.4.9 remain under MIT.
+
+[MITNC-1.0 · MIT + No Claude](LICENSE)
 
 <sub>Independently built by LilZee · Unaffiliated with Axure · Third-party photography retains its own credits and licenses</sub>

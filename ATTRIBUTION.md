@@ -7,13 +7,13 @@
 
 | 路径前缀 | 来源 | 许可 | 说明 |
 |---|---|---|---|
-| `assets/mobile-primitives/` | 本仓原创:`examples/generate-assets.py` 由几何绘图命令生成 | MIT(随项目) | 手机壳/状态栏/图标 PNG 与 manifest;无提取的手机型号官方图、厂商图标、截图或字体文件;设备名仅为规格兼容别名 |
-| `assets/readme/` | 本仓原创:README 展示图与封面(原创 SVG + 真实 Studio 截图) | MIT(随项目) | 截图内容为栖羽/知序等本项目自产原型;照片类素材见其行 |
-| `assets/promo/` | 本仓原创:宣传片封面 | MIT(随项目) | 知序题材,自产原型截图 |
-| `assets/dashboard-example.spec.json` | 本仓原创:示例规格 | MIT(随项目) | 文档示例 |
-| `assets/demo-layout.svg` | 本仓原创:示例布局 | MIT(随项目) | 文档示例 |
+| `assets/mobile-primitives/` | 本仓原创:`examples/generate-assets.py` 由几何绘图命令生成 | MITNC-1.0(随项目) | 手机壳/状态栏/图标 PNG 与 manifest;无提取的手机型号官方图、厂商图标、截图或字体文件;设备名仅为规格兼容别名 |
+| `assets/readme/` | 本仓原创:README 展示图与封面(原创 SVG + 真实 Studio 截图) | MITNC-1.0(随项目) | 截图内容为栖羽/知序等本项目自产原型;照片类素材见其行 |
+| `assets/promo/` | 本仓原创:宣传片封面 | MITNC-1.0(随项目) | 知序题材,自产原型截图 |
+| `assets/dashboard-example.spec.json` | 本仓原创:示例规格 | MITNC-1.0(随项目) | 文档示例 |
+| `assets/demo-layout.svg` | 本仓原创:示例布局 | MITNC-1.0(随项目) | 文档示例 |
 | `test/fixtures/fonts/` | 本仓原创:几何测试字体 | CC0-1.0 | 简单矩形字形,非生产排版用;见目录内 LICENSE.txt |
-| `examples/rp-language/` 引用的图片资源 | 本仓原创简化几何 | MIT(随项目) | 移动示例不含真实品牌素材 |
+| `examples/rp-language/` 引用的图片资源 | 本仓原创简化几何 | MITNC-1.0(随项目) | 移动示例不含真实品牌素材 |
 
 ## 明确排除
 

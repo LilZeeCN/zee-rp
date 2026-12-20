@@ -1,4 +1,4 @@
-"""Generate original MIT-licensed demo artwork; no vendor assets or fonts are copied."""
+"""Generate original demo artwork under the project license (MITNC-1.0); no vendor assets or fonts are copied."""
 import json
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont

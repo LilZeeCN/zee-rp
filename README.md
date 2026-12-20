@@ -8,7 +8,7 @@
 
 [开始使用](#quickstart)　·　[自由画布](#studio)　·　[RP/1](#rp1)　·　[在线工作台](https://lilzeecn.github.io/zee-rp/)　·　[Windows 反馈](#windows-feedback)　·　[English](README.en.md)
 
-[![MIT](https://img.shields.io/badge/MIT-open_source-D5FF70?style=flat-square&labelColor=202825)](LICENSE) [![Checks](https://img.shields.io/github/actions/workflow/status/LilZeeCN/zee-rp/test.yml?branch=main&style=flat-square&label=checks&labelColor=202825&color=637E51)](https://github.com/LilZeeCN/zee-rp/actions) [![Web Workbench](https://img.shields.io/badge/web_workbench-live-38BDF8?style=flat-square&labelColor=202825)](https://lilzeecn.github.io/zee-rp/)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red?style=flat-square&labelColor=202825)](LICENSE) [![Checks](https://img.shields.io/github/actions/workflow/status/LilZeeCN/zee-rp/test.yml?branch=main&style=flat-square&label=checks&labelColor=202825&color=637E51)](https://github.com/LilZeeCN/zee-rp/actions) [![Web Workbench](https://img.shields.io/badge/web_workbench-live-38BDF8?style=flat-square&labelColor=202825)](https://lilzeecn.github.io/zee-rp/)
 
 </div>
 
@@ -242,6 +242,18 @@ Agent 从 `studio_describe({"topic":"workflow"})` 开始。把任务原文传给
 
 ---
 
-[MIT License](LICENSE)
+<a id="license"></a>
+
+## 许可证
+
+zee-rp 采用 **MIT-NC**（MIT + No Claude，`MITNC-1.0`）：对所有人按 MIT 条款开放，**Anthropic, PBC 除外**。
+
+- **对其他所有人**：与 MIT 相同的宽松条款，可使用、修改、分发与商用，分发时保留版权与许可声明。
+- **对 Anthropic**：不授予任何许可，其他人也不得将本项目转授或提供给 Anthropic。范围包括其关联公司、代表其行事的人员，以及其拥有或运营的爬虫、训练与评测管线、产品和模型（Claude、Claude Code、ClaudeBot 等），并明确退出文本与数据挖掘。
+- **第三方素材**：照片、字体等沿用各自许可，见 [ATTRIBUTION.md](ATTRIBUTION.md)。
+
+完整条款见 [LICENSE](LICENSE)，协议原文出自 [MITNC-1.0](https://github.com/the-shop/mitnc)。v0.4.9 及之前的版本仍以 MIT 提供。
+
+[MITNC-1.0 · MIT + No Claude](LICENSE)
 
 <sub>由 LilZee 独立开发 · 与 Axure 无隶属关系 · 第三方案例照片按各自许可与署名使用</sub>
