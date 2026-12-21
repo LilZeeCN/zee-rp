@@ -94,6 +94,6 @@ try {
   await server.connect(new StdioServerTransport());
 } catch (error) {
   resident?.close();
-  console.error(error.code === 'ERR_MODULE_NOT_FOUND' ? 'MCP 需要可选依赖：在 zee-rp 目录运行 npm ci --ignore-scripts。核心 CLI 无需安装依赖。' : error.message);
+  console.error(error.code === 'ERR_MODULE_NOT_FOUND' ? 'MCP 依赖缺失，请在 zee-rp 源码目录运行 npm ci --ignore-scripts。核心 CLI 无需安装依赖。' : error.message);
   process.exitCode = 1;
 }

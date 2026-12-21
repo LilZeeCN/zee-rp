@@ -569,7 +569,7 @@ TEXT = {"text", "fontFamily", "fontSize", "size", "fontWeight", "weight", "color
 BOX = {"layout", "padding", "gap", "align", "justify", "wrap", "equalHeight", "columns",
        "columnGap", "rowGap", "children", "fill", "stroke", "radius", "corners"} | STYLE_EXTRAS
 NODE_PROPS = {
-    "box": BOX,
+    "box": BOX | {"tableColumns"},
     "path": {"points", "fill", "stroke", "rotation", "opacity", "strokeWidth"},
     "card": BOX | {"variant"},
     "label": TEXT | {"wrap", "lineGap", "lineHeight", "maxLines", "fill", "stroke", "radius", "corners", "textPaddingX"} | STYLE_EXTRAS,

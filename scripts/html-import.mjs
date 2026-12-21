@@ -6,6 +6,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertNotProtected, resolveWorkDir } from './engine.mjs';
 import { spawnPythonSync } from './python.mjs';
+import { nativeTableGrid } from './native-scene.mjs';
 import { findChromeExecutable, launchChrome } from '../studio/cdp.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -285,7 +286,8 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       const fontWeight = Number.isFinite(rawWeight) ? rawWeight : 400;
       const rawLh = parseFloat(cs.lineHeight);
       const lineHeight = Number.isFinite(rawLh) && rawLh > 0 ? Math.round(rawLh) : undefined;
-      const textAlign = ['center', 'right', 'left'].includes(cs.textAlign) ? cs.textAlign
+      const textAlign = tag === 'TH' && cs.textAlign === '-webkit-center' ? 'center'
+        : ['center', 'right', 'left'].includes(cs.textAlign) ? cs.textAlign
         : design && ['start', 'end'].includes(cs.textAlign)
           ? ((cs.textAlign === 'start') === (cs.direction === 'rtl') ? 'right' : 'left') : undefined;
       const letterSpacing = design && parseFloat(cs.letterSpacing);
@@ -293,8 +295,14 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       const fontFamily=design&&requestedFamily&&!/^[\p{L}\p{N}_. -]{1,100}$/u.test(requestedFamily) ? undefined : requestedFamily;
       if(design&&requestedFamily&&!fontFamily)warn(el,'unsafe or unsupported font family ignored');
 
+      const tablePart = ({TABLE:'table', THEAD:'rowgroup', TBODY:'rowgroup', TFOOT:'rowgroup',
+        TR:'row', TD:'cell', TH:'cell'})[tag] ?? el.getAttribute('role');
+      const cell = ['cell','columnheader','rowheader','gridcell'].includes(tablePart);
       const base = {
         domId: el.id || null,
+        ...(['table','row','rowgroup'].includes(tablePart) ? {tablePart} : {}),
+        ...(cell ? {tablePart: [el.colSpan, el.rowSpan].every(v=>v === undefined || v === 1)
+          && !el.hasAttribute('aria-colspan') && !el.hasAttribute('aria-rowspan') ? 'cell' : 'span'} : {}),
         ...(design ? { name: el.getAttribute('data-rp-name') || undefined, keep: !!el.id,
           order: cs.position==='static' ? 0 : (Number(cs.zIndex) || 0) * 2 + 1 } : {}),
         tag,
@@ -459,7 +467,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
           const largestFont = Math.max(fontSize, ...spans.map(span => span.fontSize));
           const isPara = ink.height > largestFont * 1.65;
           const distinct = new Set(spans.map(({ fontSize, fontWeight, color }) => [fontSize, fontWeight, color].join('/')));
-          const extraW = !isPara ? Math.max(w, Math.ceil(ink.width + padL + padR + 2)) : w;
+          const extraW = !cell && !isPara ? Math.max(w, Math.ceil(ink.width + padL + padR + 2)) : w;
           const parentRect = el.parentElement?.getBoundingClientRect?.();
           const flushRight = Boolean(parentRect && parentRect.width > 0 && Math.abs(parentRect.right - rect.right) <= 2 && rect.left - parentRect.left > 24);
           const adjAbsX = extraW > w && flushRight ? Math.max(Math.round(parentRect.left + sx), absX - (extraW - w)) : absX;
@@ -469,7 +477,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
             ...(letterSpacing ? { letterSpacing } : {}),
             absX: adjAbsX,
             w: extraW,
-            textPaddingX: fill || borders.stroke ? Math.round((padL + padR) / 2) : 0,
+            textPaddingX: cell || fill || borders.stroke ? Math.round((padL + padR) / 2) : 0,
             ...(distinct.size > 1 && !fullText.includes('\n') ? { spans } : {}),
             kind: isPara ? 'paragraph' : 'label',
             text: txt,
@@ -502,6 +510,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
         if (parsed) children.push(parsed);
       }
       if (design) children.sort((a,b)=>a.order-b.order);
+      if (cell && !children.length) return {...base,kind:'label',text:'',fontSize,fontWeight,color,fontFamily,textAlign};
       if (!children.length && !fill && !borders.stroke && !shadow && !(late&&el.id)) return null;
       return { ...base, kind: 'box', children };
     };
@@ -558,6 +567,7 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
     && Array.isArray(cur.children)
     && cur.children.length === 1
     && !cur.keep
+    && (!cur.tablePart || cur.tablePart === 'rowgroup')
     && cur !== state.rootRef
   ) {
     cur = cur.children[0];
@@ -583,6 +593,7 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
   };
 
   if (cur.name) out.name=cur.name;
+  if (cur.tablePart) state.tableParts.set(id, cur.tablePart);
   if (state.editableDesign && state.usedExactIds.has(id) && cur.domId!==id)
     throw Object.assign(Error('HTML id conflicts with a generated RP/1 id: '+id), { code:'E_DESIGN_ID' });
   if (cur.domId && !state.nodesByDomId.has(cur.domId)) state.nodesByDomId.set(cur.domId, out);
@@ -839,6 +850,81 @@ export async function importHtmlToRp1Spec(input, {
 
 export { extractInBrowserDom };
 
+// Only semantic HTML tables qualify. Delay conversion until after action and
+// repeater binding so a row with behavior never disappears into a static grid.
+export function promoteHtmlTables(root, parts, events = []) {
+  const tables = [];
+  if (!parts.size) return tables;
+  const referenced = new Set();
+  function collectRefs(value) {
+    if (typeof value === 'string') referenced.add(value.split('/').at(-1));
+    else if (value && typeof value === 'object') {
+      for (const [key,child] of Object.entries(value)) if (key !== 'type') collectRefs(child);
+    }
+  }
+  collectRefs(events);
+  const plain = n => !n.on && !referenced.has(n.id) && !n.radius && !n.shadow && n.opacity === undefined
+    && (!n.fill || /^#[a-f0-9]{6}$/i.test(n.fill));
+  const sides = ['borderLeft','borderTop','borderRight','borderBottom'];
+  const mask = n => sides.reduce((bits,key,i) => n[key] ? bits | (1 << i) : bits, 0) || n.borderSides || 15;
+  // A TableCell has a single stroke style. Transfer row separators and
+  // outside edges only when that style can represent all visible sides.
+  function transferEdges(cell, owner, edges) {
+    if (!owner?.stroke || !(mask(owner) & edges)) return true;
+    if (cell.stroke && (cell.stroke !== owner.stroke || cell.strokeWidth !== owner.strokeWidth)) return false;
+    cell.borderSides = (cell.stroke ? mask(cell) : 0) | (mask(owner) & edges);
+    for (const key of sides) delete cell[key];
+    cell.stroke = owner.stroke;
+    cell.strokeWidth = owner.strokeWidth;
+    return true;
+  }
+  function project(table) {
+    if (table.type !== 'box' || !plain(table)) return;
+    const rows = [];
+    for (const section of table.children ?? []) {
+      if (parts.get(section.id) === 'row') rows.push([section, null]);
+      else if (parts.get(section.id) === 'rowgroup' && plain(section) && !section.name) {
+        for (const row of section.children ?? []) rows.push([row, section]);
+      } else return;
+    }
+    const columns = rows[0]?.[0].children?.length;
+    if (!columns) return;
+    const cells = [];
+    for (const [r,[row, section]] of rows.entries()) {
+      if (parts.get(row.id) !== 'row' || !plain(row) || row.name || row.children?.length !== columns) return;
+      for (const [c,cell] of row.children.entries()) {
+        if (parts.get(cell.id) !== 'cell' || !['label','paragraph'].includes(cell.type) || !plain(cell)) return;
+        const fill = cell.fill ?? row.fill ?? section?.fill ?? table.fill;
+        const flat = {...cell, ...(fill ? {fill} : {}), x:cell.x + row.x + (section?.x ?? 0), y:cell.y + row.y + (section?.y ?? 0)};
+        const outside = (c === 0 ? 1 : 0) | (c === columns - 1 ? 4 : 0);
+        if (!transferEdges(flat,row,outside | 2 | 8)
+          || !transferEdges(flat,section,outside | (row === section?.children[0] ? 2 : 0) | (row === section?.children.at(-1) ? 8 : 0))
+          || !transferEdges(flat,table,outside | (r === 0 ? 2 : 0) | (r === rows.length - 1 ? 8 : 0))) return;
+        cells.push(flat);
+      }
+    }
+    // Browsers give plain HTML tables 2px border-spacing by default. Only
+    // absorb these gaps where neither borders nor backgrounds would grow.
+    const unpainted = cells.every(c => !c.stroke && !c.fill);
+    const grid = nativeTableGrid(cells, columns, table.w, table.h, unpainted ? 2 : 1);
+    if (!grid) return;
+    for (const [i,cell] of cells.entries()) {
+      const r = Math.floor(i / columns), c = i % columns;
+      Object.assign(cell, {x:grid.xs[c], y:grid.ys[r], w:grid.widths[c], h:grid.heights[r]});
+    }
+    for (const key of ['fill','stroke','strokeWidth','borderSides',...sides]) delete table[key];
+    table.children = cells;
+    table.tableColumns = columns;
+    tables.push({id:table.id, type:'table', name:table.name ?? table.id, rowCount:rows.length, columnCount:columns});
+  }
+  function visit(node) {
+    if (parts.get(node.id) === 'table') project(node);
+    for (const child of node.children ?? []) visit(child);
+  }
+  visit(root);
+  return tables;
+}
+
 export function normalizeHtmlSnapshot(extracted, {
   vp, domain, assetsDir, fitCanvas, name, effectiveDomain, localHtmlPath, targetUrl, editableDesign=false,
 }) {
@@ -854,6 +940,7 @@ export function normalizeHtmlSnapshot(extracted, {
       imageCount: 0,
       svgCount: 0,
       nodesByDomId: new Map(),
+      tableParts: new Map(),
       bgHistogram: new Map(),
       textHistogram: new Map(),
     };
@@ -934,7 +1021,8 @@ export function normalizeHtmlSnapshot(extracted, {
       formControlCount: state.formControlCount, imageCount: state.imageCount, svgCount: state.svgCount,
       ...(editableDesign ? { warnings: extracted.warnings } : {}),
     };
-    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns };
+    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns, tableParts: state.tableParts };
+    promoteHtmlTables(rootNode, state.tableParts, [...state.nodesByDomId.values()].map(n=>n.on).filter(Boolean));
     const dslProc = spawnPythonSync(['-B', '-c', `
 import json, sys
 sys.path.insert(0, sys.argv[1])

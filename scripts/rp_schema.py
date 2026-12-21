@@ -158,7 +158,7 @@ def language_schema():
         "slots": ref("slots"),
         "rowHeight": positive_int, "pageSize": positive_int, "rowGap": nonnegative_int,
         "layout": ref("layout"), "justify": ref("justify"),
-        "native": {"const": True}, "equalHeight": boolean_t, "columns": positive_int, "padding": padding,
+        "native": {"const": True}, "equalHeight": boolean_t, "columns": positive_int, "tableColumns": positive_int, "padding": padding,
         "variant": ref("variant"),
         "wrap": boolean_t, "smooth": boolean_t,
         "italic": boolean_t, "underline": boolean_t, "strikethrough": boolean_t,

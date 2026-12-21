@@ -88,6 +88,8 @@ page #details
 
 准备 **Node.js 18+** 和 **Python 3.10+**。空白工程和基础 RP/1 布局可直接离线生成。
 
+安装或更新 MCP 推荐使用 **Node.js 22 或 24**。SDK 的 HTTP 适配器要求 Node.js 20+。在 Node.js 18 上，npm 默认会报告 `EBADENGINE` 警告，stdio 仍可用。启用 `engine-strict` 时请先升级 Node.js。
+
 ### 已有原型哪里不对？直接点给 AI 看
 
 用 `zee-rp preview-issue record <文件.rp>` 打开本地 Axure 官方预览，录下点击路径、写一句问题，再复制给 AI。也能把同一段操作重放在改稿副本上。

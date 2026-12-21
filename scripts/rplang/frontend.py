@@ -2102,9 +2102,9 @@ class Frontend:
             elif key == "maxLength":
                 if type(value) is not int or not 0 <= value <= 2147483647:
                     fail("E_INPUT", pp, "maxLength must be a nonnegative 32-bit integer")
-            elif key == "columns":
+            elif key in {"columns", "tableColumns"}:
                 if type(value) is not int or value < 1:
-                    fail("E_TYPE", pp, "columns must be a positive integer")
+                    fail("E_TYPE", pp, f"{key} must be a positive integer")
             elif key == "padding":
                 vals = value if isinstance(value, list) else [value]
                 if len(vals) not in (1, 2, 4):

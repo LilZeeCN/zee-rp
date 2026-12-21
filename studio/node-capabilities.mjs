@@ -192,6 +192,11 @@ function buildNodePropertyCapability(type, field, { operation = 'edit', node = n
   }
 
   let matched = false;
+  if (type === 'box' && field === 'tableColumns') {
+    result.surfaces.canvas = result.surfaces.runtime = fact('metadata', '画布按子节点原有布局显示单元格', 'studio/scene-resolver.mjs');
+    result.surfaces.native = fact('implemented', '连续矩形网格按行导出为原生 Table 和 TableCell', 'scripts/native-scene.mjs');
+    return result;
+  }
   const consumes = (fields, consumer, reason, native = false) => {
     if (fields.includes(field)) {
       matched = true;

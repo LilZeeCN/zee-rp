@@ -1535,7 +1535,10 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             has_opt = _has_optical_fx(node)
             v_align = node.get("verticalAlignment", node.get("_text_v_align"))
             material = _native_material(node, theme_dict)
-            if not node.get("icon") and not has_native_style and not material and (has_opt or ((fill_h or stroke_h) and aln in ("left", "right") and nw >= 36)) and txt is not None and str(txt) != "":
+            # An explicit inset belongs to the text widget. Splitting its face
+            # from its text makes each measured table cell a separate group.
+            inset = node.get("textPaddingX")
+            if not node.get("icon") and not has_native_style and not material and (has_opt or (inset is None and (fill_h or stroke_h) and aln in ("left", "right") and nw >= 36)) and txt is not None and str(txt) != "":
                 tw, _ = measure_text(txt, fsz, fwt)
                 pad_x = 0 if aln == "center" else min(int(node.get("textPaddingX", 10)), max(0, (nw - max(1, tw - 8)) // 2))
                 if has_opt or pad_x >= 4:
@@ -1586,7 +1589,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                         "resizingConstraints": {"hasFixedLeft": True, "hasFixedRight": False, "hasFixedTop": True, "hasFixedBottom": False, "hasFixedWidth": True, "hasFixedHeight": True},
                         "itemType": 0, "effects": [], "scene": {"items": [bg_shape, txt_shape]},
                     }
-            if not has_native_style and resolved_spans and len(resolved_spans) > 1 and not fill_h and not stroke_h:
+            if not node.get("_table_cell") and not has_native_style and resolved_spans and len(resolved_spans) > 1 and not fill_h and not stroke_h:
                 max_sp_sz = max(snap_token(sp.get("fontSize", sp.get("size", fsz)), FONT_SIZE_TOKENS) for sp in resolved_spans)
                 span_layout = []
                 rel_x = 0
@@ -1667,6 +1670,12 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 rotation=node.get("rotation"),
                 v_align=v_align, line_height=node.get("lineHeight"),
             )
+            if inset:
+                shape["nativePaddingX"] = inset
+            if node.get("_table_cell") and not txt:
+                # Unlike a transparent standalone shape, a blank cell has
+                # its own geometry and needs no placeholder space.
+                shape.pop("text", None)
             if material:
                 shape["nativeMaterial"] = material
             if node.get("icon"):
@@ -1683,6 +1692,19 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 return {"itemType": 0, "id": next_id(), "name": name, "visible": True,
                         "rect": shape["rect"], "scene": {"items": [shape, glyph]}}
             return shape
+        # A table has one owner. Keep the ordinary text shapes for preview
+        # and pass their row-major ordering to the native writer.
+        if "tableColumns" in node:
+            cols = node["tableColumns"]
+            cells = node.get("children", [])
+            if (type(cols) is not int or cols < 1 or not cells or len(cells) % cols
+                    or any(c.get("type") != "label" for c in cells)
+                    or node.get("fill") or node.get("stroke") or node.get("rotation") or _native_material(node, theme_dict)):
+                raise ValueError(f"Native table {name} requires complete rows of text cells with paint on the cells")
+            items = [walk({**cell, "_table_cell": True, "textPaddingX": cell.get("textPaddingX", 0)}, cur_modal) for cell in cells]
+            return {"itemType": 0, "id": next_id(), "name": name, "visible": True,
+                    "rect": {"location": {"x": nx, "y": ny}, "size": {"width": nw, "height": nh}},
+                    "tableColumns": cols, "scene": {"items": items}}
         # Vector / Container
         fill_h = resolve_color(node.get("fill"), theme_dict)
         stroke_h = resolve_color(node.get("stroke"), theme_dict)

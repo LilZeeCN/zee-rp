@@ -1155,6 +1155,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
   }
 
   // Layout is resolved to explicit stack coordinates so ResolvedScene is the single geometry authority
+  if (out.type === 'box' && node.tableColumns !== undefined) out.tableColumns = node.tableColumns;
   if (out.type === 'box' && Array.isArray(node.children) && node.children.length > 0) {
     out.layout = 'stack';
     out.padding = 0;
@@ -1561,7 +1562,7 @@ function assertDesignRequirements(lineage, pages) {
   }));
   for(const wanted of lineage.requiredNative??[]){
     const found=[...nodesForPage].some(([page,nodes])=>(!wanted.page||page===wanted.page)
-      && nodes.some(n=>(n.type==='input'&&n.multiline?'textarea':n.type)===wanted.type
+      && nodes.some(n=>(n.type==='box'&&n.tableColumns?'table':n.type==='input'&&n.multiline?'textarea':n.type)===wanted.type
         && (!wanted.target||n.id===wanted.target)));
     if(!found) throw Object.assign(Error('A required native widget was removed: '+wanted.type
       +(wanted.target?' '+wanted.target:'')+'; export did not overwrite an existing file.'),{code:'E_DESIGN_REQUIRED_NATIVE'});

@@ -1,6 +1,6 @@
 {
   "name": "zee-rp",
-  "version": "0.4.9",
+  "version": "0.4.10",
   "private": false,
   "type": "module",
   "description": "AI-native engine and MCP server to read, surgically edit, and generate editable Axure (.rp) prototypes",
@@ -130,14 +130,12 @@
     "test:studio-native-import": "node --test test/studio-native-layout-import-check.mjs",
     "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
-  "optionalDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.1",
-    "ws": "8.22.0"
+  "dependencies": {
+    "@hono/node-server": "^2.1.3",
+    "@modelcontextprotocol/sdk": "^1.32.3"
   },
-  "overrides": {
-    "@modelcontextprotocol/sdk": {
-      "@hono/node-server": "1.19.9"
-    }
+  "optionalDependencies": {
+    "ws": "^8.23.4"
   },
   "files": [
     ".github/pull_request_template.md",

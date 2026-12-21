@@ -73,6 +73,92 @@ async function session(t,name) {
   return {client,dir,call};
 }
 
+test('MCP exports a native HTML table and Studio edits a single cell without ungrouping', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'order-grid');
+  const output=join(dir,'orders.rp');
+  const html=`<style>table{border-collapse:collapse}td,th{width:140px;height:38px;padding:0 12px;border:1px solid #ccddee}
+    thead{background:#dceafe}tbody tr:first-child{background:#f1f5f9}td:last-child{text-align:right}</style>
+    <h1>采购订单</h1><table id="orders"><thead><tr><th>门店</th><th>状态</th><th>金额</th></tr></thead>
+    <tbody><tr><td>滨江店</td><td>已入库</td><td id="amount">555.00</td></tr>
+    <tr><td>湖滨店</td><td></td><td>320.00</td></tr></tbody></table>`;
+  const frozen=await call('generate_prototype',{output,design:{html,viewport:desktop,requiredNative:[{type:'table',target:'orders'}]}});
+  const built=await call('generate_prototype',{output,design:{draft:frozen.draft,mapping:{}}});
+  assert(built.editorHandoff.nativeSlots.some(s=>s.id==='orders'&&s.type==='Table'&&s.rowCount===3&&s.columnCount===3));
+  function verify(path,amount){
+    const widgets=readRp(readFileSync(path),{full:true,includeLayout:true}).pages[0].widgets;
+    const tables=widgets.filter(w=>w.type==='Table'),cells=widgets.filter(w=>w.type==='TableCell');
+    assert.equal(tables.length,1);
+    assert(widgets.filter(w=>w.type==='Layer').length<=2);
+    const {rows,columns,cells:refs}=tables[0].raw;
+    assert.deepEqual([rows,columns],[3,3]);
+    assert.deepEqual(refs.map(c=>c.ref),cells.map(c=>c.className+'#'+c.id));
+    assert.deepEqual(cells.map(c=>c.text??''),['门店','状态','金额','滨江店','已入库',amount,'湖滨店','','320.00']);
+    assert.equal(cells[0].nativeLayout.fill,'#DCEAFE');
+    assert.equal(cells[3].nativeLayout.fill,'#F1F5F9');
+    assert.equal(cells[5].nativeLayout.textAlign,'right');
+  }
+  verify(output,'555.00');
+  const projectDir=join(dir,'edit'),{url}=await call('studio_open_project',{projectDir,sourcePath:built.source,port:0});
+  try{
+    const ctx=await call('studio_inspect',{url,view:'context'});
+    const edit=await call('studio_command',{url,pageId:'page_1',baseRevision:ctx.appliedRevision,
+      idempotencyKey:'single-cell',commands:[{type:'setText',nodeId:'amount',text:'628.50'}]});
+    const edited=join(dir,'edited.rp');
+    await call('studio_export',{url,baseRevision:edit.appliedRevision,format:'rp',outRpPath:edited});
+    verify(edited,'628.50');
+    verify(output,'555.00');
+  }finally{await call('studio_open_project',{action:'close',url,projectDir});}
+});
+
+test('HTML table defaults keep blank cells and distinguish action targets from unrelated copy', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'plain-grid');
+  const output=join(dir,'plain.rp');
+  const html=`<button id="select">选择</button><p id="notice">待更新</p>
+    <table id="plain"><tr><th>门店名称</th><th>交接状态</th></tr><tr><td id="text">西湖店</td><td></td></tr></table>
+    <table id="live"><tr><td id="status">待发货</td><td>滨江店</td></tr></table>`;
+  const frozen=await call('generate_prototype',{output,design:{html,viewport:desktop}});
+  const click={select:[{type:'set-text',target:'status',text:'已发货'}]};
+  const slots={plain:{type:'table',id:'plain',name:'交接班'}};
+  await call('generate_prototype',{output,design:{draft:frozen.draft,mapping:{pages:{page_1:{click,slots}}}}});
+  const widgets=readRp(readFileSync(output),{includeLayout:true}).pages[0].widgets;
+  assert.deepEqual(widgets.filter(w=>w.type==='Table').map(w=>w.name),['交接班']);
+  assert.deepEqual(widgets.filter(w=>w.type==='TableCell').map(w=>w.text??''),['门店名称','交接状态','西湖店','']);
+  assert(widgets.some(w=>w.type==='VectorShape'&&w.text==='待发货'));
+});
+
+test('HTML table frame and row separators move to just the exposed cell edges', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'row-separators');
+  const output=join(dir,'separators.rp');
+  const html=`<style>table{border-collapse:collapse;border:1px solid #ccddee}tr{border-bottom:1px solid #ccddee}
+    td{height:40px;width:140px}</style><table><tr><td>滨江店</td><td>待收货</td></tr>
+    <tr><td>湖滨店</td><td>已入库</td></tr></table>`;
+  const frozen=await call('generate_prototype',{output,design:{html,viewport:desktop}});
+  await call('generate_prototype',{output,design:{draft:frozen.draft,mapping:{}}});
+  const widgets=readRp(readFileSync(output),{full:true}).pages[0].widgets;
+  const sides=['left','top','right','bottom'];
+  assert.deepEqual(widgets.filter(w=>w.type==='TableCell').map(w=>sides.map(s=>w.raw[s+'-border-width'])),
+    [[1,1,0,1],[0,1,1,1],[1,0,0,1],[0,0,1,1]]);
+});
+
+test('HTML table promotion preserves merged layouts and interactive row owners', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'grid-fallback');
+  const output=join(dir,'fallback.rp');
+  const html=`<style>table{border-collapse:collapse}td{width:168px;height:36px;border:1px solid #ccddee}</style>
+    <p id="notice">请选择</p><table id="actions"><tr id="pick"><td>滨江店</td><td>已入库</td></tr></table>
+    <table id="merged"><tr><td colspan="2">配送安排</td></tr><tr><td>湖滨店</td><td>待发货</td></tr></table>`;
+  const frozen=await call('generate_prototype',{output,design:{html,viewport:desktop}});
+  const on={pick:{click:[{type:'set-text',target:'notice',text:'已选择'}]}};
+  const build=(page,opts)=>call('generate_prototype',{output,design:{draft:frozen.draft,mapping:{pages:{page_1:page}}}},opts);
+  const rejected=await build({on,slots:{merged:{type:'table',id:'merged'}}},{fail:true});
+  assert.equal(rejected.code,'E_DESIGN_REQUIRED_NATIVE');
+  assert(!existsSync(output));
+  await build({on});
+  const widgets=readRp(readFileSync(output),{includeLayout:true}).pages[0].widgets;
+  assert(!widgets.some(w=>w.type==='Table'));
+  assert(widgets.some(w=>w.type==='Layer'&&w.interactions?.some(a=>a.event==='OnClick')));
+  assert(widgets.some(w=>w.text==='配送安排'));
+});
+
 test('MCP promotes a blank design by operation, not industry words; old Studio edits remain scoped', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
   const {client,dir,call}=await session(t,'ordinary');
   assert(client.getInstructions().includes('first freely design ordinary HTML/CSS/SVG'));

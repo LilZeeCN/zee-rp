@@ -84,6 +84,8 @@ Generate a native **`.rp`** and continue editing supported text, controls and la
 
 Install **Node.js 18+** and **Python 3.10+**. Blank projects and basic RP/1 layouts can be generated offline.
 
+Use **Node.js 22 or 24** to install or update MCP. The SDK's HTTP adapter requires Node.js 20+. On Node.js 18, npm warns with `EBADENGINE` by default and stdio still works. Upgrade Node.js first if you use `engine-strict`.
+
 To verify a repair, run `zee-rp preview-compare original.rp recording.json revision.rp --checks checks.json`. The checks are an array of `expect` steps; `hitTarget` checks whether the widget’s click point is reachable in the official preview. A repair is marked verified only if a check reproduces the issue before and all checks pass after the same replay.
 
 If an older project opens but F5 fails, run `zee-rp repair-rp original.rp repaired.rp --json`. On an intact project, `preview-defaults` fills only an empty HTML preview preset and `unchanged` copies the original bytes. For damaged projects, review the discarded items in the `salvage` report. MCP's `axure_open` automatically fills an empty preset on the working copy. Use `axure_save` with a new path and preview that copy in Axure. The original stays untouched.

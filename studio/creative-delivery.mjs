@@ -81,9 +81,13 @@ export function requireDesignNativeExport(artifact, design, staticCopy=[]) {
         fail('E_DESIGN_NATIVE_GEOMETRY','原生控件位置或尺寸偏离冻结构图：'+p.id+'/'+s.id);
       if(s.type==='repeater'&&(!Array.isArray(rows)||rows.length!==s.rowCount||!w.raw?.BaseDiagram?.ref))
         fail('E_DESIGN_NATIVE_DATA','中继器原生行或模板与源稿不一致：'+p.id+'/'+s.id);
+      if(s.type==='table'&&(w.raw.rows!==s.rowCount || w.raw.columns!==s.columnCount
+        || w.raw.cells?.length!==s.rowCount*s.columnCount))
+        fail('E_DESIGN_NATIVE_DATA','原生表格行列与源稿不一致：'+p.id+'/'+s.id);
       if(s.pageSize!==undefined&&w.raw?.RepeaterStyle?.body?.PropList?.find(p=>p.DOAName===0xC0000000+1208)?.Value!==s.pageSize)
         fail('E_DESIGN_NATIVE_DATA','中继器原生每页行数与首屏不一致 '+p.id+'/'+s.id);
-      observed.push({page:p.id,id:s.id,name:w.name,type:w.type,...(s.owner?{owner:s.owner}:{}),...(rows?{rowCount:rows.length}: {})});
+      observed.push({page:p.id,id:s.id,name:w.name,type:w.type,...(s.owner?{owner:s.owner}:{}),
+        ...(s.type==='table'?{rowCount:w.raw.rows,columnCount:w.raw.columns}:rows?{rowCount:rows.length}: {})});
     }
     for(const e of p.declaredEvents){
       const owners=e.pageLevel?[page]:[...bound(e.scope??p.id+'/'+e.id),...page.widgets.filter(w=>w.name===e.name)];

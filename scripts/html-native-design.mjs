@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
-import { extractInBrowserDom, normalizeHtmlSnapshot } from './html-import.mjs';
+import { extractInBrowserDom, normalizeHtmlSnapshot, promoteHtmlTables } from './html-import.mjs';
 import { launchChrome } from '../studio/cdp.mjs';
 import { normalizeVectorNodeSpec } from '../studio/vector-paths.mjs';
 
@@ -42,7 +42,7 @@ const NATIVE_CARD=Object.freeze({
   checkbox:'独立二值选择；确认初值和点击后的状态。',
   radio:'同组互斥选择。',combobox:'有限选项的下拉选择。',
   listbox:'真实 HTML 列表式 select（size 或 multiple）可保留原生列表框；普通下拉不会被误换。',
-  table:'原生表格走完整 RP/1；保留普通 HTML 表的构图不等于具备表格对象。',
+  table:'普通 HTML <table> 的规则静态文字网格自动生成原生 Table 与 TableCell。合并格、嵌套控件和交互行保留各自结构。分页、筛选用 repeater。',
   master:'需要真实 Axure 母版时走完整 RP/1；不能用 HTML 复用外观冒充。',
   'adaptive-view':'需要真实自适应视图时使用完整 RP/1；冻结画板按既定视口测量。',
   vectors:'把支持的 SVG 轮廓保留为可编辑控制点，不把它当成功能控件。',
@@ -56,6 +56,7 @@ export function describeNativeHtmlDesign({name,draft,cwd}={}) {
   const {draft:sealed}=readFrozenDesign(draft,cwd);
   if(name!==undefined)need(Object.hasOwn(NATIVE_CARD,name),'Unknown native mapping capability: '+name);
   const details={
+    table:'静态表用 border-collapse:collapse 或 border-spacing:0，边框放在 th/td 上。mapping:{} 即可。指定 slots[表ID]={type:"table",id:表ID} 可要求精确转换，无法转换会报错。',
     repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[首屏直接子行ID（数据顺序）],pageSize:可选且等于首屏行数,fields:{第一行ID:列名 或 {column:列名,property:"text"|"value"|"checked"|"selected"}}}。mapping.native.datasets 提供全部数据（最多300行）。省略 pageSize 时必须逐行对应全部数据。同型等节距、数据与原稿初值一致才提升。不需改写 HTML。',
     'dynamic-panel':'mapping.pages[pageId].slots[anchorId] 是同 ID 的原生 dynamic-panel。states 第一项只给 {id,name}：直接保留原稿区域作为初态；其余状态可声明可编辑 root。',
     vectors:'mapping.pages[pageId].vectors=[普通 HTML SVG ID]。单层实色 path 和等比 viewBox；未显式提升的 SVG 保留单图；不能保真的标记矢量会拒绝。',
@@ -444,6 +445,7 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     'Every marked native slot must have exactly one definition');
   const externalFields=new Set(['src','url','href','asset','html','code','css','customFilter','backgroundImage','className']);
   const knownSlotTypes=SLOT_TYPES;
+  const requiredTables=[];
   function checkSemantic(value,depth=0) {
     need(depth<=28,'Native contract too deeply nested');
     if(value===null||typeof value!=='object')return;
@@ -463,6 +465,13 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     need(mapping===null||def?.type!=='repeater','Use measured repeater row promotion, not a hand-written slot, for a frozen design');
     need(validId(id)&&object(def)&&def.id===id&&knownSlotTypes.includes(def.type)&&placeholder&&(mapping!==null||placeholder.type==='box'),
       'Native slot needs a supported native node with the exact ID: '+id);
+    if(def.type==='table'){
+      need(ordinary.tableParts.get(id)==='table'&&allKeys(def,['type','id','name']),
+        'Native table slots require a measured HTML table with its original cells: '+id,'E_DESIGN_SLOT_TYPE');
+      if(def.name!==undefined)placeholder.name=goodName(def.name,id);
+      requiredTables.push(id);
+      continue;
+    }
     if(def.type==='repeater'){
       const dataset=Object.hasOwn(projectNative.datasets??{},def.dataset??'')?projectNative.datasets[def.dataset]:null;
       const rows=Array.isArray(dataset)?dataset:dataset?.rows;
@@ -512,13 +521,6 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     nativeSlots.push(promoted.report);
     nativeRowControls.push(...promoted.rowForms);
   }
-  if(mapping!==null){
-    const authoredBounds=measureRecord(ordinary).data;
-    for(const slot of nativeSlots){
-      const bounds=authoredBounds.find(record=>record.id===slot.id);
-      if(bounds)slot.expectedBounds={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};
-    }
-  }
   for (const [id,list] of Object.entries(contract.click??{})){
     need(validId(id) && nodes.get(id)?.type==='button' && Array.isArray(list)&&list.length>0,
       'click map requires a native button and nonempty action array: '+id);
@@ -533,6 +535,17 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     node.on={...node.on,...structuredClone(events)};
   }
   if (contract.pageOn)result.on=structuredClone(contract.pageOn);
+  const tables=promoteHtmlTables(result.root,ordinary.tableParts,[result.on,...Array.from(nodes.values(),n=>n.on)]);
+  for(const id of requiredTables)need(tables.some(t=>t.id===id),
+    'A native table requires a contiguous rectangular text grid without merged cells or row actions: '+id,'E_DESIGN_REQUIRED_NATIVE');
+  nativeSlots.push(...tables);
+  if(mapping!==null){
+    const authoredBounds=measureRecord(ordinary).data;
+    for(const slot of nativeSlots){
+      const bounds=authoredBounds.find(record=>record.id===slot.id);
+      if(bounds)slot.expectedBounds={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};
+    }
+  }
   const declaredEvents=[];
   const checkActionList=(list,depth=0)=>{
     need(Array.isArray(list)&&list.length&&depth<=16,'An event must use explicit, bounded JSON action objects');
