@@ -106,6 +106,8 @@ npm i -g github:LilZeeCN/zee-rp                      # 或安装命令行：之�
 zee-rp doctor                                        # 自检 Node / Python / Chrome / 模板就绪状态
 ```
 
+要安装稳定版，可在 [最新 GitHub Release](https://github.com/LilZeeCN/zee-rp/releases/latest) 下载 `.tgz`，再用 `npm install -g` 安装该文件；同一页也提供离线 Inspector。上面的 GitHub 安装命令默认跟随 `main`。
+
 Python 依赖只需装一次：`python3 -m pip install pillow numpy jsonschema`（截图重建另需 SciPy）。如需固定版本，从 [Releases](https://github.com/LilZeeCN/zee-rp/releases) 选择标签，替换 `github:LilZeeCN/zee-rp#<tag>` 中的 `<tag>`。升级后请重连 MCP，用 `runtime_info` 确认实际运行版本。
 
 Linux 上生成含中文的原型需要系统安装真实 CJK 字体。Debian / Ubuntu 可运行 `sudo apt-get install fonts-noto-cjk`；缺字会有诊断，不会把方框当成文字。

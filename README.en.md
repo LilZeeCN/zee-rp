@@ -98,6 +98,8 @@ npm i -g github:LilZeeCN/zee-rp                      # or install the CLI, then 
 zee-rp doctor                                        # check Node / Python / Chrome / template readiness
 ```
 
+For a stable install, download the `.tgz` from the [latest GitHub Release](https://github.com/LilZeeCN/zee-rp/releases/latest) and pass the file to `npm install -g`. The same page includes the offline Inspector. The GitHub commands above track `main` by default.
+
 Install the Python dependencies once: `python3 -m pip install pillow numpy jsonschema` (screenshot reconstruction also needs SciPy). To pin a version, replace `<tag>` in `github:LilZeeCN/zee-rp#<tag>` with a tag from [Releases](https://github.com/LilZeeCN/zee-rp/releases). After upgrading, reconnect MCP and check the running version with `runtime_info`.
 
 On Linux, install a real system CJK font before generating prototypes with Chinese text. On Debian or Ubuntu, run `sudo apt-get install fonts-noto-cjk`. Missing glyphs are reported, not accepted as placeholder boxes.
