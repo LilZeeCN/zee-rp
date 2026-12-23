@@ -20,7 +20,7 @@ test('MCP and browser dependencies accept compatible updates without an exact ov
   const serverPkg = '@modelcontextprotocol/server';
   const clientPkg = '@modelcontextprotocol/client';
   assert.match(pkg.dependencies[serverPkg], /^\^\d+\.\d+\.\d+$/);
-  assert.match(pkg.devDependencies[clientPkg], /^\^\d+\.\d+\.\d+$/);
+  assert.match(pkg.dependencies[clientPkg], /^\^\d+\.\d+\.\d+$/);
   assert.equal(pkg.dependencies['@modelcontextprotocol/sdk'], undefined);
   assert.equal(pkg.dependencies['@hono/node-server'], undefined);
   assert.match(pkg.optionalDependencies.ws, /^\^\d+\.\d+\.\d+$/);

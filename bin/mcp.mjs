@@ -113,7 +113,7 @@ try {
 
   const eventHub = new McpEventHub({
     isModernEra: () => activeEra === 'modern',
-    hasActivePushSubscribers: source => activeEra === 'modern' && eventsAdapter.hasActivePushSubscribers(source),
+    hasMatchingPushSubscriber: envelope => activeEra === 'modern' && eventsAdapter.hasMatchingPushSubscriber(envelope),
     onEmit: envelope => eventsAdapter.publishEnvelope(envelope),
     sendLoggingMessage: params => activeMcpServer?.server.sendLoggingMessage(params),
     sendResourceUpdated: params => activeMcpServer?.server.sendResourceUpdated(params),

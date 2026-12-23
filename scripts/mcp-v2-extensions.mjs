@@ -95,12 +95,26 @@ function sourceKeyOf(source) {
 export function createZeeRpEventsExtension() {
   const extension = new EventsExtension();
   const pushSubscribers = {
-    job: new Set(),
-    operation: new Set(),
+    job: new Map(),
+    operation: new Map(),
   };
 
-  const trackSubscribe = key => ctx => {
-    if (ctx.mode === 'push') pushSubscribers[key].add(ctx.subscriptionId);
+  const trackSubscribe = key => (ctx, args) => {
+    if (ctx.mode === 'push') pushSubscribers[key].set(ctx.subscriptionId, args);
+  };
+  const matchesJob = (event, args) => {
+    const data = event.data ?? {};
+    if (args?.id && data.id !== args.id) return false;
+    if (args?.kind && data.kind !== args.kind) return false;
+    if (args?.status === 'anomaly') return Boolean(data.anomaly);
+    return !args?.status || data.to === args.status;
+  };
+  const matchesOperation = (event, args) => {
+    const data = event.data ?? {};
+    if (args?.id && data.id !== args.id) return false;
+    if (args?.kind && data.kind !== args.kind) return false;
+    if (args?.projectDir && data.projectDir !== args.projectDir) return false;
+    return !args?.status || data.to === args.status;
   };
   const trackUnsubscribe = key => ctx => {
     pushSubscribers[key].delete(ctx.subscriptionId);
@@ -111,16 +125,7 @@ export function createZeeRpEventsExtension() {
     description: 'Edge-triggered async job state transitions (completed/failed/cancelled) and blocking anomalies.',
     inputSchema: JOB_EVENT_INPUT_SCHEMA,
     payloadSchema: JOB_EVENT_PAYLOAD_SCHEMA,
-    match: (_ctx, event, args) => {
-      const data = event.data ?? {};
-      if (args?.id && data.id !== args.id) return false;
-      if (args?.kind && data.kind !== args.kind) return false;
-      if (args?.status) {
-        if (args.status === 'anomaly') return Boolean(data.anomaly);
-        if (data.to !== args.status) return false;
-      }
-      return true;
-    },
+    match: (_ctx, event, args) => matchesJob(event, args),
     onSubscribe: trackSubscribe('job'),
     onUnsubscribe: trackUnsubscribe('job'),
   });
@@ -130,14 +135,7 @@ export function createZeeRpEventsExtension() {
     description: 'Edge-triggered durable Studio operation terminal transitions (succeeded/failed/cancelled/interrupted).',
     inputSchema: OP_EVENT_INPUT_SCHEMA,
     payloadSchema: OP_EVENT_PAYLOAD_SCHEMA,
-    match: (_ctx, event, args) => {
-      const data = event.data ?? {};
-      if (args?.id && data.id !== args.id) return false;
-      if (args?.kind && data.kind !== args.kind) return false;
-      if (args?.projectDir && data.projectDir !== args.projectDir) return false;
-      if (args?.status && data.to !== args.status) return false;
-      return true;
-    },
+    match: (_ctx, event, args) => matchesOperation(event, args),
     onSubscribe: trackSubscribe('operation'),
     onUnsubscribe: trackUnsubscribe('operation'),
   });
@@ -160,10 +158,14 @@ export function createZeeRpEventsExtension() {
         void Promise.resolve(opHandle.emit(event)).catch(() => {});
       }
     },
-    hasActivePushSubscribers(source) {
-      const key = sourceKeyOf(source);
-      if (key) return pushSubscribers[key].size > 0;
-      return pushSubscribers.job.size > 0 || pushSubscribers.operation.size > 0;
+    hasMatchingPushSubscriber(envelope) {
+      const key = sourceKeyOf(envelope?.source);
+      if (!key || !envelope.data?.id) return false;
+      const matches = key === 'job' ? matchesJob : matchesOperation;
+      for (const args of pushSubscribers[key].values()) {
+        if (matches(envelope, args)) return true;
+      }
+      return false;
     },
     getSubscriberCounts() {
       return {

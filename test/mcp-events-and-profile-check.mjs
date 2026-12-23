@@ -389,58 +389,55 @@ test('Modern 2026-07-28 SEP-3415 EventsExtension delivers filtered push streams 
         const eventNames = listed.events.map(e => e.name).sort();
         assert.deepEqual(eventNames, ['job.changed', 'operation.changed']);
 
-        // Start one job we DO NOT subscribe to, and one job we DO subscribe to.
-        const ignoredJob = parseFirstJson(await client.callTool({
-          name: 'generate_prototype',
-          arguments: { spec: INVALID_SPEC, output: join(work, 'ignored.rp'), async: true },
-        }));
-        const targetOut = join(work, 'target.rp');
-        const targetJob = parseFirstJson(await client.callTool({
-          name: 'generate_prototype',
-          arguments: { spec: MINIMAL_SPEC, output: targetOut, async: true },
-        }));
-
+        // Keep one filtered subscription live for both jobs. A terminal failure
+        // does not match it and must retain the tool-result fallback.
         const sub = await eventsClient.subscribe({
           name: 'job.changed',
-          arguments: { id: targetJob.id },
+          arguments: { kind: 'generate-prototype', status: 'completed' },
           delivery: 'push',
         });
         assert.equal(sub.deliveryMode, 'push');
-
         const received = [];
         const reader = (async () => {
-          for await (const ev of sub) {
-            received.push(ev);
-            if (ev.data?.id === targetJob.id) break;
-          }
+          for await (const ev of sub) received.push(ev);
         })();
 
-        await waitFor(() => received.some(e => e.data?.id === targetJob.id), {
-          timeoutMs: 30000,
-          label: 'SEP-3415 pushed job.changed event',
-        });
-        await sub.cancel();
-        await reader.catch(() => {});
+        try {
+          const ignoredJob = parseFirstJson(await client.callTool({
+            name: 'generate_prototype',
+            arguments: { spec: INVALID_SPEC, output: join(work, 'ignored.rp'), async: true },
+          }));
+          await waitFor(async () => {
+            const reply = await client.callTool({ name: 'runtime_info', arguments: {} });
+            return reply.content.some(block => block.type === 'text' &&
+              block.text.startsWith('<hint>') && block.text.includes(ignoredJob.id));
+          }, { timeoutMs: 30000, label: 'fallback hint for event not matched by active push filter' });
+          assert.equal(received.length, 0, 'failed job must not match the completed filter');
 
-        assert.equal(received.length, 1, `Expected predicate filter to deliver only targetJob, got ${received.length}`);
-        assert.equal(received[0].data.id, targetJob.id);
-        assert.equal(received[0].data.to, 'completed');
-        assert.equal(received[0].data.resourceUri, `zee-rp://jobs/${targetJob.id}`);
-        assert.ok(received[0].data.cursor);
-        assert.ok(received[0].data.nextAction);
-        assert.ok(existsSync(targetOut));
-        assert.equal(logs.length, 0, 'Modern 2026-07-28 connections must not emit deprecated notifications/message');
+          const targetOut = join(work, 'target.rp');
+          const targetJob = parseFirstJson(await client.callTool({
+            name: 'generate_prototype',
+            arguments: { spec: MINIMAL_SPEC, output: targetOut, async: true },
+          }));
+          await waitFor(() => received.some(e => e.data?.id === targetJob.id), {
+            timeoutMs: 30000,
+            label: 'matching SEP-3415 job.changed push',
+          });
+          assert.equal(received.length, 1);
+          assert.equal(received[0].data.id, targetJob.id);
+          assert.equal(received[0].data.to, 'completed');
+          assert.equal(received[0].data.resourceUri, 'zee-rp://jobs/' + targetJob.id);
+          assert.ok(received[0].data.cursor);
+          assert.ok(received[0].data.nextAction);
+          assert.ok(existsSync(targetOut));
+          assert.equal(logs.length, 0, 'Modern connections must not emit deprecated notifications/message');
+          const reply = await client.callTool({ name: 'runtime_info', arguments: {} });
+          assert.equal(reply.content.length, 1, 'a matching push event must not also emit a fallback hint');
+        } finally {
+          await sub.cancel();
+          await reader.catch(() => {});
+        }
 
-        // Confirm passive <hint> was NOT queued for push-delivered events (targetJob), while
-        // the unrelated ignoredJob waited only until drained or acknowledged.
-        // Wait for ignoredJob terminal event to arrive on hub first.
-        await waitFor(
-          async () => {
-            const evRes = parseFirstJson(await client.callTool({ name: 'jobs', arguments: { action: 'events', id: ignoredJob.id } }));
-            return evRes.events.some(e => e.data.id === ignoredJob.id);
-          },
-          { timeoutMs: 30000, label: 'ignoredJob terminal event' }
-        );
         // Active push subscriber suppression check: open a fresh subscription covering all job.changed,
         // run one more job, and verify next runtime_info has NO trailing <hint> block!
         const allJobSub = await eventsClient.subscribe({
@@ -645,7 +642,7 @@ test('McpEventHub unit tests: dedupe, bounded queue, max-3 hints, modern-era sup
 
   const hub = new McpEventHub({
     isModernEra: () => modern,
-    hasActivePushSubscribers: () => pushActive,
+    hasMatchingPushSubscriber: () => pushActive,
     onEmit: ev => { emitted.push(ev); },
     sendLoggingMessage: params => { sentLogs.push(params); },
     sendResourceUpdated: params => { sentUpdates.push(params); },

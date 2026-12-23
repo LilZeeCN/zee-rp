@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { launchChrome } from '../../studio/cdp.mjs';
 import { readRp } from '../../scripts/rp-read.mjs';
 import { projectHtml, saveSpec } from './projection.mjs';
@@ -86,7 +86,7 @@ async function pilot(c){
   const client=new Client({name:'native-creative-projection-lab',version:'0.1'});
   await client.connect(new StdioClientTransport({command:process.execPath,args:[join(repo,'bin/mcp.mjs')],cwd:dir,env:{...process.env},stderr:'pipe'}));
   const call=async (name,args,allowedFailure=false)=>{
-    const raw=await client.callTool({name,arguments:args},undefined,{timeout:180000});
+    const raw=await client.callTool({name,arguments:args},{timeout:180000});
     const r=raw.structuredContent??JSON.parse(raw.content.find(x=>x.type==='text').text);
     if(!allowedFailure&&(raw.isError||r.ok===false)) throw Error(JSON.stringify({name,error:r}).slice(0,3600));
     return r;

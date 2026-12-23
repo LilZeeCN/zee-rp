@@ -132,10 +132,8 @@
     "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/server": "^2.6.0"
-  },
-  "devDependencies": {
-    "@modelcontextprotocol/client": "^2.6.0"
   },
   "optionalDependencies": {
     "ws": "^8.23.4"

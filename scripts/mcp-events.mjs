@@ -151,7 +151,7 @@ export class McpEventHub {
     sendLoggingMessage = null,
     sendResourceUpdated = null,
     isModernEra = () => false,
-    hasActivePushSubscribers = () => false,
+    hasMatchingPushSubscriber = () => false,
     onEmit = null,
     maxEvents = 200,
     minLogLevel = 'notice',
@@ -160,7 +160,7 @@ export class McpEventHub {
     this.sendLoggingMessage = sendLoggingMessage;
     this.sendResourceUpdated = sendResourceUpdated;
     this.isModernEra = isModernEra;
-    this.hasActivePushSubscribers = hasActivePushSubscribers;
+    this.hasMatchingPushSubscriber = hasMatchingPushSubscriber;
     this.onEmit = onEmit;
     this.maxEvents = Math.max(10, Number(maxEvents) || 200);
     this.minLogLevel = Object.hasOwn(LOG_SEVERITY_RANK, minLogLevel) ? minLogLevel : 'notice';
@@ -234,7 +234,7 @@ export class McpEventHub {
       for (const old of removed) this.pendingHints.delete(old.eventId);
     }
 
-    const pushActive = Boolean(this.hasActivePushSubscribers?.(source));
+    const pushActive = Boolean(this.hasMatchingPushSubscriber?.(event));
     if (!pushActive) {
       this.pendingHints.set(event.eventId, event);
     }

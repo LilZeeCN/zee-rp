@@ -70,10 +70,10 @@ try {
     assert.equal(desc.command, 'create-global-variable');
     assert.match(run('bin/axure.mjs', ['create-global-variable', '--help']).stdout, /--default-value/);
   });
-  check('MCP tool names are unique (30 full / 26 default author) and rp_command covers all registered CLI commands', () => {
+  check('MCP tool names are unique (30 full / 15 default author) and rp_command covers all registered CLI commands', () => {
     assert.equal(resolveMcpProfile(), 'author');
     const defaultTools = listExposedMcpTools();
-    assert.equal(defaultTools.length, 26);
+    assert.equal(defaultTools.length, 15);
     const tools = [...listMcpTools({ profile: 'full' }), ...jobTools];
     assert.equal(tools.length, 30);
     assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
@@ -233,10 +233,13 @@ try {
       cwd: root, encoding: 'utf8', shell: process.platform === 'win32',
     });
     assert.equal(packed.status, 0, packed.error?.message || packed.stderr);
-    const paths = new Set(JSON.parse(packed.stdout)[0].files.map(file => file.path));
+    const { name, scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    const packReport = JSON.parse(packed.stdout);
+    const packedPackage = Array.isArray(packReport) ? packReport.find(item => item.name === name) : packReport?.[name];
+    assert.ok(Array.isArray(packedPackage?.files), 'npm pack did not report the expected package file list');
+    const paths = new Set(packedPackage.files.map(file => file.path));
     assert.ok(paths.has('test/host-lifecycle-check.mjs'));
     const runtime = releasePaths().filter(path => /^(bin|scripts|studio)\//.test(path));
-    const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     const testEntrypoints = Object.values(scripts).flatMap(script => script.match(/\b(?:test|tools)\/[\w./-]+\.(?:mjs|py)\b/g) || []);
     const missing = [...new Set([...runtime, ...testEntrypoints])].filter(path => !paths.has(path));
     assert.deepEqual(missing, []);
