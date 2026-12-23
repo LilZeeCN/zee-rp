@@ -9,7 +9,7 @@ import { delimiter, dirname, join, parse, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expandSpec, resetIds } from '../scripts/axvg.mjs';
 import { listCommands } from '../scripts/registry.mjs';
-import { listMcpTools, jobTools, validateInput, callCommandTool } from '../scripts/mcp-tools.mjs';
+import { listMcpTools, listExposedMcpTools, resolveMcpProfile, jobTools, validateInput, callCommandTool } from '../scripts/mcp-tools.mjs';
 import { encodeStyleEntry } from '../scripts/set-widget-richtext.mjs';
 import { assertNotProtected, assertWritable, defaultWriteRoot } from '../scripts/engine.mjs';
 import { spawnPythonSync } from '../scripts/python.mjs';
@@ -65,20 +65,23 @@ try {
   });
   check('CLI and converged MCP rp_command expose the global-variable writer', () => {
     assert.ok(listCommands().some(c => c.command === 'create-global-variable'));
-    assert.ok(listMcpTools().some(t => t.name === 'rp_command'));
+    assert.ok(listMcpTools({ profile: 'full' }).some(t => t.name === 'rp_command'));
     const desc = JSON.parse(callCommandTool('rp_command', { action: 'describe', command: 'create-global-variable' }).content[0].text);
     assert.equal(desc.command, 'create-global-variable');
     assert.match(run('bin/axure.mjs', ['create-global-variable', '--help']).stdout, /--default-value/);
   });
-  check('MCP tool names are unique (30 tools) and rp_command covers all registered CLI commands', () => {
-    const tools = [...listMcpTools(), ...jobTools];
+  check('MCP tool names are unique (30 full / 15 default author) and rp_command covers all registered CLI commands', () => {
+    assert.equal(resolveMcpProfile(), 'author');
+    const defaultTools = listExposedMcpTools();
+    assert.equal(defaultTools.length, 15);
+    const tools = [...listMcpTools({ profile: 'full' }), ...jobTools];
     assert.equal(tools.length, 30);
     assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
     const catalog = JSON.parse(callCommandTool('rp_command', { action: 'describe' }).content[0].text);
     for (const command of listCommands()) assert.ok(catalog.commands.some(c => c.command === command.command));
   });
   check('MCP rp_patch accepts paragraph list/wrapping/trimming/spacing/link fields', () => {
-    const schema = listMcpTools().find(t => t.name === 'rp_patch').inputSchema;
+    const schema = listMcpTools({ profile: 'full' }).find(t => t.name === 'rp_patch').inputSchema;
     validateInput(schema, { target: {name:'StatusBanner'},
       richRuns: [{ list: true, wrapping: 1, trimming: 2, lineSpacing: 72, runs: [{ text: 'Docs', link: { url: 'https://example.com', window: 'new' } }] }] });
     assert.throws(() => validateInput(schema, { target:{name:'W'}, richRuns: [{ runs: [{text:'x'}], unknown: true }] }));
@@ -91,7 +94,7 @@ try {
     assert.throws(() => validateInput(desc.inputSchema, { source: '/s.rp', output: '/o.rp' }));
   });
   check('MCP generation schema exposes structured pages and restricts native target', () => {
-    const schema = listMcpTools().find(t => t.name === 'generate_prototype').inputSchema;
+    const schema = listMcpTools({ profile: 'full' }).find(t => t.name === 'generate_prototype').inputSchema;
     validateInput(schema, { spec: { pages: [{ id: 'home', root: { type: 'label', id: 'title', text: 'Hello' } }] }, output: '/new.rp' });
     assert.throws(() => validateInput(schema, { spec: { pages: [] }, output: '/new.rp' }));
     assert.throws(() => validateInput(schema, { spec: { target: 11, pages: [{ id: 'home' }] }, output: '/new.rp' }));
@@ -230,10 +233,13 @@ try {
       cwd: root, encoding: 'utf8', shell: process.platform === 'win32',
     });
     assert.equal(packed.status, 0, packed.error?.message || packed.stderr);
-    const paths = new Set(JSON.parse(packed.stdout)[0].files.map(file => file.path));
+    const { name, scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    const packReport = JSON.parse(packed.stdout);
+    const packedPackage = Array.isArray(packReport) ? packReport.find(item => item.name === name) : packReport?.[name];
+    assert.ok(Array.isArray(packedPackage?.files), 'npm pack did not report the expected package file list');
+    const paths = new Set(packedPackage.files.map(file => file.path));
     assert.ok(paths.has('test/host-lifecycle-check.mjs'));
     const runtime = releasePaths().filter(path => /^(bin|scripts|studio)\//.test(path));
-    const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     const testEntrypoints = Object.values(scripts).flatMap(script => script.match(/\b(?:test|tools)\/[\w./-]+\.(?:mjs|py)\b/g) || []);
     const missing = [...new Set([...runtime, ...testEntrypoints])].filter(path => !paths.has(path));
     assert.deepEqual(missing, []);

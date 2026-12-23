@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { reviewImageStructure } from '../scripts/image-structure.mjs';
 import { previewMismatch, resolvePreviewSymbol } from '../scripts/preview-runtime.mjs';
 
@@ -15,11 +15,11 @@ const keep = process.env.AXURE_QUALITY_OUTPUT;
 const work = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), 'zee-quality-'));
 if (keep) mkdirSync(work);
 const client = new Client({ name: 'creation-quality-acceptance', version: '1.0.0' });
-const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs')], env: { ...process.env, AXURE_WRITE_ROOT: work }, stderr: 'pipe' });
+const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs'), '--profile=full'], env: { ...process.env, AXURE_WRITE_ROOT: work }, stderr: 'pipe' });
 const results = [], calls = [];
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 async function call(name, args, expectedError = false) {
-  const raw = await client.callTool({ name, arguments: args }, undefined, { timeout: 120000 });
+  const raw = await client.callTool({ name, arguments: args }, { timeout: 120000 });
   const data = raw.structuredContent ?? JSON.parse(raw.content[0].text);
   calls.push({ name, args, isError: !!raw.isError });
   if (expectedError !== null) assert.equal(!!raw.isError, expectedError, JSON.stringify(data));

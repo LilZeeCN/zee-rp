@@ -5,8 +5,8 @@ import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {Client} from '@modelcontextprotocol/client';
+import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {findChromeExecutable} from '../studio/cdp.mjs';
 import {readRp} from '../scripts/rp-read.mjs';
 import {sha256} from '../studio/document.mjs';
@@ -39,7 +39,7 @@ test('bare .rp opens with ordered native geometry/images and truthful limits; or
   const client=new Client({name:'native-layout-receipt',version:'1.0.0'});
   t.after(async()=>{await client.close();rmSync(dir,{recursive:true,force:true});});
   const call=async (name,args,allowError=false)=>{
-    const response=await client.callTool({name,arguments:args},undefined,{timeout:90000});
+    const response=await client.callTool({name,arguments:args}, {timeout:90000});
     const value=response.structuredContent ?? JSON.parse(response.content[0].text);
     if (!allowError) assert(!response.isError && value.ok!==false,JSON.stringify(value).slice(0,2700));
     return value;

@@ -7,8 +7,8 @@ import { createEmptyStudioDocument, normalizeStudioDocument } from '../studio/do
 import { StudioDocumentStore } from '../studio/commands.mjs';
 import { resolveDocumentScene } from '../studio/scene-resolver.mjs';
 import { startStudioServer } from '../studio/server.mjs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { fileURLToPath } from 'node:url';
 import { reviewDesign } from '../studio/design-review.mjs';
 
@@ -121,7 +121,7 @@ test('real screenshot comparisons retain immutable prior pixels and track delete
     ] }) });
     assert.ok((await response.json()).ok);
     const client = new Client({ name: 'editing-check', version: '1' });
-    const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../bin/mcp.mjs', import.meta.url))], stderr: 'pipe' });
+    const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../bin/mcp.mjs', import.meta.url)), '--profile=studio'], stderr: 'pipe' });
     let after;
     try {
       await client.connect(transport);

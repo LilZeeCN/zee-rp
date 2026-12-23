@@ -11,8 +11,8 @@ import { getDesignContext } from '../studio/design-context.mjs';
 import { listReferencePacks, getReferencePack } from '../studio/reference-packs.mjs';
 import { studioTools } from '../studio/mcp-adapter.mjs';
 import { validateInput } from '../scripts/mcp-tools.mjs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));

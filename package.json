@@ -26,7 +26,7 @@
   },
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "test": "node test/regression.mjs",
@@ -114,6 +114,7 @@
     "test:template-free": "node --test test/template-free-synthesis-check.mjs",
     "test:verify-observability": "node --test test/verify-observability-check.mjs",
     "test:mcp-budget": "node --test test/mcp-budget-check.mjs",
+    "test:mcp-events": "node --test test/mcp-events-and-profile-check.mjs",
     "test:discoverability": "node --test test/discoverability-gate-f-check.mjs",
     "test:preview-issue": "node --test test/preview-issue-check.mjs",
     "test:native-human-handoff": "node --test test/native-human-handoff-check.mjs",
@@ -131,8 +132,8 @@
     "test:native-edit-workflow": "node --test test/reuse-native-page-check.mjs test/scoped-native-edit-check.mjs test/preview-compare-check.mjs test/native-edit-benchmark-check.mjs test/reuse-native-flow-check.mjs"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.3",
-    "@modelcontextprotocol/sdk": "^1.32.3"
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0"
   },
   "optionalDependencies": {
     "ws": "^8.23.4"
@@ -410,8 +411,11 @@
     "scripts/interaction-lint.mjs",
     "scripts/ix-actions.mjs",
     "scripts/jobs.mjs",
+    "scripts/mcp-events.mjs",
     "scripts/mcp-profile.mjs",
+    "scripts/mcp-skills.mjs",
     "scripts/mcp-tools.mjs",
+    "scripts/mcp-v2-extensions.mjs",
     "scripts/merge-derived.mjs",
     "scripts/merge-pages.mjs",
     "scripts/name-widget.mjs",
@@ -692,6 +696,7 @@
     "test/mcp-check.mjs",
     "test/mcp-convergence-and-workdir-check.mjs",
     "test/mcp-delivery-integrity-check.mjs",
+    "test/mcp-events-and-profile-check.mjs",
     "test/mcp-export-check.mjs",
     "test/mcp-generate-check.mjs",
     "test/mcp-verify-check.mjs",

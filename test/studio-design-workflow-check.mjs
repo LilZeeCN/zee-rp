@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'n
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { startStudioServer } from '../studio/server.mjs';
 import { benchmarkRoot, getDesignContext } from '../studio/design-context.mjs';
 import { prepareMedia } from '../studio/media.mjs';
@@ -59,7 +59,7 @@ test('nine media recipes replay the approved crops and preserve the original', a
 
 test('fresh MCP transport delivers images, atomic media history and revision-bound visual review', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'zee-design-mcp-'));
-  const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs')], stderr: 'pipe' });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs'), '--profile=studio'], stderr: 'pipe' });
   const client = new Client({ name: 'studio-design-check', version: '1.0.0' });
   let studio;
   try {

@@ -15,17 +15,31 @@ const GENERATOR = fileURLToPath(new URL('./prototype-worker.mjs', import.meta.ur
 export class JobManager {
   constructor({ runner = (args, { signal } = {}) => spawn('/usr/bin/swift', [HELPER, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL',
-  }) } = {}) {
+  }), onEvent = null } = {}) {
     this.runner = runner;
     this.jobs = new Map();
     this.active = null;
+    this.listeners = new Set();
+    if (typeof onEvent === 'function') this.listeners.add(onEvent);
+  }
+
+  subscribe(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  emit(event) {
+    for (const listener of this.listeners) {
+      try { listener(event); } catch {}
+    }
   }
 
   list() { return [...this.jobs.values()].map(job => this.get(job.id)); }
   get(id) {
     const job = this.jobs.get(id);
     if (!job) throw new Error(`未知 job ${id}`);
-    const { child, done, finish, input, inputHashes, outputCopy, ...data } = job;
+    const { child, done, finish, input, inputHashes, outputCopy, _modalNotified, _terminalEmitted, ...data } = job;
     if (['generate-prototype', 'revise-prototype'].includes(job.type)) delete data.stdout;
     return structuredClone(data);
   }
@@ -76,7 +90,7 @@ export class JobManager {
   }
 
   pumpGeneration(job) {
-    job.phase = job.type === 'revise-prototype' ? 'revise' : 'generate'; job.startedAt = new Date().toISOString();
+    job.phase = job.type === 'revise-prototype' ? 'revise' : 'generate'; job.startedAt = job.startedAt ?? new Date().toISOString();
     try {
       const child = job.child = spawn(process.execPath, [GENERATOR], { detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
       child.on('message', message => {
@@ -134,7 +148,7 @@ export class JobManager {
     const copied = statSync(output);
     const id = randomUUID();
     const job = { id, type: 'gui-roundtrip', source, output, preview: Boolean(preview), host: { version: host.version, label: host.label, bundleId: host.bundleId },
-      status: 'queued', stdout: '', stderr: '', phase: 'queued', validation: null,
+      status: 'queued', createdAt: new Date().toISOString(), stdout: '', stderr: '', phase: 'queued', validation: null,
       ...(repairedPreviewDefaults && { repairedPreviewDefaults }),
       outputCopy: { dev: copied.dev, ino: copied.ino, mtimeMs: copied.mtimeMs, bytes: copied.size,
         sha256: createHash('sha256').update(bytes).digest('hex') } };
@@ -151,6 +165,8 @@ export class JobManager {
     if (!job) return;
     this.active = job.id;
     job.status = 'running';
+    job.startedAt = job.startedAt ?? new Date().toISOString();
+    this.emit({ type: 'state', from: 'queued', to: 'running', job: this.get(job.id) });
     if (['generate-prototype', 'revise-prototype'].includes(job.type)) { this.pumpGeneration(job); return; }
     let originalMtime;
     try {
@@ -163,6 +179,11 @@ export class JobManager {
         job.stderr += chunk.toString();
         const phases = [...job.stderr.matchAll(/^AXURE_GUI_PHASE (opened|saved|closed|reopened|preview)/gm)];
         if (phases.length) job.phase = phases.at(-1)[1];
+        const modalMatch = job.stderr.match(/^AXURE_GUI_MODAL (.+)$/m);
+        if (modalMatch && !job._modalNotified) {
+          job._modalNotified = true;
+          this.emit({ type: 'anomaly', code: 'E_GUI_MODAL_BLOCKED', message: modalMatch[1], job: this.get(job.id) });
+        }
       });
       job.child.once('error', error => this.complete(job, 1, error.message));
       job.child.once('close', code => {
@@ -224,13 +245,19 @@ export class JobManager {
     if (job.finished) return;
     job.finished = true;
     const cancelled = job.status === 'cancelled';
+    const prevStatus = cancelled ? 'running' : job.status;
     const status = cancelled ? 'cancelled' : code === 0 && !error ? 'completed' : 'failed';
     if (error) job.stderr += error;
     if (status !== 'completed') await this.cleanupRoundtrip(job, cancelled);
     job.status = status;
     job.exitCode = code;
+    job.completedAt = job.completedAt ?? new Date().toISOString();
     this.active = null;
     job.finish();
+    if (!job._terminalEmitted) {
+      job._terminalEmitted = true;
+      this.emit({ type: 'terminal', from: prevStatus, to: status, job: this.get(job.id) });
+    }
     setImmediate(() => this.pump());
   }
 
@@ -291,7 +318,16 @@ export class JobManager {
         try { process.kill(-job.child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
       } else job.child.kill('SIGTERM');
     }
-    else { this.cleanupRoundtrip(job); job.finished = true; job.finish(); }
+    else {
+      job.completedAt = new Date().toISOString();
+      this.cleanupRoundtrip(job);
+      job.finished = true;
+      job.finish();
+      if (!job._terminalEmitted) {
+        job._terminalEmitted = true;
+        this.emit({ type: 'terminal', from: 'queued', to: 'cancelled', job: this.get(job.id) });
+      }
+    }
     return { ...this.get(id), cancelled: true, reason: running ? 'termination_requested' : 'cancelled_queued' };
   }
 

@@ -6,8 +6,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { makePerfFixture } from './perf-fixtures.mjs';
 
 if (!process.argv[2]) throw new Error('Pass the baseline checkout containing its runtime and dependencies');
@@ -32,7 +32,7 @@ async function startSide(root, projectDir, sourcePath, work) {
   const start = performance.now();
   const { studio } = await startStudioServer({ projectDir, sourcePath, port: 0 });
   const openMs = performance.now() - start;
-  const client = new Client({ name: 'studio-inspect-benchmark', version: '1' });
+  const client = new Client({ name: 'studio-inspect-benchmark', version: '1' }, { versionNegotiation: { mode: 'legacy' } });
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs')], env: { ...process.env, AXURE_WRITE_ROOT: work }, stderr: 'pipe' }));
     return { client, studio, projectDir, openMs };

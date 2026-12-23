@@ -38,8 +38,8 @@ import { importHtmlToRp1Spec, isHtmlInput } from './html-import.mjs';
 import { DESIGN_INPUT_SCHEMA } from './html-native-design.mjs';
 import { reviewImageStructure } from './image-structure.mjs';
 import { studioTools } from '../studio/mcp-contract.mjs';
-import { MCP_PROFILES, resolveMcpProfile } from './mcp-profile.mjs';
-export { MCP_PROFILES, resolveMcpProfile };
+import { DEFAULT_MCP_PROFILE, MCP_PROFILES, describeMcpProfile, resolveMcpProfile } from './mcp-profile.mjs';
+export { DEFAULT_MCP_PROFILE, MCP_PROFILES, describeMcpProfile, resolveMcpProfile };
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT_DIR = resolve(SCRIPTS_DIR, '..');
@@ -90,6 +90,15 @@ export function listMcpTools({ profile } = {}) {
     annotations: { readOnlyHint: Boolean(readOnly), destructiveHint: false, openWorldHint: false },
   }));
   return allow ? all.filter(t => allow.has(t.name)) : all;
+}
+
+export function listExposedMcpTools({ profile } = {}) {
+  const active = resolveMcpProfile(profile);
+  const allow = MCP_PROFILES[active];
+  return [
+    ...listMcpTools({ profile: active }),
+    ...(allow ? jobTools.filter(t => allow.has(t.name)) : jobTools),
+  ];
 }
 
 function commandSchema(commandName) {
@@ -465,7 +474,7 @@ export function callCommandTool(name, input, context) {
     const diagnostic = localizeDiagnostic({ code: error.code ?? 'E_TOOL_INPUT', message: error.message });
     return toolResult({ status: 'error', ...diagnostic,
       diagnostics: [{ ...diagnostic, pointer: '/arguments', nextAction }],
-      ...(!sessionToolIndex.has(name) ? { availableTools: [...listMcpTools(), ...jobTools].map(t => t.name) } : {}),
+      ...(!sessionToolIndex.has(name) ? { availableTools: listExposedMcpTools().map(t => t.name) } : {}),
       ...(error.availableCommands ? { availableCommands: error.availableCommands } : {}),
       ...(error.candidates ? { candidates: error.candidates } : {}),
     }, true);
@@ -3994,11 +4003,7 @@ const patchItemRefProperties = {
 };
 
 export const sessionTools = [
-  ...authoringTools({ generate: generatePrototype, sync: syncPrototype, listTools: () => {
-    const active = resolveMcpProfile();
-    const allow = MCP_PROFILES[active];
-    return [...listMcpTools({ profile: active }), ...(allow ? jobTools.filter(t => allow.has(t.name)) : jobTools)];
-  } }),
+  ...authoringTools({ generate: generatePrototype, sync: syncPrototype, listTools: () => listExposedMcpTools(), listAllTools: () => listExposedMcpTools({ profile: 'full' }) }),
   {
     name: 'generate_prototype',
     description: GENERATE_PROTOTYPE_DESCRIPTION,

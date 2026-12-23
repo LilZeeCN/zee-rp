@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { addInteractions } from '../scripts/ix-actions.mjs';
 
 import { readRp } from '../scripts/rp-read.mjs';
@@ -29,7 +29,7 @@ async function session(run, env = {}) {
   try {
     await client.connect(transport);
     const call = async (name, args = {}, isError = false) => {
-      const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 180_000 });
+      const result = await client.callTool({ name, arguments: args }, { timeout: 180_000 });
       assert.equal(Boolean(result.isError), isError, result.content[0].text);
       return result.structuredContent ?? JSON.parse(result.content[0].text);
     };
@@ -110,8 +110,7 @@ test('RP/1 recipe → native RP9 → official HTML → real browser', {
   await session(async ({ client, call, work }) => {
     const { recipes } = await call('prototype_recipe', { recipe: 'native-gestures' });
     const action = recipes[0].generate;
-    const response = await client.callTool({ name: action.tool, arguments: { ...action.arguments, includeImage: true } },
-      undefined, { timeout: 180_000 });
+    const response = await client.callTool({ name: action.tool, arguments: { ...action.arguments, includeImage: true } }, { timeout: 180_000 });
     assert.ok(!response.isError, response.content[0].text);
     const generated = response.structuredContent ?? JSON.parse(response.content[0].text);
     assert.equal(generated.previewImage, 'attached');

@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
 const root = process.env.AXURE_TEST_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
 if (!process.argv[2]) throw new Error('Provide a new output directory');
@@ -19,7 +19,7 @@ const calls = [], results = [], projects = {};
 let runtime;
 async function call(name, input, expectedError = false) {
   const started = performance.now();
-  const raw = await client.callTool({ name, arguments: input }, undefined, { timeout: 120000 });
+  const raw = await client.callTool({ name, arguments: input }, { timeout: 120000 });
   const r = raw.structuredContent ?? JSON.parse(raw.content[0].text);
   calls.push({ name, durationMs: Math.round(performance.now() - started), bytes: Buffer.byteLength(JSON.stringify(r)), error: Boolean(raw.isError), expectedError });
   assert.equal(Boolean(raw.isError), expectedError, JSON.stringify(r));

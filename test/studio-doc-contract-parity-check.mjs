@@ -49,7 +49,7 @@ const BANNED_LEGACY_BARE_NAMES = [
 ];
 
 test('公开 MCP 工具面规模与 13 个 studio_* 动词锁定', () => {
-  const allMcpTools = [...listMcpTools(), ...jobTools];
+  const allMcpTools = [...listMcpTools({ profile: 'full' }), ...jobTools];
   assert.equal(studioTools.length, 13, `studioTools 应保持 13 个动词工具，实际为 ${studioTools.length}`);
   assert.equal(allMcpTools.length, 30, `公开 MCP 工具总数应为 30，实际为 ${allMcpTools.length}`);
 });

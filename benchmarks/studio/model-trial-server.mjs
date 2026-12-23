@@ -3,9 +3,8 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { Server } from '@modelcontextprotocol/server';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 
 const config = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const load = path => import(pathToFileURL(join(config.runtimeRoot, path)));
@@ -25,9 +24,7 @@ const tools = studioTools.filter(t => !excluded.has(t.name)).map(t => {
 writeFileSync(join(config.receiptsDir, '..', 'tool-schema.json'), JSON.stringify(tools, null, 2));
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 let firstMutation = null, counter = 0, queue = Promise.resolve(), closed = false;
-const server = new Server({ name: 'studio-independent-trial', version: '1.0.0' }, { capabilities: { tools: {} } });
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
-server.setRequestHandler(CallToolRequestSchema, request => {
+const callTool = request => {
   const operation = async () => {
     const { name, arguments: args = {} } = request.params;
     const callId = `mcp-${++counter}`, startedAt = new Date().toISOString(), start = performance.now();
@@ -69,11 +66,17 @@ server.setRequestHandler(CallToolRequestSchema, request => {
     return { content: [{ type: 'text', text: JSON.stringify(payload) }, ...mcpImages.map(image => ({ type: 'image', mimeType: image.mimeType, data: image.data }))], isError: row.status !== 'success' };
   };
   const pending = queue.then(operation); queue = pending.catch(() => {}); return pending;
-});
+};
+const stdio = serveStdio(() => {
+  const server = new Server({ name: 'studio-independent-trial', version: '1.0.0' }, { capabilities: { tools: {} } });
+  server.setRequestHandler('tools/list', async () => ({ tools }));
+  server.setRequestHandler('tools/call', callTool);
+  return server;
+}, { onerror: error => console.error('[studio-independent-trial]', error.message) });
+
 async function close() {
   if (closed) return; closed = true;
-  await queue; await studio.close(); await server.close();
+  await queue; await studio.close(); await stdio.close();
 }
 process.stdin.once('end', () => void close());
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void close().finally(() => process.exit(0)); });
-await server.connect(new StdioServerTransport());

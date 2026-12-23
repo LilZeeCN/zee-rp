@@ -4,8 +4,8 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { buildNativeDemo } from '../examples/build-native-demo.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 import { listMcpTools, jobTools } from '../scripts/mcp-tools.mjs';
@@ -13,7 +13,7 @@ import { listMcpTools, jobTools } from '../scripts/mcp-tools.mjs';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const work = mkdtempSync(join(tmpdir(), 'zee-rp-stdio-'));
 const env = { ...process.env, AXURE_WRITE_ROOT: work, AXURE_PROTECTED_PATHS: join(work, 'protected.rp') };
-const transport = new StdioClientTransport({command:process.execPath,args:[join(root,'bin/mcp.mjs')],env,stderr:'pipe'});
+const transport = new StdioClientTransport({command:process.execPath,args:[join(root,'bin/mcp.mjs'),'--profile=full'],env,stderr:'pipe'});
 const client = new Client({name:'zee-rp-public-tests',version:'0.1.1'});
 const results = [];
 async function check(name, action) {
@@ -30,7 +30,7 @@ try {
   await client.connect(transport);
   await check('real stdio initializes and discovers every registered tool (30 tools) exactly once', async () => {
     const result = await client.listTools();
-    const expected = [...listMcpTools(), ...jobTools].map(t => t.name).sort();
+    const expected = [...listMcpTools({ profile: 'full' }), ...jobTools].map(t => t.name).sort();
     assert.equal(expected.length, 30);
     assert.deepEqual(result.tools.map(t => t.name).sort(), expected);
     assert.equal(new Set(result.tools.map(t => t.name)).size, expected.length);

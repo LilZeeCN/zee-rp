@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { spawnPythonSync } from '../scripts/python.mjs';
 import { packRelease } from '../scripts/pack-release.mjs';
 
@@ -16,7 +16,7 @@ const root = process.env.AXURE_TEST_ROOT ?? resolve(dirname(fileURLToPath(import
 const keep = process.env.AXURE_AUTHORING_OUTPUT;
 const work = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), 'zee-authoring-'));
 if (keep) mkdirSync(work, { recursive: false });
-const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs')], cwd: work,
+const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'bin/mcp.mjs'), '--profile=full'], cwd: work,
   env: { ...process.env, AXURE_WRITE_ROOT: work, AXURE_PROTECTED_PATHS: join(work, 'protected.rp') }, stderr: 'pipe' });
 const client = new Client({ name: 'authoring-acceptance', version: '1.0.0' });
 const results = [], calls = [];
@@ -24,7 +24,7 @@ const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex
 const generated = {};
 async function request(name, input, fail = false) {
   const start = performance.now();
-  const response = await client.callTool({ name, arguments: input }, undefined, { timeout: 120000 });
+  const response = await client.callTool({ name, arguments: input }, { timeout: 120000 });
   const value = response.structuredContent ?? JSON.parse(response.content[0].text);
   calls.push({ name, durationMs: Math.round(performance.now() - start), error: Boolean(response.isError), bytes: Buffer.byteLength(JSON.stringify(value)) });
   if (fail) assert(response.isError, JSON.stringify(value));

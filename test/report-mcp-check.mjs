@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
 const root = process.env.AXURE_TEST_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.env.AXURE_REPORT_FIXES_OUTPUT;
@@ -24,7 +24,7 @@ const fixture = () => ({ language: 'rp/1', domain: 'test', pages: [{ id: 'home',
     { type: 'button', id: 'bn', text: 'OK', x: 160, y: 20, w: 100, h: 40 },
   ] } }] });
 async function call(name, args, expectedError = false) {
-  const raw = await client.callTool({ name, arguments: args }, undefined, { timeout: 300000 });
+  const raw = await client.callTool({ name, arguments: args }, { timeout: 300000 });
   const result = raw.structuredContent ?? JSON.parse(raw.content[0].text);
   assert.equal(Boolean(raw.isError), expectedError, JSON.stringify(result));
   return result;

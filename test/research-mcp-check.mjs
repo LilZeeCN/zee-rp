@@ -18,14 +18,14 @@ if (!hasPrivateFixtures()) {
 
 let Client, StdioClientTransport;
 try {
-  ({ Client } = await import('@modelcontextprotocol/sdk/client/index.js'));
-  ({ StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js'));
+  ({ Client } = await import('@modelcontextprotocol/client'));
+  ({ StdioClientTransport } = await import('@modelcontextprotocol/client/stdio'));
 } catch (err) {
   if (process.argv.includes('--allow-missing-sdk') || process.env.AXURE_ALLOW_MISSING_SDK === '1') {
-    console.log('SKIP  mcp-check.mjs: 未检测到 @modelcontextprotocol/sdk（当前处于无 node_modules 副本目录），已按预期跳过');
+    console.log('SKIP  mcp-check.mjs: 未检测到 @modelcontextprotocol/client（当前处于无 node_modules 副本目录），已按预期跳过');
     process.exit(0);
   }
-  console.error('[MCP-CHECK DIAGNOSTIC] 无法加载 @modelcontextprotocol/sdk。若在 /tmp 等无 node_modules 副本中运行，请先执行 `npm install` 或传入 `--allow-missing-sdk`。原始错误:', err.message);
+  console.error('[MCP-CHECK DIAGNOSTIC] 无法加载 @modelcontextprotocol/client。若在 /tmp 等无 node_modules 副本中运行，请先执行 `npm install` 或传入 `--allow-missing-sdk`。原始错误:', err.message);
   process.exit(1);
 }
 
@@ -37,7 +37,7 @@ const fixture = name => fixturePath(name);
 const env = Object.fromEntries(Object.entries(process.env).filter(([, v]) => typeof v === 'string'));
 env.AXURE_WRITE_ROOT = work;
 env.AXURE_STRICT_WRITE_ROOT = '1';
-const transport = new StdioClientTransport({ command: process.execPath, args: [join(serverRoot, 'bin/mcp.mjs')], env, stderr: 'pipe' });
+const transport = new StdioClientTransport({ command: process.execPath, args: [join(serverRoot, 'bin/mcp.mjs'), '--profile=full'], env, stderr: 'pipe' });
 const client = new Client({ name: 'axure-mcp-check', version: '1.0.0' });
 const results = [];
 const check = async (name, action) => {
@@ -92,7 +92,7 @@ try {
   await client.connect(transport);
   await check('stdio 初始化与收敛后 28 个工具及底层命令 Schema 对齐', async () => {
     const { tools } = await client.listTools();
-    const expected = [...listMcpTools(), ...jobTools].map(t => t.name).sort();
+    const expected = [...listMcpTools({ profile: 'full' }), ...jobTools].map(t => t.name).sort();
     assert.equal(expected.length, 30);
     assert.deepEqual(tools.map(t => t.name).sort(), expected);
     for (const command of ['rp-read', 'add-interaction', 'fill-panel-state', 'set-widget-text']) {

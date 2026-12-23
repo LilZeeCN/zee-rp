@@ -82,9 +82,9 @@ Generate a native **`.rp`** and continue editing supported text, controls and la
 
 ## Get started
 
-Install **Node.js 18+** and **Python 3.10+**. Blank projects and basic RP/1 layouts can be generated offline.
+Install **Node.js 20+** and **Python 3.10+**. Blank projects and basic RP/1 layouts can be generated offline.
 
-Use **Node.js 22 or 24** to install or update MCP. The SDK's HTTP adapter requires Node.js 20+. On Node.js 18, npm warns with `EBADENGINE` by default and stdio still works. Upgrade Node.js first if you use `engine-strict`.
+Use **Node.js 22 or 24** to install or update MCP (`@modelcontextprotocol/server` v2 requires Node.js 20+). If you cannot upgrade from Node.js 18, stay on a previous release that supports Node.js 18.
 
 To verify a repair, run `zee-rp preview-compare original.rp recording.json revision.rp --checks checks.json`. The checks are an array of `expect` steps; `hitTarget` checks whether the widget’s click point is reachable in the official preview. A repair is marked verified only if a check reproduces the issue before and all checks pass after the same replay.
 
@@ -116,7 +116,7 @@ npm run doctor   # 3-second check for Node, Python, Chrome and RP9 template read
 
 ### Windows
 
-Native `.rp` reading, writing and generation run on Windows (Node 18+ / Python 3.10+).
+Native `.rp` reading, writing and generation run on Windows (Node 20+ / Python 3.10+).
 
 Use Node.js 24 and Python 3.12 to match desktop CI. Install from PowerShell.
 
@@ -197,6 +197,19 @@ When running from source, replace the absolute paths with your installation and 
 ```
 
 The example uses macOS paths. On Windows, use paths such as `C:/work/zee-rp/bin/mcp.mjs`, `C:/work/zee-rp/.venv/Scripts/python.exe` in the corresponding fields. Use an absolute Node path in `command` if needed. Reconnect MCP after updates.
+
+**Default profile & migration**: The MCP server defaults to `author` (**15 tools, 14,625 schema chars** — **57% smaller** than `full`'s 30 tools / 34,033 chars), covering daily HTML-first / RP/1 authoring, Studio core edits/history/screenshots/exports, official export/browser verification, and async jobs/events. Switch profiles via `--profile=<name>` or `ZEE_MCP_PROFILE=<name>`:
+- `--profile=studio` (17 tools): full canvas review & collaboration (`studio_design`, `studio_scenario`, `studio_stage`, `studio_media`, `studio_merge`).
+- `--profile=core` (16 tools): RP/1 and surgical `.rp` editing (`axure_open`, `axure_save`, `rp_inspect`, `rp_patch`, `rp_command`, `diagnose_prototype`, `sync_prototype`, `generate_from_image`, `prototype_recipe`).
+- `--profile=full` (30 tools): complete compatibility profile including `preview_prototype`.
+
+In default compatibility mode, hidden tools remain callable with a one-time trailing `<hint>` pointing to the best profile; pass `--strict-profile` (or `ZEE_MCP_STRICT_PROFILE=1`) to reject out-of-profile calls.
+
+**Dual-era MCP v2.6.0 architecture (`2026-07-28` + `2025-11-25`)**:
+- **Server-directed Tasks (SEP-2663 `io.modelcontextprotocol/tasks`)**: When a `2026-07-28` client declares the tasks extension, `generate_prototype` / `revise_prototype` auto-promote to a native Task if execution exceeds `ZEE_MCP_TASK_PROMOTE_MS` (default `4000`ms; set `off` to disable). Pass `async:true` to return a Task immediately or `async:false` to stay synchronous; `tasks/cancel` propagates cooperatively.
+- **Predicate-filtered Push Events (SEP-3415 `io.modelcontextprotocol/events`)**: On `2026-07-28`, subscribe to `job.changed` (`id`/`kind`/`status`) or `operation.changed` (`id`/`kind`/`projectDir`/`status`) with monotonic cursor replay and stdio `events/stream` push; redundant `<hint>` blocks are suppressed only for events matching an active push subscription; unmatched events remain available as hints on later tool calls. `2025-11-25` clients continue receiving `notifications/message` (logger: `zee-rp.events`), `resources/subscribe` (auto-unsubscribed on terminal states), and passive `<hint>` / `jobs({ "action": "events", "sinceCursor": "...", "waitMs": ... })`.
+- **Built-in MCP Skills (SEP-2640)**: Four digest-verified workflow guides (`zee-rp-authoring`, `zee-rp-studio`, `zee-rp-async-events`, `zee-rp-surgical-rp`) served via `skills/list` in both eras at zero `tools/list` token cost.
+- **LOD 0 workspace snapshot**: Read `zee-rp://state` for a compact snapshot of active profile, protocol era, running jobs, tracked operations, and latest event cursor.
 
 </details>
 

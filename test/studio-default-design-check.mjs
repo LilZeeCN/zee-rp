@@ -5,8 +5,8 @@ import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {Client} from '@modelcontextprotocol/client';
+import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {findChromeExecutable} from '../studio/cdp.mjs';
 import {readRp} from '../scripts/rp-read.mjs';
 import {sha256} from '../studio/document.mjs';
@@ -24,7 +24,7 @@ async function mcp(dir,t){
   await client.connect(new StdioClientTransport({command:process.execPath,args:[entry],cwd:dir,env:{...process.env},stderr:'pipe'}));
   t.after(async()=>client.close());
   return async (name,args,receipt=name)=>{
-    const raw=await client.callTool({name,arguments:args},undefined,{timeout:180000});
+    const raw=await client.callTool({name,arguments:args}, {timeout:180000});
     const result=raw.structuredContent??JSON.parse(raw.content[0].text);
     if(baseEvidence){
       raw.content.filter(c=>c.type==='image').forEach((c,i)=>writeFileSync(join(dir,receipt+'-'+i+'.png'),Buffer.from(c.data,'base64')));

@@ -8,8 +8,8 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { findChromeExecutable } from '../studio/cdp.mjs';
 import { parseSvgPathD } from '../studio/vector-paths.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
@@ -59,7 +59,7 @@ async function session(t,name) {
   t.after(async()=>{await client.close();if(!evidence)rmSync(dir,{recursive:true,force:true});});
   let n=0;
   const call=async(tool,args,{fail=false,label=null}={})=>{
-    const raw=await client.callTool({name:tool,arguments:args},undefined,{timeout:180000});
+    const raw=await client.callTool({name:tool,arguments:args}, {timeout:180000});
     const r=raw.structuredContent??JSON.parse(raw.content.find(c=>c.type==='text').text);
     if(evidence){
       const key=label??(++n+'-'+tool);

@@ -5,8 +5,8 @@ import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync,existsSync} from
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {Client} from '@modelcontextprotocol/client';
+import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {readRp} from '../scripts/rp-read.mjs';
 import {findChromeExecutable} from '../studio/cdp.mjs';
 
@@ -96,7 +96,7 @@ test('MCP native contained controls, data writes and owner-specific view refresh
    env:{...process.env},stderr:'pipe'}));
  t.after(async()=>{await client.close();if(!base)rmSync(cwd,{recursive:true,force:true});});
  const call=async(name,args)=>{
-   const r=await client.callTool({name,arguments:args},undefined,{timeout:180000});
+   const r=await client.callTool({name,arguments:args}, {timeout:180000});
    return r.structuredContent??JSON.parse(r.content.find(x=>x.type==='text').text);
  };
  const input=acceptanceSource();

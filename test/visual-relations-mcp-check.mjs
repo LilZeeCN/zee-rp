@@ -5,8 +5,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { findChromeExecutable, launchChrome } from '../studio/cdp.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 
@@ -63,7 +63,7 @@ test('normal MCP: native inputs and a protected link survive a live vs. frozen v
   const client = new Client({ name:'visual-relations-e2e',version:'1.0.0' },{capabilities:{}});
   let browser;
   const call = async (method,args) => {
-    const x = await client.callTool({name:method,arguments:args},undefined,{timeout:60000});
+    const x = await client.callTool({name:method,arguments:args}, {timeout:60000});
     assert(!x.isError, JSON.stringify(x.content));
     return x.structuredContent ?? JSON.parse(x.content[0].text);
   };
