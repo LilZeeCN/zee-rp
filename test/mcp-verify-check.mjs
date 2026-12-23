@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { synthesizeBlankProject } from '../scripts/blank-synthesizer.mjs';
 import { duplicatePage } from '../scripts/duplicate-page.mjs';
 
@@ -28,7 +28,7 @@ async function session(run, env = {}, args = []) {
   try {
     await client.connect(transport);
     const callRaw = async (name, args = {}, isError = false) => {
-      const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 180_000 });
+      const result = await client.callTool({ name, arguments: args }, { timeout: 180_000 });
       assert.equal(Boolean(result.isError), isError, result.content[0].text);
       return result;
     };
@@ -201,16 +201,35 @@ test('verify_prototype auto-exports from rp only and proves real Chrome Boundary
 test('MCP profiles, axure_save cleanup, and batch add-interaction via rp_command with baseline work offline', async () => {
   await session(async ({ client, call }) => {
     const { tools } = await client.listTools();
+    assert.equal(tools.length, 15);
+    const rt = await call('runtime_info');
+    assert.equal(rt.mcpProfile, 'author');
+    assert.equal(rt.defaultProfile, 'author');
+    assert.equal(rt.toolCount, 15);
+    assert.equal(rt.hiddenToolCount, 15);
+    assert.ok(rt.schemaChars < 16000);
+  }, {}, []);
+
+  await session(async ({ client, call }) => {
+    const { tools } = await client.listTools();
+    assert.equal(tools.length, 30);
+    const rt = await call('runtime_info');
+    assert.equal(rt.mcpProfile, 'full');
+    assert.equal(rt.toolCount, 30);
+  }, {}, ['--profile=full']);
+
+  await session(async ({ client, call }) => {
+    const { tools } = await client.listTools();
     assert.equal(tools.length, 16);
     const rt = await call('runtime_info');
     assert.equal(rt.mcpProfile, 'core');
     assert.equal(rt.toolCount, 16);
-    assert.ok(rt.schemaChars < 45000);
+    assert.ok(rt.schemaChars < 20000);
   }, {}, ['--profile=core']);
 
   await session(async ({ client }) => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 26);
+    assert.equal(tools.length, 15);
   }, {}, ['--profile=author']);
 
   await session(async ({ client }) => {

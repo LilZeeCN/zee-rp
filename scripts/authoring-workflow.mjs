@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
 import { pythonInvocation } from './python.mjs';
 import { appExists, supportedVersions, templateCandidates, tryDetectFileVersion } from './version.mjs';
+import { describeMcpProfile, resolveMcpProfile } from './mcp-profile.mjs';
 export async function captureOfficialHtmlScreenshot(options) {
   const { captureOfficialHtmlScreenshot } = await import('./preview-runtime.mjs');
   return captureOfficialHtmlScreenshot(options);
@@ -308,7 +309,7 @@ export function runWorkflow(command, source, extra = {}) {
   return JSON.parse(proc.stdout);
 }
 
-export function runtimeInfo(toolList) {
+export function runtimeInfo(toolList, allToolList = null) {
   const disk = implementation();
   const hostNative = nativeHostReadiness(9);
   const changedFiles = [...new Set([...Object.keys(loadedFiles), ...Object.keys(disk)])]
@@ -336,9 +337,23 @@ export function runtimeInfo(toolList) {
     trackedFileCount: Object.keys(disk).length, compilerHashes,
     restartRequired: changedFiles.length > 0, changedFiles,
     toolCount: toolList.length, toolSchemaHash: digest(JSON.stringify(toolList)),
-    mcpProfile: process.env.ZEE_MCP_PROFILE || 'full',
-    schemaChars: JSON.stringify(toolList).length,
-    availableProfiles: ['full', 'core', 'author', 'studio'],
+    ...(() => {
+      const activeProfile = resolveMcpProfile();
+      const allNames = Array.isArray(allToolList) ? allToolList.map(t => t.name) : [];
+      const meta = describeMcpProfile(activeProfile, allNames);
+      return {
+        mcpProfile: meta.activeProfile,
+        defaultProfile: meta.defaultProfile,
+        availableProfiles: meta.availableProfiles,
+        profileGuide: meta.profileGuide,
+        ...(allNames.length ? { hiddenToolCount: meta.hiddenToolCount } : {}),
+        ...(process.env.ZEE_MCP_PROTOCOL_ERA ? { protocolEra: process.env.ZEE_MCP_PROTOCOL_ERA } : {}),
+        schemaChars: JSON.stringify(toolList).length,
+        ...(activeProfile !== 'full'
+          ? { profileSwitchHint: '当前为精简档位；扩展画布审校/协作（studio_design/studio_scenario/studio_stage/studio_media/studio_merge）用 --profile=studio，底层 RP/1 与 .rp 手术编辑（rp_inspect/rp_patch/rp_command/diagnose_prototype/sync_prototype/generate_from_image）用 --profile=core，全部 30 工具用 --profile=full（或 ZEE_MCP_PROFILE=...）。内置工作流指南见 MCP Skills（skills/list）。' }
+          : {}),
+      };
+    })(),
     python: pythonEnvironment(),
     host: { platform: process.platform, node: process.version, nativeTarget: 9,
       axureInstalled: appExists(9), blankTemplate: templateCandidates(9).find(c => existsSync(c.path))?.path ?? null,
@@ -698,7 +713,7 @@ const compactVerifyStepSchema = {
   required: ['action'],
 };
 
-export function authoringTools({ generate, sync, listTools }) {
+export function authoringTools({ generate, sync, listTools, listAllTools = null }) {
   return [
     { name: 'export_prototype', description: '无头导出 RP9/RP11 .rp 为 Axure 官方 HTML。',
       inputSchema: { type: 'object', properties: {
@@ -853,7 +868,7 @@ export function authoringTools({ generate, sync, listTools }) {
         return runWorkflow('diagnose', rpSource, { limit, cwd, projectDir });
       }, readOnly: false },
     { name: 'runtime_info', description: '读取 MCP 版本、实现指纹与本机 Axure 宿主。',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false }, handler: () => runtimeInfo(listTools()), readOnly: true },
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false }, handler: () => runtimeInfo(listTools(), listAllTools?.()), readOnly: true },
     { name: 'revise_prototype', description: '最小源码改稿、漂移检查、三方合并并重编 .rp 与共同基线。',
       inputSchema: { type: 'object', properties: {
         source: { type: 'string' }, rp: { type: 'string' }, output: { type: 'string' }, outSource: { type: 'string' },

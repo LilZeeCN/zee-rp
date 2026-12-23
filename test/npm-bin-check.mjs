@@ -17,14 +17,16 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const bins = Object.values(pkg.bin);
 
 test('MCP and browser dependencies accept compatible updates without an exact override', () => {
-  const sdk = '@modelcontextprotocol/sdk';
-  assert.match(pkg.dependencies[sdk], /^\^\d+\.\d+\.\d+$/);
+  const serverPkg = '@modelcontextprotocol/server';
+  const clientPkg = '@modelcontextprotocol/client';
+  assert.match(pkg.dependencies[serverPkg], /^\^\d+\.\d+\.\d+$/);
+  assert.match(pkg.devDependencies[clientPkg], /^\^\d+\.\d+\.\d+$/);
+  assert.equal(pkg.dependencies['@modelcontextprotocol/sdk'], undefined);
+  assert.equal(pkg.dependencies['@hono/node-server'], undefined);
   assert.match(pkg.optionalDependencies.ws, /^\^\d+\.\d+\.\d+$/);
-  // The SDK accepts both adapter majors. Without a direct range, npm 10 on
-  // Node 18 reselects 1.x during update and when installing the packed CLI.
-  assert.match(pkg.dependencies['@hono/node-server'], /^\^\d+\.\d+\.\d+$/);
-  assert.equal(pkg.overrides?.[sdk]?.['@hono/node-server'], undefined);
+  assert.equal(pkg.overrides?.[serverPkg], undefined);
   assert.equal(pkg.overrides?.['@hono/node-server'], undefined);
+  assert.equal(pkg.engines.node, '>=20');
 });
 
 test('package.json 声明了命令行入口', () => {

@@ -121,7 +121,7 @@ test('CLI writes a new file, refuses collisions, and MCP schemas expose named ar
     assert.equal(existsSync(failed), false);
     const selector = join(work, 'selector.json'); writeFileSync(selector, '{"record":0}');
     assert.equal(run(['rebind-widgets', input, join(work, 'bound.rplib'), B, selector, '--reset-overrides']).status, 0);
-    const tools = listMcpTools();
+    const tools = listMcpTools({ profile: 'full' });
     const patchSchema = tools.find(t => t.name === 'rp_patch').inputSchema;
     validateInput(patchSchema, { source: input, output, op: 'rename-style', oldName: 'Style_A', newName: 'Style_C' });
     validateInput(patchSchema, { source: input, output, op: 'rebind-style', styleGuid: B, selector, resetOverrides: true });

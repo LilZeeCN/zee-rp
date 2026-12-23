@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { readRecords } from '../scripts/rp-records.mjs';
 import { parsePayload, field } from '../scripts/parse-payload.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
@@ -24,7 +24,7 @@ const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex
 const fixture = name => JSON.parse(readFileSync(join(root, 'test/fixtures', name), 'utf8'));
 const record = name => { checks.push(name); console.log('PASS', name); };
 async function call(name, args, error = false) {
-  const raw = await client.callTool({ name, arguments: args }, undefined, { timeout: 300000 });
+  const raw = await client.callTool({ name, arguments: args }, { timeout: 300000 });
   if (name === 'rp_inspect' && args?.view === 'interactions') assert(Buffer.byteLength(JSON.stringify(raw)) < 50000, 'including both MCP content representations');
   const result = raw.structuredContent ?? JSON.parse(raw.content[0].text);
   assert.equal(Boolean(raw.isError), error, JSON.stringify(result));

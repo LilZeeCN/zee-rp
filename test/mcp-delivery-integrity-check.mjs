@@ -6,8 +6,8 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { test } from 'node:test';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { findChromeExecutable } from '../studio/cdp.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 import { readRecords } from '../scripts/rp-records.mjs';
@@ -26,7 +26,7 @@ async function fixture(run) {
       command: process.execPath, args: [join(root,'bin/mcp.mjs')], cwd: dir, stderr: 'pipe',
       env: { ...process.env, AXURE_WRITE_ROOT: dir, ZEE_DISABLE_RESIDENT_COMPILER: '0' },
     }));
-    const raw = (name, arguments_) => client.callTool({ name, arguments: arguments_ }, undefined, { timeout: 90000 });
+    const raw = (name, arguments_) => client.callTool({ name, arguments: arguments_ }, { timeout: 90000 });
     const call = async (name, arguments_) => {
       const reply = await raw(name, arguments_);
       const value = unwrap(reply);

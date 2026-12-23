@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.env.AXURE_MCP_TEST_OUTPUT;
@@ -21,7 +21,7 @@ const client = new Client({ name: 'mcp-prototype-acceptance', version: '1.0.0' }
 const results = [];
 let generated;
 const call = async (name, args) => {
-  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 120000 });
+  const result = await client.callTool({ name, arguments: args }, { timeout: 120000 });
   assert(!result.isError, result.content[0].text);
   return result.structuredContent ?? JSON.parse(result.content[0].text);
 };

@@ -356,6 +356,9 @@ const LIB_SCRIPTS = [
   { script: "reuse-native-page.mjs", summary: "复用一个原生页面生成可编辑变体", evidence: "internal" },
   { script: "scoped-native-edit.mjs", summary: "对原生工程执行有范围约束的编辑", evidence: "internal" },
   { script: "mcp-profile.mjs", summary: "MCP 工作模式及公开工具组", evidence: "internal" },
+  { script: "mcp-events.mjs", summary: "MCP 异步任务与 Studio 长操作的边沿触发事件推送、源头降噪、游标续传、LOD 0 状态快照与订阅自动回收", evidence: "internal" },
+  { script: "mcp-skills.mjs", summary: "MCP 内置工作流 Skills（SEP-2640），通过 ext/skills 零 schema 成本分发指南", evidence: "internal" },
+  { script: "mcp-v2-extensions.mjs", summary: "MCP SDK v2.6.0 实验扩展隔离适配层（SEP-3415 Events 与 SEP-2663 服务端主导 Tasks）", evidence: "internal" },
   { script: "compiler-resident.mjs", summary: "同一精确布局编译器的进程内复用通道", evidence: "internal" },
   { script: "native-project-build.mjs", summary: "事务式原生多页生成，直接构建并写入 .rp 对象图", evidence: "internal" },
   { "script": "prototype-worker.mjs", "summary": "异步原型生成子进程；返回结构化生成结果并保持 MCP 可响应", "evidence": "internal" },
@@ -458,7 +461,7 @@ const LIB_SCRIPTS = [
       },
       {
         "name": "jobs",
-        "description": "管理异步生成、修订和 GUI 往返任务。list 列表；get 读取状态、进度及结果；cancel 取消。",
+        "description": "异步任务管理（list/get/cancel/events）；终态主动推送，也可按游标或 waitMs 读取。",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -467,14 +470,26 @@ const LIB_SCRIPTS = [
               "enum": [
                 "list",
                 "get",
-                "cancel"
-              ],
-              "description": "任务操作：list 列出全部；get 查询指定任务；cancel 取消排队或运行中任务"
+                "cancel",
+                "events"
+              ]
             },
             "id": {
               "type": "string",
-              "minLength": 1,
-              "description": "任务句柄 ID（action 为 get 或 cancel 时必填）"
+              "minLength": 1
+            },
+            "sinceCursor": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "waitMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30000
             }
           },
           "required": [

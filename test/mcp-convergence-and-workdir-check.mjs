@@ -4,8 +4,8 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { readRp } from '../scripts/rp-read.mjs';
 import { listCommands } from '../scripts/registry.mjs';
 import { jobTools, listMcpTools } from '../scripts/mcp-tools.mjs';
@@ -13,13 +13,13 @@ import { nativeTemplateSkipReason } from './host-capabilities.mjs';
 
 const skillRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
-async function withMcpClient({ cwd, env = {} }, fn) {
+async function withMcpClient({ cwd, env = {}, args = [] }, fn) {
   const mergedEnv = Object.fromEntries(
     Object.entries({ ...process.env, ...env }).filter(([, v]) => typeof v === 'string')
   );
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [join(skillRoot, 'bin/mcp.mjs')],
+    args: [join(skillRoot, 'bin/mcp.mjs'), ...args],
     cwd,
     env: mergedEnv,
     stderr: 'pipe',
@@ -41,10 +41,10 @@ function parseToolJson(res) {
 test('MCP surface exposes 30 tools, folds all registered CLI commands into rp_command, and returns migration hints for retired tools', async () => {
   const work = mkdtempSync(join(tmpdir(), 'zee-mcp-conv-'));
   try {
-    await withMcpClient({ cwd: work }, async client => {
+    await withMcpClient({ cwd: work, args: ['--profile=full'] }, async client => {
       const { tools } = await client.listTools();
       const names = tools.map(t => t.name).sort();
-      const expected = [...listMcpTools(), ...jobTools].map(t => t.name).sort();
+      const expected = [...listMcpTools({ profile: 'full' }), ...jobTools].map(t => t.name).sort();
       assert.equal(expected.length, 30);
       assert.deepEqual(names, expected);
 

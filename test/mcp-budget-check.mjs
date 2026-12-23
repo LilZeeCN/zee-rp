@@ -10,7 +10,7 @@ function toolsFor(profile) {
 test('MCP schema character budgets stay disciplined across all profiles', () => {
   const budgets = {
     full: 35000,
-    author: 28000,
+    author: 16000,
     studio: 20000,
     core: 20000,
   };

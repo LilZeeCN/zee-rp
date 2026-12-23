@@ -86,9 +86,9 @@ page #details
 
 ## 开始使用
 
-准备 **Node.js 18+** 和 **Python 3.10+**。空白工程和基础 RP/1 布局可直接离线生成。
+准备 **Node.js 20+** 和 **Python 3.10+**。空白工程和基础 RP/1 布局可直接离线生成。
 
-安装或更新 MCP 推荐使用 **Node.js 22 或 24**。SDK 的 HTTP 适配器要求 Node.js 20+。在 Node.js 18 上，npm 默认会报告 `EBADENGINE` 警告，stdio 仍可用。启用 `engine-strict` 时请先升级 Node.js。
+安装或更新 MCP 推荐使用 **Node.js 22 或 24**（`@modelcontextprotocol/server` v2 要求 Node.js 20+）。
 
 ### 已有原型哪里不对？直接点给 AI 看
 
@@ -127,7 +127,7 @@ npm run doctor   # 3 秒自检 Node / Python / Chrome / 模板就绪状态
 <a id="windows-feedback"></a>
 
 > **在 Windows 上用 zee-rp？欢迎来报问题。** 安装卡住、MCP 连不上、Axure 打不开 `.rp`，或者偶尔出错，都可以在 [Windows 反馈征集帖](https://github.com/LilZeeCN/zee-rp/issues/8)留言。能稳定复现的问题，欢迎[单独开 Issue](https://github.com/LilZeeCN/zee-rp/issues/new)；有修复也欢迎[提 PR](https://github.com/LilZeeCN/zee-rp/pulls)，注明在哪个 Windows 环境验证过。
-原生 `.rp` 的读取、写入和生成可以在 Windows 上运行（Node 18+ / Python 3.10+）。
+原生 `.rp` 的读取、写入和生成可以在 Windows 上运行（Node 20+ / Python 3.10+）。
 
 用 Node.js 24 和 Python 3.12 可以复用桌面 CI 的环境。在 PowerShell 中安装。
 
@@ -208,6 +208,19 @@ zee-rp clone-library-widget /path/to/components.rplib /path/to/project.rp /path/
 ```
 
 上面是 macOS 路径示例。Windows 可用 `C:/work/zee-rp/bin/mcp.mjs`、`C:/work/zee-rp/.venv/Scripts/python.exe` 填写对应字段。Node 不在默认路径时，`command` 也使用绝对路径。安装更新后重新连接 MCP。
+
+**默认档位与迁移**：默认启动 `author` 档位（15 个工具，schema 仅 14,625 字符，较 `full` 的 30 个工具 / 34,033 字符减少 **57%**），覆盖日常新稿/改稿、Studio 核心编辑/历史/截图/导出、官方导出/浏览器验证以及异步任务与事件。按需切换档位（支持启动参数 `--profile=<name>` 或环境变量 `ZEE_MCP_PROFILE=<name>`）：
+- `--profile=studio`（17 工具）：深度画布审校与协作（补齐 `studio_design`、`studio_scenario`、`studio_stage`、`studio_media`、`studio_merge`）。
+- `--profile=core`（16 工具）：RP/1 与底层 `.rp` 手术编辑（补齐 `axure_open`、`axure_save`、`rp_inspect`、`rp_patch`、`rp_command`、`diagnose_prototype`、`sync_prototype`、`generate_from_image`、`prototype_recipe`）。
+- `--profile=full`（30 工具）：完整兼容档（含 `preview_prototype` 及全部工具）。
+
+默认兼容模式下直接调用隐藏工具仍会放行，并按会话每工具仅提示一次推荐档位（`<hint>`）；加 `--strict-profile`（或 `ZEE_MCP_STRICT_PROFILE=1`）可严格拒绝越档调用。
+
+**MCP v2.6.0 双代架构（`2026-07-28` + `2025-11-25` 自动协商）**：
+- **服务端主导异步（SEP-2663 `io.modelcontextprotocol/tasks`）**：声明 Tasks 扩展的 `2026-07-28` 客户端调用 `generate_prototype` / `revise_prototype` 时，超过 `ZEE_MCP_TASK_PROMOTE_MS`（默认 `4000`ms，设 `off` 关闭自动升级）会自动升级为原生 Task 句柄，也可显式传 `async:true` 立即返回或 `async:false` 强制同步；支持 `tasks/cancel` 取消。
+- **边沿触发推送（SEP-3415 `io.modelcontextprotocol/events`）**：在 `2026-07-28` 上暴露 `job.changed`（按 `id`/`kind`/`status` 过滤）与 `operation.changed`（按 `id`/`kind`/`projectDir`/`status` 过滤），支持游标重放与 stdio `events/stream` 推送，有活跃推送订阅时自动抑制冗余 `<hint>`。`2025-11-25` 老客户端继续享有 `notifications/message`（logger: `zee-rp.events`）、`resources/subscribe`（终态自动退订）以及被动宿主 `<hint>` / `jobs({ "action": "events", "sinceCursor": "...", "waitMs": ... })`。
+- **内置 MCP Skills（SEP-2640）**：零 `tools/list` 开销内置 4 份经摘要校验的工作流指南（`zee-rp-authoring`、`zee-rp-studio`、`zee-rp-async-events`、`zee-rp-surgical-rp`），双代客户端均可经 `skills/list` 按需读取。
+- **LOD 0 状态快照**：读取 `zee-rp://state` 获取精简工作区快照（当前档位、协议代数、活跃任务、长操作与最新事件游标）。
 
 </details>
 
