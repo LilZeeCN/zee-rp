@@ -72,7 +72,10 @@ test('legacy CLI flags and consolidated MCP parameters reach the Studio HTTP rou
     assert.equal(requests.at(-1).body.async, true);
     assert.equal(requests.at(-1).body.requestKey, 'test-key');
   }
-  assert.equal(listMcpTools().find(tool => tool.name === 'studio_design').annotations.readOnlyHint, false);
+  assert.ok(!listMcpTools({ profile: 'author' }).some(tool => tool.name === 'studio_design'));
+  const studioDesign = listMcpTools({ profile: 'studio' }).find(tool => tool.name === 'studio_design');
+  assert.ok(studioDesign, 'the Studio profile must advertise the advanced design tool');
+  assert.equal(studioDesign.annotations.readOnlyHint, false);
 });
 
 test('restart restores undo/redo identity, then a new branch invalidates redo', t => {
