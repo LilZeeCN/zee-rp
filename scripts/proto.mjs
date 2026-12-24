@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 import { pythonInvocation } from './python.mjs';
 import { createNativeRepeater } from './native-repeater.mjs';
-import { writeNativeScene } from './native-scene.mjs';
+import { writeNativeScene, writeNativeViewerDimensions } from './native-scene.mjs';
 import { materializeNativeControlBuffer, applyNativeWidgetStyles } from './native-forms.mjs';
 import { createBlankProject } from './create-blank-project.mjs';
 import { readBlankTemplate } from './blank-template.mjs';
@@ -524,6 +524,7 @@ export function buildInteractiveRp(
     if (!pageBuf) {
       const starts = [stageReport.length, panelReports.length, inputReports.length];
       pageBuf = assemble(pPlan, targetPageName, pageSlug);
+      if(backend==='gui'&&pPlan.viewerDimensions)pageBuf=writeNativeViewerDimensions(pageBuf,pPlan.viewerDimensions);
       if (cacheEntry && !existsSync(cacheEntry)) {
         let staging;
         try {

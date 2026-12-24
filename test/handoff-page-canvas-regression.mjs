@@ -12,6 +12,7 @@ import {readRp} from '../scripts/rp-read.mjs';
 import {readRecords,replaceRecord,encodeRecord} from '../scripts/rp-records.mjs';
 import {parsePayload,encodePayload,field} from '../scripts/parse-payload.mjs';
 import {syncNativeRpToStudio} from '../studio/sync-native.mjs';
+import {writeNativeViewerDimensions} from '../scripts/native-scene.mjs';
 const read=rp=>readRp(readFileSync(rp),{full:true,includeLayout:true});
 const map=rp=>JSON.parse(readFileSync(rp+'.baseline.json','utf8')).sourceMap;
 const widget=(page,refs)=>refs?.native?.length?page.widgets.find(w=>w.id===refs.native[0].id):null;
@@ -128,6 +129,13 @@ test('desktop layout canvas and Axure player dimensions are independent; mixed m
  const expected=[{w:1040,h:0},{w:390,h:844},{w:0,h:0},{w:0,h:530},{w:480,h:0}];
  assert.deepEqual(native.map(p=>p.nativePageStyle.viewerDimensions),expected);
  const modes=['web','device','auto','device','web'];
+ // The raw page-style writer used after GUI assembly leaves widget records
+ // and other pages untouched; it shares the exact native generation encoding.
+ const changed=writeNativeViewerDimensions(readFileSync(rp),{w:1040,h:760},{pageRecord:native[0].record});
+ const changedPages=readRp(changed,{full:true,includeLayout:true}).pages;
+ assert.deepEqual(changedPages[0].nativePageStyle.viewerDimensions,{w:1040,h:760});
+ assert.deepEqual(changedPages.slice(1).map(p=>p.nativePageStyle.viewerDimensions),expected.slice(1));
+ assert.deepEqual(changedPages.map(p=>p.widgets.map(w=>[w.id,w.guid,w.type,w.x,w.y,w.w,w.h])),native.map(p=>p.widgets.map(w=>[w.id,w.guid,w.type,w.x,w.y,w.w,w.h])));
  assert.deepEqual(native.map(p=>p.nativePageStyle.viewerMode),modes);
  if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){
    for(let i=0;i<specs.length;i++){

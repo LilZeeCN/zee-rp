@@ -23,6 +23,34 @@ export function nativeTableGrid(cells, columns, width, height, tolerance = 1) {
   return { xs, ys, widths, heights };
 }
 
+function pageStyleString(strings,text) {
+  let i=strings.indexOf(text);
+  if(i<0)i=strings.push(text)-1;
+  return {tag:8,value:i+1,text};
+}
+function setPageStyleProperty(style,str,id,value) {
+  const entries=field(style.body,'PropList').items;
+  const found=entries.findIndex(p=>(field(p,'DOAName').value&0x3fffffff)===id);
+  const entry={tag:1,entries:[[str('DOAName'),{tag:5,value:0xc0000000+id}],[str('Value'),value]]};
+  if(found<0)entries.push(entry);else entries[found]=entry;
+}
+function setPageViewerDimensions(style,str,{w,h}) {
+  if(![w,h].every(v=>Number.isFinite(v)&&v>=0))throw new Error('Native player dimensions must be finite nonnegative numbers');
+  setPageStyleProperty(style,str,105,{tag:1,entries:[[str('Width'),{tag:6,value:w}],[str('Height'),{tag:6,value:h}]]});
+}
+// The GUI paste assembler also produces a genuine RP9 page. Apply only the
+// shared page-style field, without re-emitting or flattening any widgets.
+export function writeNativeViewerDimensions(file,dimensions,{pageRecord}={}) {
+  if(detectFileVersion(file)!==9)throw new Error('Native player dimension writer requires RP 9');
+  const record=readRecords(file).find(r=>r.className==='Axure:Page'&&(pageRecord===undefined||pageRecord===r.index));
+  if(!record)throw new Error('Native player page record not found');
+  const graph=parsePayload(record),strings=[...record.strings];
+  const page=[...graph.objects.values()].find(o=>o.className==='Axure:Page');
+  const style=graph.objects.get(field(page.body,'page-style').value);
+  setPageViewerDimensions(style,text=>pageStyleString(strings,text),dimensions);
+  return replaceRecord(file,record,encodeRecord(record,strings,encodePayload(graph.roots)));
+}
+
 export function writeNativeScene(file, scene, { pageRecord, append = false, stagePrefix, onSceneWritten, onWidget } = {}) {
   if (detectFileVersion(file) !== 9) throw new Error('Native scene backend requires RP 9');
   const records = readRecords(file);
@@ -40,11 +68,7 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
   if (!append && field(diagram.body, 'diagram-objects').items.length) throw new Error('Native scene requires a blank page');
   const guids = graph.roots.find(n => n.tag === 30).values;
   const nullId = guids.indexOf('0'.repeat(32)) + 1;
-  const str = text => {
-    let i = strings.indexOf(text);
-    if (i < 0) { i = strings.length; strings.push(text); }
-    return { tag: 8, value: i + 1, text };
-  };
+  const str = text => pageStyleString(strings,text);
   const int = value => ({ tag: 5, value });
   const f64 = value => ({ tag: 6, value });
   const bool = value => ({ tag: 25, value });
@@ -54,12 +78,7 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
   const map = obj => ({ tag: 1, entries: Object.entries(obj).map(([k, v]) => [str(k), v]) });
   const xy = (x, y) => map({ X: f64(x), Y: f64(y) });
   const pageStyle = graph.objects.get(field(page.body, 'page-style').value);
-  const setPageProp=(id,value)=>{
-    const entries=field(pageStyle.body,'PropList').items;
-    const found=entries.findIndex(p=>(field(p,'DOAName').value&0x3fffffff)===id);
-    const entry=map({DOAName:int(0xc0000000+id),Value:value});
-    if(found<0)entries.push(entry);else entries[found]=entry;
-  };
+  const setPageProp=(id,value)=>setPageStyleProperty(pageStyle,str,id,value);
   if(scene.pageAlignment==='center')setPageProp(26,int(1));
   const newId = () => { guids.push(randomBytes(16).toString('hex')); return guids.length; };
   const created = [];
@@ -102,10 +121,7 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     // template's centered default (RP9 exports fixed page sizes left-aligned).
     setPageProp(26,int(0));
   }
-  if(scene.viewerDimensions){
-    const {w,h}=scene.viewerDimensions;
-    setPageProp(105,map({Width:f64(w),Height:f64(h)}));
-  }
+  if(scene.viewerDimensions)setPageViewerDimensions(pageStyle,str,scene.viewerDimensions);
   // Match the RP9 serializer's normalized center, axis endpoints, and ARGB stop values.
   const paintGradient = gradient => {
     const { x, y } = gradient.center;

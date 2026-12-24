@@ -2375,7 +2375,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         # Axure interprets nonzero height as a device preview (touch cursor).
         # Keep exact imported mode; authored desktop pages are width-only.
         viewer_dimensions = p_spec.get("nativeViewer")
-        if viewer_dimensions is None and not dev_shell:
+        if viewer_dimensions is None and not dev_shell and language_ir:
             if p_domain in ("web", "doc"):
                 viewer_dimensions = {"w": cw, "h": 0}
             elif canvas_symbol:
