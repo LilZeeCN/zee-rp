@@ -75,8 +75,10 @@ def page_key(context, page, slug, name, dependencies):
 
 
 def rebase(value, old, new):
-    if isinstance(value, str) and value.startswith(old + "/"):
-        return new + value[len(old):]
+    if isinstance(value, str) and value.startswith(old):
+        suffix = value[len(old):]
+        if suffix[:1] in (os.sep, os.altsep):
+            return new + suffix
     if isinstance(value, list):
         return [rebase(item, old, new) for item in value]
     if isinstance(value, dict):

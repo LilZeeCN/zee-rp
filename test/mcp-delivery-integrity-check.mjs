@@ -12,6 +12,7 @@ import { findChromeExecutable } from '../studio/cdp.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 import { readRecords } from '../scripts/rp-records.mjs';
 import { field, parsePayload } from '../scripts/parse-payload.mjs';
+import { spawnPythonSync } from '../scripts/python.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -75,6 +76,29 @@ function nativeImageFingerprints(path, name) {
     return typeof bytes==='string'?[hash(Buffer.from(bytes,'base64'))]:[];
   }).sort();
 }
+
+test('page cache rebases both Windows path separators and preserves the path boundary', ()=>{
+  const result=spawnPythonSync(['-B','-c',`
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+sys.path.insert(0, 'scripts')
+from proto_engine import page_cache
+backslash = chr(92)
+for native, alt, before, after in [
+    (backslash, '/', backslash.join(['C:', 'Temp', '.zee-build-prev']), backslash.join(['C:', 'Temp', '.zee-build-next'])),
+    ('/', None, '/tmp/.zee-build-prev', '/tmp/.zee-build-next'),
+]:
+    with patch.object(page_cache, 'os', SimpleNamespace(sep=native, altsep=alt)):
+        for sep in filter(None, (native, alt)):
+            tail = sep + 'page_1@2x.png'
+            nearby = before + '-sibling' + tail
+            stored = page_cache.rebase({'previews':[before + tail], 'nearby':nearby}, before, '@output')
+            assert stored['previews'] == ['@output' + tail], 'cache did not remove the previous stage prefix'
+            assert page_cache.rebase(stored, '@output', after) == {'previews':[after + tail], 'nearby':nearby}
+`],{cwd:root,encoding:'utf8'});
+  assert.equal(result.status,0,String(result.error??result.stderr));
+});
 
 test('the default MCP generation cache keeps real photos, but invalidates only the dependent page on byte changes', {timeout:120000}, async()=>{
   await fixture(async ({dir,call,raw})=>{
