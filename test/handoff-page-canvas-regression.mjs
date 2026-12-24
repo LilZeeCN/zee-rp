@@ -164,3 +164,28 @@ test('desktop layout canvas and Axure player dimensions are independent; mixed m
  assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.nativePageStyle.viewerDimensions),expected);
  assert(read(rebuilt.outRpPath).pages.every(p=>p.nativePageStyle.background==='#F4F6F8'));
 });
+
+test('a desktop web base retains real native adaptive view switching',async t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-viewer-adaptive-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const source=join(cwd,'adaptive.json'),rp=join(cwd,'adaptive.rp');
+ const spec={language:'rp/1',target:9,domain:'web',adaptiveViews:[
+  {id:'wide',name:'Wide web',width:800,activation:'native'},
+  {id:'expanded',name:'Expanded web',width:1200,activation:'native'}],
+  pages:[{id:'home',name:'Adaptive',canvas:{w:600,h:500},root:{id:'root',type:'box',layout:'stack',w:600,h:500,fill:'#EEF1F5',children:[
+   {id:'title',name:'Adaptive title',type:'label',x:24,y:28,w:180,h:40,text:'Native adaptive',adaptive:{wide:{w:260},expanded:{w:340}}},
+   {id:'toExpanded',name:'Expanded switch',type:'button',x:24,y:92,w:150,h:40,text:'Expanded view',onClick:[{type:'set-adaptive-view',view:'expanded'}]},
+   {id:'toBase',name:'Base switch',type:'button',x:195,y:92,w:150,h:40,text:'Base web',onClick:[{type:'set-adaptive-view',view:'base'}]}
+  ]}}]};
+ writeFileSync(source,JSON.stringify(spec));
+ const r=generatePrototype({cwd,source,output:rp,compact:false,nativeHandoff:'strict'});assert.equal(r.status,'completed',JSON.stringify(r).slice(-3500));
+ assert.deepEqual(read(rp).pages[0].nativePageStyle.viewerDimensions,{w:600,h:0});
+ if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){
+  const proof=await verifyOfficialPreview({cwd,rp,source,engine:'official',steps:[
+   {action:'expect',target:'title',expect:{width:180}},
+   {action:'click',target:'toExpanded'},{action:'expect',target:'title',expect:{width:340}},
+   {action:'click',target:'toBase'},{action:'expect',target:'title',expect:{width:180}}
+  ],fast:true,noCache:true,proofDirectory:false,viewport:{width:760,height:900,dpr:1}});
+  assert.equal(proof.status,'completed',JSON.stringify(proof).slice(-4500));assert.equal(proof.passed,5);
+  assert.equal(proof.initial.viewer.mode,'web');assert.equal(proof.initial.viewer.touchCursor,false);
+ }
+});

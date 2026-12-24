@@ -562,7 +562,7 @@
     "test/handoff-design-regression.mjs": "e763f7c3a23d939f62f3002bd580693656da9d7abf6b617f71015f23d2e4ad05",
     "test/handoff-modal-regression.mjs": "40fc94a4566546e61114d55be046fb8aca6daf77b1046060956e7ed9afa0e2c9",
     "test/handoff-operand-regression.mjs": "cea5979ff88f50efe08c3bf1eda7bf485a75c5c23bf0d00b1a613abd6a69f690",
-    "test/handoff-page-canvas-regression.mjs": "95c8a48297d50de2a1b137181b0a37dbb440bc5272ac9cb2120cec45d898d76f",
+    "test/handoff-page-canvas-regression.mjs": "65c94364d320dd106c040e8a457bfedf48ea96cf509f96e6c343b22e53fb2930",
     "test/handoff-panel-regression.mjs": "30f8e071cb4851ff42a72324da49818aec27d8082be28b052ce32840e53bd88a",
     "test/handoff-reader-regression.mjs": "f7089aa2dbe33e99ca3d0d534e19e7284964bf79c97394e8e0e8e9ad5dd0545b",
     "test/handoff-semantic-cleanup-regression.mjs": "51ffbe1c3521586c4980772cfcef14ad1aad0f4f0b5226e9b8d55841fd6363c7",
