@@ -36,7 +36,7 @@ export function readNativeStage(path, canvasRoot) {
         scene.scene.items=rootPaint?children:root.scene.items;
       }
     }
-    scene.pageBackground={color,width,height};
+    scene.pageBackground={color};
     return scene;
   }
   if (!canvasRoot) {

@@ -651,6 +651,7 @@ def language_schema():
                 "root": ref("node"), "composition": ref("composition"), "on": ref("events"), "onLoad": event_value,
                 "alignment": {"enum": ["left", "center"]}, "reveal": array(reveal),
                 "canvasRoot": {"type": "boolean"}, "anonymousStatic": {"type": "boolean"},
+                "nativeViewer": {"type": "object", "properties": {"w": {"type": "number", "minimum": 0}, "h": {"type": "number", "minimum": 0}}, "required": ["w", "h"], "additionalProperties": False},
                 "reflow": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"enum": ["row", "column"]}}},
                 "layout": either(ref("node"), array(ref("node"))), "slot": special["slots"], "views": selection_views,
                 "master": master_ref, "masters": either(ident, array(master_ref)),

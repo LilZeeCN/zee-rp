@@ -2371,6 +2371,17 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             rail_marker = make_axvg_vector_shape("scroll-extent", "Scroll extent", 0,
                                                  max(ch, trailing) - 1, 1, 1, fill_hex="#00000000")
             em_main["axvg"]["scene"]["items"][0]["scene"]["items"].insert(0, rail_marker)
+        # Native Page Dimensions are a player mode, not the layout canvas.
+        # Axure interprets nonzero height as a device preview (touch cursor).
+        # Keep exact imported mode; authored desktop pages are width-only.
+        viewer_dimensions = p_spec.get("nativeViewer")
+        if viewer_dimensions is None and not dev_shell:
+            if p_domain in ("web", "doc"):
+                viewer_dimensions = {"w": cw, "h": 0}
+            elif canvas_symbol:
+                viewer_dimensions = {"w": cw, "h": ch}
+        if viewer_dimensions is not None:
+            em_main["axvg"]["viewerDimensions"] = viewer_dimensions
         if canvas_symbol:
             frame = em_main["axvg"]["scene"]["items"][0]
             em_main["axvg"]["nativePageCanvas"] = {"rootName": canvas_symbol["name"],
@@ -2536,6 +2547,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             "canvas": {"w": out_w, "h": out_h},
             "mainAxvgPath": p_axvg_path,
             "mainSpecPath": p_spec_path,
+            **({"viewerDimensions": viewer_dimensions} if viewer_dimensions is not None else {}),
             **({"canvasRoot": canvas_symbol["name"], "canvasRootId": canvas_symbol["id"],
                 "canvasBackground": resolve_color(root_main.get("fill", "$bg"), theme_dict).upper(),
                 "canvasPaintAliases": canvas_paint_aliases} if canvas_symbol else {}),

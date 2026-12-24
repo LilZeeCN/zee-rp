@@ -266,6 +266,26 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
         if (ax.pageData?.page && ax.globalVariableProvider) {
           const d = w.document;
           const startup = w.__zeeAxureStartup;
+          // The player wrapper, not the layout canvas or content page, decides
+          // web/device mode. Observe its actual state to expose false device
+          // previews even when all inner-page interaction assertions pass.
+          let viewer;
+          const outerFrame = window.document.getElementById('mainFrame');
+          const outerContainer = window.document.getElementById('mainPanelContainer');
+          if (outerFrame?.contentWindow === w && outerContainer) {
+            const mode = outerContainer.getAttribute('data-page-dimensions-type');
+            const dimensions = window.document.querySelector('.currentAdaptiveView')?.getAttribute('data-dim');
+            if (!mode && waitForInitialization) return { ready: false, reason: '正在等待 Axure 播放器页面尺寸模式。' };
+            if (mode) {
+              const size = el => {
+                const r = el?.getBoundingClientRect();
+                return r ? { width: r.width, height: r.height } : null;
+              };
+              viewer = { mode, dimensions: dimensions ?? null,
+                touchCursor: d.documentElement.classList.contains('mobileFrameCursor'),
+                frame: size(outerFrame), panel: size(window.document.getElementById('mainPanel')) };
+            }
+          }
           if (waitForInitialization && (d.readyState !== 'complete' || startup?.waiting || d.fonts?.status === 'loading')) {
             return { ready: false, reason: '正在等待 Axure 内容页及初始显隐完成。' };
           }
@@ -507,6 +527,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
             page: ax.pageData.page.name,
             url: w.location.href,
             animating,
+            ...(viewer ? { viewer } : {}),
             ...(waitForInitialization ? { startupRevision: startup?.revision ?? 0 } : {}),
             widgets,
             variables: values,
@@ -527,7 +548,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
 }
 
 function initialStateKey(observation) {
-  return JSON.stringify([observation.page, observation.url, observation.variables, observation.widgets]);
+  return JSON.stringify([observation.page, observation.url, observation.variables, observation.widgets, observation.viewer]);
 }
 
 async function captureStableAxureInitial(observe, capture, timeoutMs) {
@@ -1710,6 +1731,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           url: before.url,
           variables: before.variables,
           widgetCount: before.widgets?.length ?? 0,
+          ...(before.viewer ? { viewer: before.viewer } : {}),
           errors: before.errors ?? [],
         }
       : before;

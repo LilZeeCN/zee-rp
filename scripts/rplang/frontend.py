@@ -5270,7 +5270,7 @@ class Frontend:
         lowered["pages"] = []
         for i, page in enumerate(pages):
             pp = ptr("/pages", i)
-            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal", "canvasRoot", "anonymousStatic"}, pp)
+            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal", "canvasRoot", "anonymousStatic", "nativeViewer"}, pp)
             if "slug" in page:
                 if "id" in page and page["id"] != page["slug"]:
                     fail("E_PAGE", ptr(pp, "slug"), "slug 与 id 冲突；只保留一个")
@@ -5294,6 +5294,16 @@ class Frontend:
                       **({"domain": page["domain"]} if "domain" in page else ({"domain": self.spec["domain"]} if "domain" in self.spec else {})),
                       **({"device": page["device"]} if "device" in page else {}),
                       "root": self.node(page["root"], pid, {}, ptr(pp, "root")), "interactions": []}
+            if "nativeViewer" in page:
+                viewer = page["nativeViewer"]
+                fields(viewer, {"w", "h"}, ptr(pp, "nativeViewer"))
+                for axis in ("w", "h"):
+                    if axis not in viewer:
+                        fail("E_PAGE", ptr(pp, "nativeViewer"), "Native viewer dimensions require both axes")
+                    self.typecheck(viewer[axis], "number", ptr(ptr(pp, "nativeViewer"), axis))
+                    if not math.isfinite(viewer[axis]) or viewer[axis] < 0:
+                        fail("E_SIZE", ptr(ptr(pp, "nativeViewer"), axis), "Native viewer dimensions must be nonnegative")
+                result["nativeViewer"] = copy.deepcopy(viewer)
             if "anonymousStatic" in page:
                 self.typecheck(page["anonymousStatic"], "boolean", ptr(pp, "anonymousStatic"))
                 if page["anonymousStatic"]:

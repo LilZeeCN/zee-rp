@@ -35,9 +35,11 @@ export function createRpLayoutReader(docGraph) {
     const local=props(graph.objects.get(val(page?.body,'page-style'))?.body);
     const prop=id=>(local.get(id)?.flags&0x40000000 ? local.get(id) : defaultPageStyle.get(id)??local.get(id))?.value;
     const fill=prop(7), type=str(fill,'fill-type'), background=argb(val(fill,'fill-color'));
-    const size=prop(105),w=val(size,'Width'),h=val(size,'Height');
+    const size=prop(105),width=val(size,'Width'),height=val(size,'Height');
+    const w=Number.isFinite(width)&&width>0?width:0,h=Number.isFinite(height)&&height>0?height:0;
     return { ...(type==='solid'&&background ? {background} : !fill ? {background:'#FFFFFF'} : {backgroundUnsupported:true}),
-      ...(Number.isFinite(w)&&w>0&&Number.isFinite(h)&&h>0?{w,h}:{}),
+      viewerDimensions:{w,h},viewerMode:h>0?'device':w>0?'web':'auto',
+      ...(w>0?{w}:{}),...(h>0?{h}:{}),
       ...(prop(26)?.value===1?{alignment:'center'}:{alignment:'left'}) };
   }
   const guidOf = (graph, node) => node?.tag === 17 ? graph.roots.find(n => n.tag === 30)?.values[node.value-1] : null;

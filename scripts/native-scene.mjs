@@ -96,12 +96,15 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
   };
   const paint = c => map({ 'fill-type': str('solid'), 'fill-color': int(c ? color(c) : 0) });
   if(scene.pageBackground){
-    const {color,width,height}=scene.pageBackground;
+    const {color}=scene.pageBackground;
     setPageProp(7,paint(color));
-    setPageProp(105,map({Width:f64(width),Height:f64(height)}));
     // The measured HTML origin is left-aligned. Do not inherit the native
     // template's centered default (RP9 exports fixed page sizes left-aligned).
     setPageProp(26,int(0));
+  }
+  if(scene.viewerDimensions){
+    const {w,h}=scene.viewerDimensions;
+    setPageProp(105,map({Width:f64(w),Height:f64(h)}));
   }
   // Match the RP9 serializer's normalized center, axis endpoints, and ARGB stop values.
   const paintGradient = gradient => {

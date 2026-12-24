@@ -677,7 +677,7 @@ export async function syncNativeRpToStudio({
       }
     }
     for (const key of ['w','h','alignment']) if (sym.nativeRole==='page-canvas'&&before[key] !== after[key]) {
-      unsupportedNativeChanges.push({ scopedId, field: key, reason: '页面尺寸或对齐修改可能改变布局，请在源画板修改' });
+      unsupportedNativeChanges.push({ scopedId, field: key, reason: key==='alignment' ? '原生页面对齐变化，请在源页面设置 alignment' : 'Axure 播放器尺寸不等于创作画布，请在源页面设置 nativeViewer（未自动调整画布）' });
     }
   }
 

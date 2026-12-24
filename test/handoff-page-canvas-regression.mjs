@@ -117,3 +117,49 @@ test('explicit center alignment keeps its native layout root to preserve officia
  const r=generatePrototype({cwd,source,output:rp,compact:false});assert.equal(r.status,'completed',JSON.stringify(r).slice(0,2600));
  const p=read(rp).pages[0],root=map(rp).find(s=>s.id==='center/root');assert.equal(p.nativePageStyle.alignment,'center');assert(root.native.length>0);assert.notEqual(root.nativeRole,'page-canvas');assert(p.widgets.some(w=>w.text==='查看'&&w.x===32));
 });
+
+test('desktop layout canvas and Axure player dimensions are independent; mixed modes survive bare native import',async t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-viewer-size-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const specs=[['desktop','web',{w:1040,h:760},undefined],['mobile','mobile',{w:390,h:844},undefined],['auto','web',{w:800,h:620},{w:0,h:0}],['single','web',{w:900,h:700},{w:0,h:530}],['narrow','web',{w:480,h:960},undefined]];
+ const pages=specs.map(([id,domain,canvas,nativeViewer])=>({id,name:id,domain,canvas,canvasRoot:true,...(nativeViewer?{nativeViewer}:{}),root:{type:'box',id:'root',w:canvas.w,h:canvas.h,layout:'stack',fill:'#F4F6F8',children:[{type:'label',id:'content',x:20,y:30,w:140,h:40,text:'实际页面内容'}]}}));
+ const rp=join(cwd,'mix.rp'),source=join(cwd,'source.json');writeFileSync(source,JSON.stringify({language:'rp/1',target:9,domain:'web',pages}));
+ const g=generatePrototype({cwd,source,output:rp,compact:false});assert.equal(g.status,'completed',JSON.stringify(g).slice(-5000));
+ const native=read(rp).pages;
+ const expected=[{w:1040,h:0},{w:390,h:844},{w:0,h:0},{w:0,h:530},{w:480,h:0}];
+ assert.deepEqual(native.map(p=>p.nativePageStyle.viewerDimensions),expected);
+ const modes=['web','device','auto','device','web'];
+ assert.deepEqual(native.map(p=>p.nativePageStyle.viewerMode),modes);
+ if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){
+   for(let i=0;i<specs.length;i++){
+     const [id]=specs[i],mode=modes[i],size=expected[i];
+     const proof=await verifyOfficialPreview({cwd,rp,source,page:id,engine:'official',
+       steps:[{action:'expect',target:id+'/content',expect:{text:'实际页面内容',hitTarget:true}}],
+       compact:true,fast:true,noCache:true,proofDirectory:false,viewport:{width:1366,height:900,dpr:1}});
+     assert.equal(proof.status,'completed',JSON.stringify(proof).slice(-4500));
+     const viewer=proof.initial.viewer;
+     assert.equal(viewer.mode,mode,id);
+     assert.equal(viewer.dimensions,size.w+'x'+size.h,id);
+     assert.equal(viewer.touchCursor,mode==='device',id);
+     if(mode!=='device')assert.deepEqual(viewer.frame,viewer.panel,id+' web fills entire player viewport');
+   }
+ }
+ const rootMap=map(rp).filter(s=>s.nativeRole==='page-canvas');
+ for(const [id,,canvas] of specs)assert.deepEqual(rootMap.find(s=>s.id===id+'/root').nativePage.layoutCanvas,canvas);
+ assert.equal(native[0].nativePageStyle.h,undefined);assert.equal(native[0].nativePageStyle.w,1040);
+ const authoredDir=join(cwd,'authored');mkdirSync(authoredDir);
+ const authoring=importToStudioDocument(source,{projectDir:authoredDir});
+ assert.deepEqual(authoring.pages.map(p=>[p.domain,p.canvas.w,p.canvas.h]),specs.map(([,domain,canvas])=>[domain,canvas.w,canvas.h]));
+ const preserved=await exportStudioDocumentToRp(authoring,{projectDir:authoredDir,outRpPath:join(cwd,'authoring.rp')});
+ assert(preserved.ok&&preserved.threeZerosPassed,JSON.stringify(preserved).slice(-4500));
+ assert.deepEqual(read(preserved.outRpPath).pages.map(p=>p.nativePageStyle.viewerDimensions),expected);
+ assert.deepEqual(map(preserved.outRpPath).find(s=>s.id==='desktop/root').nativePage.layoutCanvas,{w:1040,h:760});
+ const bare=join(cwd,'bare.rp'),projectDir=join(cwd,'studio');copyFileSync(rp,bare);mkdirSync(projectDir);
+ const doc=importToStudioDocument(bare,{projectDir});
+ assert.deepEqual(doc.pages.map(p=>p.nativeViewer),expected);
+ assert.equal(doc.pages[0].canvas.w,1040);assert.equal(doc.pages[0].canvas.h,70); // bare width-only has no finite native height
+ assert.deepEqual([doc.pages[1].canvas.w,doc.pages[1].canvas.h],[390,844]);
+ const rebuilt=await exportStudioDocumentToRp(doc,{projectDir,outRpPath:join(cwd,'roundtrip.rp')});
+ assert(rebuilt.ok&&rebuilt.threeZerosPassed,JSON.stringify(rebuilt).slice(-4500));
+ assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.nativePageStyle.viewerDimensions),expected);
+ assert(read(rebuilt.outRpPath).pages.every(p=>p.nativePageStyle.background==='#F4F6F8'));
+});

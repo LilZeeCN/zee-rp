@@ -910,23 +910,28 @@ export function buildInteractiveRp(
     flatProject.applyNames(renames.values());
     currentBuf = interactionWriter.finish();
   } else if (renames.size) currentBuf = setWidgetNames(currentBuf, [...renames.values()]).file;
-  const finalSummary = (!assembledSummary || renames.size || includeNativeUsage || canvasRoles.size)
-    ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage, includeLayout:canvasRoles.size>0||localPaintAliases.size>0 })
+  const finalSummary = (!assembledSummary || renames.size || includeNativeUsage || canvasRoles.size || pagesList.some(p=>p.viewerDimensions))
+    ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage, includeLayout:canvasRoles.size>0||localPaintAliases.size>0||pagesList.some(p=>p.viewerDimensions) })
     : assembledSummary;
+  for(const stage of pagesList.filter(p=>p.viewerDimensions)){
+    const style=finalSummary.pages.find(p=>p.name===stage.pageName)?.nativePageStyle;
+    if(style?.viewerDimensions?.w!==stage.viewerDimensions.w||style?.viewerDimensions?.h!==stage.viewerDimensions.h)
+      throw Object.assign(Error('原生播放器尺寸与编译计划不一致：'+stage.pageName),{code:'E_NATIVE_PAGE_VIEWER'});
+  }
   for(const stage of pagesList.filter(p=>p.canvasRootId)){
     const page=finalSummary.pages.find(p=>p.name===stage.pageName),style=page?.nativePageStyle;
-    if(!style||style.background!==stage.canvasBackground||style.w!==stage.canvas.w||style.h!==stage.canvas.h||style.alignment!=='left')
-      throw Object.assign(Error('原生页面背景、画布尺寸或对齐未从 RP9 PageStyle 正确读回：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
+    if(!style||style.background!==stage.canvasBackground||style.alignment!=='left')
+      throw Object.assign(Error('原生页面背景或对齐未从 RP9 PageStyle 正确读回：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
     const symbol=sourceMap.find(s=>s.id===stage.canvasRootId);
     if(!symbol||symbol.native.length)throw Object.assign(Error('原生页面仍包含伪造的独立布局根：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
-    symbol.nativePage={record:page.record,guid:page.guid};
+    symbol.nativePage={record:page.record,guid:page.guid,layoutCanvas:{w:stage.canvas.w,h:stage.canvas.h},viewerDimensions:style.viewerDimensions};
     // These independently addressable source containers contribute precisely
     // the paint already present on this PageStyle; they do not own widgets.
     for(const id of stage.canvasPaintAliases??[]){
       const alias=sourceMap.find(s=>s.id===id);
       if(!alias||alias.native.length||widgetsByName.has('bg-'+alias.name)||alias.paintAliasOf!==symbol.id)
         throw Object.assign(Error('重复页面底色仍存在独立原生图元：'+id),{code:'E_NATIVE_PAGE_CANVAS'});
-      alias.nativePage={record:page.record,guid:page.guid};
+      alias.nativePage={...symbol.nativePage};
     }
   }
   const finalWidgets = new Map([

@@ -424,7 +424,7 @@ export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set
         if(canvasRoots.has(alias.paintAliasOf)&&alias.paintAliasOf.startsWith(pgScene.id+'/')&&style&&
           !alias.native?.length&&opaqueColor(resNode.fill)===opaqueColor(style.background)&&
           noStroke&&!resNode.radius&&(resNode.opacity??1)===1&&
-          resNode.pageGlobalX===0&&resNode.pageGlobalY===0&&resNode.w===style.w&&resNode.h===style.h){
+          resNode.pageGlobalX===0&&resNode.pageGlobalY===0&&resNode.w===(alias.nativePage?.layoutCanvas?.w??style.w)&&resNode.h===(alias.nativePage?.layoutCanvas?.h??style.h)){
           containers++;continue;
         }
       }
@@ -1611,6 +1611,9 @@ function assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets) {
       name: pgScene.name,
       ...(pgScene.device ? { device: pgScene.device } : {}),
       ...(isPhoneShell ? {} : { canvas: { w: pgScene.board.screenW, h: pgScene.board.screenH } }),
+      ...(authored?.domain ? {domain:authored.domain} : {}),
+      ...(authored?.nativeViewer ? {nativeViewer:structuredClone(authored.nativeViewer)} : {}),
+      ...(authored?.alignment ? {alignment:authored.alignment} : {}),
       ...(authored?.canvasRoot===true ? { canvasRoot:true } : {}),
       ...(authored?.anonymousStatic===true ? { anonymousStatic:true } : {}),
       ...(pageEvents ? { on: pageEvents } : {}),

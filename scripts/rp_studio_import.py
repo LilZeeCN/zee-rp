@@ -320,8 +320,10 @@ def import_native_layout(path):
         ox=min([0,*(c["x"] for c in children)])
         oy=min([0,*(c["y"] for c in children)])
         page_style = page.get("nativePageStyle") or {}
-        width=math.ceil(max([page_style.get("w", 1),*(c["x"]+c["w"]-ox for c in children)])) if children else page_style.get("w",402)
-        height=math.ceil(max([page_style.get("h", 1),*(c["y"]+c["h"]-oy for c in children)])) if children else page_style.get("h",874)
+        viewer=page_style.get("viewerDimensions") or {"w":page_style.get("w",0),"h":page_style.get("h",0)}
+        native_domain="mobile" if viewer["h"]>0 else "web"
+        width=math.ceil(max([page_style.get("w", 1),*(c["x"]+c["w"]-ox for c in children)])) if children else (page_style.get("w") or (402 if native_domain=="mobile" else 1440))
+        height=math.ceil(max([page_style.get("h", 1),*(c["y"]+c["h"]-oy for c in children)])) if children else (page_style.get("h") or (874 if native_domain=="mobile" else 900))
         for c in children:
             c["x"] -= ox
             c["y"] -= oy
@@ -332,10 +334,10 @@ def import_native_layout(path):
         if page_style.get("backgroundUnsupported"):
             issue("unsupported-page-background",pid,detail="Page background paint is not a supported solid fill.")
         root={"id":"native_root","type":"box","layout":"stack","fill":background,"w":width,"h":height,"children":children}
-        # Fixed-size native pages retain their canvas; existing unbounded
-        # pages must not spontaneously acquire viewer fit-to-page semantics.
-        result={"id":pid,"name":page["name"],"canvas":{"w":width,"h":height},"root":root}
-        if page_style.get("w") and page_style.get("h") and re.fullmatch(r"#[0-9a-fA-F]{6}", background) and not (ox or oy):
+        # The native viewer mode is exact. Missing layout axes are estimated
+        # from real contents; an unbounded page has no recoverable artboard height.
+        result={"id":pid,"name":page["name"],"domain":native_domain,"nativeViewer":viewer,"alignment":page_style.get("alignment","left"),"canvas":{"w":width,"h":height},"root":root}
+        if not page_style.get("backgroundUnsupported") and result["alignment"]=="left" and re.fullmatch(r"#[0-9a-fA-F]{6}", background) and not (ox or oy):
             result["canvasRoot"] = True
         native_events.append((page,result,pid))
         for w,node,scope in native_events:
@@ -362,7 +364,7 @@ def import_native_layout(path):
         return result
 
     pages=[convert_page(p,pid) for p,pid in zip(raw_pages,page_ids)]
-    domain = "web" if any(p["canvas"]["w"]>=760 for p in pages) else "mobile"
+    domain = "web" if any(p["domain"]=="web" for p in pages) else "mobile"
     return {"spec":{"language":"rp/1","target":9,"domain":domain,"theme":"enterprise-light",
                     "name":pages[0]["name"],"variables":variables,"pages":pages},
             "assets":rp["nativeLayout"]["assets"],

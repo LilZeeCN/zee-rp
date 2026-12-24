@@ -94,7 +94,7 @@ test('MCP exports a native HTML table and Studio edits a single cell without ung
     assert.equal(widgets.length,11,'Exactly one native table, nine native cells, and the title; no fake canvas controls');
     assert.equal(rest.length,1);assert.equal(rest[0].type,'VectorShape');assert.match(rest[0].text,/^(采购订单|另一份原稿)$/);
     assert.equal(page.nativePageStyle.background,'#FFFFFF');
-    assert.deepEqual([page.nativePageStyle.w,page.nativePageStyle.h],[desktop.width,desktop.height]);
+    assert.deepEqual(page.nativePageStyle.viewerDimensions,{w:desktop.width,h:0});assert.equal(page.nativePageStyle.viewerMode,"web");
     const {rows,columns,cells:refs}=tables[0].raw;
     assert.deepEqual([rows,columns],[3,3]);
     assert.deepEqual(refs.map(c=>c.ref),cells.map(c=>c.className+'#'+c.id));
