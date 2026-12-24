@@ -2327,7 +2327,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                         backdrop["image"] = load_image_asset(backdrop_source["src"], base_dir=base_dir)["b64"]
                     states.append({**entry, "name": state["name"], "prefix": state.get("prefix", state_tag),
                                    **({"backdrop": backdrop} if backdrop else {})})
-                panels.append({k: dp[k] for k in ("name", "x", "y", "w", "h", "fullWidth", "fixed") if k in dp} | {"states": states})
+                panels.append({k: dp[k] for k in ("name", "x", "y", "w", "h", "fullWidth", "fixed", "visible") if k in dp} | {"states": states})
             for rep in emitted.get("repeaters", []):
                 row = compile_stage(rep["template"], f"{tag}__{rep['name']}__item", {"w": rep["w"], "h": rep["rowHeight"]},
                                     kind="repeater-template", parent_scene=tag, repeater=rep["name"],

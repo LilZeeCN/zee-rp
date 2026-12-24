@@ -441,8 +441,10 @@ export function buildInteractiveRp(
     try {
       let step = 0;
       for (const inp of inputs) {
-        if (inp.kind) {
-          const report = materializeNativeControlBuffer(buf, { ...inp, pageName: 'Page 1', width: inp.w, height: inp.h });
+        if (inp.kind || inp.slotName) {
+          const config=inp.kind?inp:{...inp,kind:'input',style:{fontFamily:'Inter',...inp.style,...inp.chrome},rotation:inp.style.rotation};
+          if(!inp.kind)delete config.style.rotation;
+          const report = materializeNativeControlBuffer(buf, { ...config, pageName: 'Page 1', width: inp.w, height: inp.h });
           buf = report.file;
           inputReports.push({ page: pageLabel, name: inp.name, kind: inp.kind, id: report.id, geometry: report.geometry });
           continue;
@@ -470,7 +472,7 @@ export function buildInteractiveRp(
     stageReport.push({ page:label, role:'scene', ...stageInfo(start) });
     let buffer = backend === 'native' ? stageBuffer(start) : dedupStagePageNames(stageBuffer(start),prefix);
     for (const dp of stage.dynamicPanels ?? []) {
-      buffer = createPanel(buffer, {pageName:'Page 1',name:dp.name,states:dp.states.map(s=>s.name),x:dp.x,y:dp.y,width:dp.w,height:dp.h,fullWidth:dp.fullWidth,fixed:dp.fixed,backdrops:dp.states.map(s=>s.backdrop)}).file;
+      buffer = createPanel(buffer, {pageName:'Page 1',name:dp.name,states:dp.states.map(s=>s.name),x:dp.x,y:dp.y,width:dp.w,height:dp.h,fullWidth:dp.fullWidth,fixed:dp.fixed,visible:dp.visible,backdrops:dp.states.map(s=>s.backdrop)}).file;
       for (const state of dp.states) {
         const source = assemble(state,`${label}/${dp.name}/${state.name}`,state.prefix ?? state.name);
         const filled = fillPanelState(source,buffer,{sourcePage:'Page 1',targetPage:'Page 1',panel:dp.name,state:state.name,version:9});

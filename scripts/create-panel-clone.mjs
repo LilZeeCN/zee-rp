@@ -49,7 +49,7 @@ function panelTemplateName(file) {
 }
 // TEMPLATE_PANEL_NAME 现在按目标文件版本解析，见 panelTemplateName()。
 
-export function createPanel(file, { pageName, pageIndex, name, states = ['State 1'], x = 100, y = 100, width = 300, height = 200, fullWidth, fixed, backdrops = [], copyTemplateStates = false }) {
+export function createPanel(file, { pageName, pageIndex, name, states = ['State 1'], x = 100, y = 100, width = 300, height = 200, fullWidth, fixed, visible = true, backdrops = [], copyTemplateStates = false }) {
   const records = readRecords(file);
   const pageRec = pageIndex === undefined ? resolvePageRecord(file, pageName)
     : records.find(r => r.index === Number(pageIndex) && r.className === 'Axure:Page');
@@ -145,6 +145,12 @@ export function createPanel(file, { pageName, pageIndex, name, states = ['State 
   const VISIBLE_PROP = 0xC000006E;
   pl.items = pl.items.filter(n =>
     !(field(n, 'DOAName')?.value === VISIBLE_PROP && field(n, 'Value')?.value === false));
+  if (!visible) {
+    pl.items = pl.items.filter(n => field(n, 'DOAName')?.value !== VISIBLE_PROP);
+    pl.items.push({tag:1, entries:[[intern('DOAName'), {tag:5,value:VISIBLE_PROP}], [intern('Value'), {tag:25,value:false}]]});
+  }
+  const visibility = field(widget.body, 'VisibleFromSettings');
+  if (visibility) visibility.value = visible;
   const setProp = (code, values) => {
     let item = pl.items.find(n => field(n, 'DOAName')?.value === code);
     const value = { tag: 1, entries: Object.entries(values).map(([k, v]) => [intern(k), { tag: 6, value: v }]) };

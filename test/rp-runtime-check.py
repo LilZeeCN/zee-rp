@@ -88,7 +88,7 @@ def values():
 check('initial bound geometry and input refresh',values)
 
 def conversions():
-    for value, expected in [(12,'12'), ('12','12'), ('abc','0'), ('NaN','0'), ('0x10','16')]:
+    for value, expected in [(12,'12'), ('12','12'), ('abc','NaN'), ('NaN','NaN'), ('0x10','16'), ('  ','0'), ('1_0','NaN'), ('+1.5','1.5'), ('1e2','100')]:
         source=fixture();node(source,'counter')['text']={'fn':'text','args':[{'fn':'number','args':[value]}]}
         lowered,_=compile_language(source)
         counter=next(n for n in lowered['pages'][0]['root']['children'] if n.get('name')=='txt-counter' or n.get('name','').startswith('txt-counter-'))

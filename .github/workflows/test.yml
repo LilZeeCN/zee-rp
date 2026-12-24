@@ -53,6 +53,9 @@ jobs:
       - run: npm run test:html-native-design
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - run: npm run test:handoff-regressions
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - run: npm run test:native-edit-workflow
       - run: npm run test:project-tabs
       - run: npm run test:layers

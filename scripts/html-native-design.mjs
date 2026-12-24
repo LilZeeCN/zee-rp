@@ -64,7 +64,7 @@ export function describeNativeHtmlDesign({name,draft,cwd}={}) {
   };
   return {stage:'map-native',draft:sealed,capabilities:name?{[name]:NATIVE_CARD[name]}:NATIVE_CARD,
     ...(name?{guidance:details[name]??'Use mapping.pages[pageId].slots[anchorId], with a real RP/1 node, same ID; the measured box owns its geometry.'}:{}),
-    input:'generate_prototype({output,design:{draft,mapping:{native:{datasets,variables},pages:{[pageId]:{names,repeaters,slots,vectors,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
+    input:'generate_prototype({output,design:{draft,mapping:{native:{datasets,variables},pages:{[pageId]:{names,repeaters,slots,vectors,initial,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
     limits:'无法保留用户明确的原生语义就停止，诊断或建议完整 RP/1；不执行网页脚本。选择后发真实点击验证，不把映射当作审美或官方 Axure 证明。'};
 }
 
@@ -338,7 +338,8 @@ function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId,formLosses)
         check(same,'Dataset value disagrees with frozen row '+(i+1)+' at '+base.id+' ('+prop+')');
       }
     }
-    if(prop==='text'||prop==='value')base[prop]={item:column};
+    if(prop==='text'||prop==='value')base[prop]=rows.some(row=>typeof row[column]!=='string')
+      ? {fn:'text',args:[{item:column}]} : {item:column};
     if(prop==='checked')itemLoad.push({type:'set-check',target:base.id,checked:{item:column}});
     if(prop==='selected')itemLoad.push({type:'set-option',target:base.id,value:{item:column}});
     for(const [i,child] of (base.children??[]).entries())
@@ -435,9 +436,10 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     need(Buffer.byteLength(manifest.contract)<=NATIVE_BYTES,'Native page contract exceeds 128 KiB');
     try {contract=JSON.parse(manifest.contract);}catch {fail('E_DESIGN_CONTRACT','rp-native-contract is not valid JSON');}
   }
-  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors']), 'Unknown native page contract key');
+  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors','initial']), 'Unknown native page contract key');
   for(const [key,table] of Object.entries(contract)) if(key!=='vectors')need(object(table),'Native contract '+key+' must be an object');
   const slots=contract.slots??{};
+  const hydration=new Map();
   const nativeSlots=[],nativeRowControls=[];
   const formLosses=new Set((ordinary.summary.warnings??[]).filter(w=>w.feature.startsWith('Native select cannot')
     || w.feature.startsWith('Native text field cannot')).map(w=>w.node));
@@ -520,6 +522,7 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     index(promoted.node);
     nativeSlots.push(promoted.report);
     nativeRowControls.push(...promoted.rowForms);
+    if(promoted.node.on?.itemload)hydration.set(promoted.node.id,promoted.node.on.itemload);
   }
   for (const [id,list] of Object.entries(contract.click??{})){
     need(validId(id) && nodes.get(id)?.type==='button' && Array.isArray(list)&&list.length>0,
@@ -531,16 +534,58 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   for (const [id,events] of Object.entries(contract.on??{})){
     need(validId(id)&&nodes.has(id)&&object(events)&&Object.keys(events).length>0,'Event source not in the editable scene: '+id);
     const node=nodes.get(id);
-    need(!Object.keys(events).some(event=>Object.hasOwn(node.on??{},event)),'Duplicate event declaration: '+id);
-    node.on={...node.on,...structuredClone(events)};
+    const incoming=structuredClone(events);
+    const normalize=e=>['itemload','itemLoad','item-load','OnItemLoad'].includes(e)?'itemload':e;
+    const keys=Object.keys(incoming).map(normalize);
+    need(keys.length===new Set(keys).size,'Duplicate event declaration: '+id);
+    for(const [name,value] of Object.entries(incoming)) {
+      const key=normalize(name);
+      if(key==='itemload'&&hydration.has(id)) {
+        const authored=Array.isArray(value)?value:[value];
+        node.on.itemload=[...hydration.get(id),...authored]; hydration.delete(id);
+      }else {
+        need(!Object.hasOwn(node.on??{},key),'Duplicate event declaration: '+id);
+        node.on={...node.on,[key]:value};
+      }
+    }
+  }
+  // Measuring a dialog often requires displaying it on the frozen design surface.
+  // Author *runtime* initial visibility independently, without inventing OnLoad.
+  for(const [id,state] of Object.entries(contract.initial??{})){
+    need(validId(id)&&nodes.has(id)&&allKeys(state,['visible','disabled'])&&Object.keys(state).length>0&&Object.values(state).every(v=>typeof v==='boolean'),
+      'initial accepts only boolean visible/disabled on a measured native node: '+id);
+    Object.assign(nodes.get(id),state);
   }
   if (contract.pageOn)result.on=structuredClone(contract.pageOn);
+  // A blank leaf that is explicitly written as text is a real text host.
+  // Never drop children or infer purpose from the id/name alone.
+  const recognizeTextHost=spec=>{
+    if(Array.isArray(spec)){for(const entry of spec)recognizeTextHost(entry);return;}
+    if(!object(spec))return;
+    if(spec.type==='set-text'){
+      const id=typeof spec.target==='string'?spec.target:spec.target?.ref;
+      const n=nodes.get(id);
+      if(n?.type==='box'&&!n.children?.length&&!n.text&&!n.src){
+        n.type='label';n.text='';delete n.children;delete n.layout;
+      }
+    }
+    for(const k of ['actions','then','else','cases'])if(spec[k])recognizeTextHost(spec[k]);
+  };
+  for(const n of [result,...nodes.values()])for(const e of Object.values(n.on??{}))recognizeTextHost(e);
   const tables=promoteHtmlTables(result.root,ordinary.tableParts,[result.on,...Array.from(nodes.values(),n=>n.on)]);
   for(const id of requiredTables)need(tables.some(t=>t.id===id),
     'A native table requires a contiguous rectangular text grid without merged cells or row actions: '+id,'E_DESIGN_REQUIRED_NATIVE');
   nativeSlots.push(...tables);
   if(mapping!==null){
     const authoredBounds=measureRecord(ordinary).data;
+    // The browser has already identified ordinary native form controls.
+    // Repeater/template control ownership remains in the dedicated row report.
+    const known=new Set([...nativeSlots,...nativeRowControls].map(s=>s.id));
+    for(const n of nodes.values()) {
+      if(known.has(n.id)||formLosses.has(n.id)||scopes.get(n.id)!==page.id+'/'+n.id)continue;
+      if(!['input','textarea','checkbox','radio','combobox','listbox'].includes(n.type))continue;
+      nativeSlots.push({id:n.id,name:n.name??n.id,type:n.type==='input'&&n.multiline?'textarea':n.type});
+    }
     for(const slot of nativeSlots){
       const bounds=authoredBounds.find(record=>record.id===slot.id);
       if(bounds)slot.expectedBounds={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};

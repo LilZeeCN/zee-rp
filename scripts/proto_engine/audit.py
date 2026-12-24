@@ -469,6 +469,8 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
     # 遮挡审计：文字墨迹被后续不透明图元大面积覆盖时告警（此前完全无检查，容易“全绿但难看”）
     _opaque_later = []
     for _idx, _ch in enumerate(flat):
+        if _ch.get("_whenHiddenPreview") or _ch.get("_explicitHidden") or _ch.get("visible") is False:
+            continue
         _fill = str(_ch.get("fill") or "")
         _is_text = bool(_ch.get("text")) or _ch.get("kind") in ("text", "para")
         _opaque = (not _is_text) and _fill and not _fill.endswith("00") and _fill.upper() not in ("#FFFFFF00", "TRANSPARENT", "NONE")

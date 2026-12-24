@@ -1269,6 +1269,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
     throw Object.assign(new Error(`未知 verify 引擎 "${engine}"，可选 auto / official / studio-html`), { code: 'E_VERIFY_INPUT' });
   }
   const workDir = resolveWorkDir(input.cwd ?? input.projectDir);
+  const cacheWorkspace=input.cacheWorkspace??workDir;
   const rpPath = input.rp ? resolve(workDir, input.rp) : null;
   const htmlInputDir = input.html ? resolve(workDir, input.html) : null;
   const sourcePath = input.source ? resolve(workDir, input.source) : null;
@@ -1352,7 +1353,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
   const useVirtualClock = Boolean(input.virtualClock || steps.some(s => s.action === 'advanceTime'));
   const wantStoryboard = Boolean(storyboardPath || input.includeStoryboard);
   const storyboardFrames = [];
-  const behaviorCache = htmlInputDir ? null : await behaviorCachePath(workDir, input, engine, map, rpPath, rpHash, sourcePath, steps, vp);
+  const behaviorCache = htmlInputDir ? null : await behaviorCachePath(cacheWorkspace, input, engine, map, rpPath, rpHash, sourcePath, steps, vp);
   if (behaviorCache) {
     try {
       const cached = JSON.parse(readFileSync(behaviorCache, 'utf8'));
@@ -1387,7 +1388,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
       activeEngine = 'studio-html';
     } else {
       const exportedHtml = join(tempStageDir, 'html');
-      const cachePath = !input.noCache && rpPath ? await officialHtmlCachePath(workDir, rpPath, rpHash, baselinePath) : null;
+      const cachePath = !input.noCache && rpPath ? await officialHtmlCachePath(cacheWorkspace, rpPath, rpHash, baselinePath) : null;
       let exp;
       if (cachePath && existsSync(join(cachePath, 'start.html'))) {
         // Replay from a private copy so another run can evict cache entries safely.
@@ -1504,7 +1505,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
     steps: history,
   };
 
-  const verifyCacheRoot = join(workDir, '.zee-cache');
+  const verifyCacheRoot = join(cacheWorkspace, '.zee-cache');
   let verifyCache, verifyFingerprint;
   if (!input.noCache && !useVirtualClock && !htmlInputDir && map?.staticPageKeys && map.baselineRpHash === rpHash &&
       sourcePath && createHash('sha256').update(readFileSync(sourcePath)).digest('hex') === map.baselineSourceHash) {
@@ -1911,8 +1912,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
         if (!failures.length && step.expect?.visualBaseline) {
           const activeCanvas = map?.pages?.find(p => p.name === current.page)?.canvas ?? rawCanvas;
           const [width, height] = Array.isArray(activeCanvas) ? activeCanvas : [activeCanvas?.w, activeCanvas?.h];
-          const owner = rpPath ?? sourcePath;
-          const diffDir = owner ? join(dirname(owner), basename(owner, extname(owner)) + '.assets') : workDir;
+          const diffDir = proofDirectory || workDir;
           const { evidence, failure } = await compareVisualBaseline(step.expect, {
             capture: () => captureFramedScreenshot(page, { frame: 'artboard', activeEngine, vp, canvasW: width, canvasH: height }),
             workDir, diffDir, index: i,
@@ -2066,7 +2066,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
       writeFileSync(behaviorCache, JSON.stringify({
         rpSha256: rpHash, sourceSha256: map.baselineSourceHash, at: new Date().toISOString(), result: receipt,
       }), { flag: 'wx' });
-      pruneBuildCache(join(workDir, '.zee-cache'));
+      pruneBuildCache(join(cacheWorkspace, '.zee-cache'));
     } catch { /* Verification still uses the fresh browser result. */ }
   }
   if (finalFile) {

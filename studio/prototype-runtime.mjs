@@ -91,7 +91,7 @@ export function evaluatePrototypeExpression(expression, { variables, getWidgetTe
   const AXURE_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const functions = {
     text: value => String(value ?? ''),
-    number: value => Number(value) || 0,
+    number: value => Number(value),
     fixed: (value, digits = 0) => (Number(value) || 0).toFixed(Math.max(0, Math.min(12, Math.trunc(Number(digits) || 0)))),
     nowMs: () => nowClockMs(),
     concat: (...values) => values.map(value => String(value ?? '')).join(''),
@@ -803,6 +803,16 @@ export function executePrototypeInteraction(runtime, spec, executed, { declaredV
       for (const target of Array.isArray(value) ? value : [value]) setVisibility(kind, target);
     }
     if (['show', 'hide', 'toggle'].includes(type)) setVisibility(type, action.target);
+    if(type==='enable'||type==='disable'||type==='focus'){
+      const target=runtime.targetKey(action.target), node=runtime.findNodeInPage(runtime.currentPageId,target);
+      if(type==='focus'){
+        if(node && !node.disabled && !['disabled','loading'].includes(node.state))runtime.focusRequest=target;
+      } else {
+        runtime.disabledOverrides[target]=type==='disable';
+        if(type==='disable'&&runtime.focusRequest===target)runtime.focusRequest=null;
+      }
+      executed.push({action:type,target});
+    }
     if (action.setText && typeof action.setText === 'object') {
       for (const [target, expr] of Object.entries(action.setText)) setText(target, expr);
     }

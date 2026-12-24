@@ -17,7 +17,17 @@ import { writeTextBlock } from './set-widget-text.mjs';
 // Studio adds a canvas for layout. Do not materialize it as another two groups.
 export function readNativeStage(path, canvasRoot) {
   const scene = JSON.parse(readFileSync(path,'utf8'));
-  if (!canvasRoot) return scene;
+  if (!canvasRoot) {
+    // A generated page/stage canvas has no semantic identity or behavior. Emit
+    // its real backing paint and owned contents in the same order, rather than
+    // creating another full-page Axure group. Never unwrap an imported group.
+    const items=scene.scene.items;
+    if(items.length===1 && items[0].nativeCanvasWrapper && items[0].itemType===2 && !items[0].rotation && items[0].visible!==false &&
+       items[0].rect?.location?.x===0 && items[0].rect?.location?.y===0){
+      const frame=items[0];scene.scene.items=[...(frame.backgroundShape?[frame.backgroundShape]:[]),...frame.scene.items];
+    }
+    return scene;
+  }
   const [frame] = scene.scene.items;
   const [root] = frame.scene.items;
   if (scene.scene.items.length!==1 || frame.itemType!==2 || frame.scene.items.length!==1 ||
@@ -85,8 +95,10 @@ export function openFlatNativeProject() {
       const elapsedMs = Date.now() - start;
       const inputs = (stage.nativeInputs ?? []).map(inp => {
         const args = { ...inp, width: inp.w, height: inp.h };
-        if (inp.kind) {
-          const report = materializeNativeControlGraph(graph, record.strings, args, template);
+        if (inp.kind || inp.slotName) {
+          const config=inp.kind?args:{...args,kind:'input',style:{fontFamily:'Inter',...inp.style,...inp.chrome},rotation:inp.style.rotation};
+          if(!inp.kind)delete config.style.rotation;
+          const report = materializeNativeControlGraph(graph, record.strings, config, template);
           return { page: name, name: inp.name, kind: inp.kind, id: report.id, geometry: report.geometry };
         }
         // The RP/1 input lowering still uses the original transparent native

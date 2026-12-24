@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { assertWritable, resolveWorkDir } from '../scripts/engine.mjs';
 import { acquireOutputLock } from '../scripts/file-lock.mjs';
@@ -18,7 +18,7 @@ export function assertDesignGenerationArguments(args) {
   for (const key of ['source','sourcePath','rp1','spec','recipe','template','baseRp','program','programs','sharedRoutines','prefer','resolutions','variants','fitCanvas']) {
     if (args[key]!==undefined) fail('E_DESIGN_INPUT_CONFLICT','design 与 '+key+' 不能同时使用。对已有工程走 Studio 局部编辑或原生同步，不重新导出 HTML 覆盖。');
   }
-  if(args.overwrite)fail('E_DESIGN_REPLACE','设计新稿不覆盖已有 .rp；请选择新输出。');
+  if(args.overwrite&&args.design?.mode==='inline-compat')fail('E_DESIGN_REPLACE','内联兼容模式不覆盖旧文件；请使用冻结稿映射。');
   if(args.autoHeal)fail('E_DESIGN_INPUT_CONFLICT','设计投影不自动改写已测量构图。');
 }
 
@@ -41,7 +41,8 @@ const eventName = (name,type) => ({
   mouseenter:'OnMouseEnter',mouseleave:'OnMouseLeave','item-load':'OnItemLoad',itemload:'OnItemLoad',
 })[name]??(name.startsWith('On')?name:'On'+name.replace(/(?:^|[-_])(\w)/g,(_,c)=>c.toUpperCase()));
 
-export function requireDesignNativeExport(artifact, design, staticCopy=[]) {
+export function requireDesignNativeExport(artifact, design, staticCopy=[], mode='strict') {
+  if(!['strict','report','off'].includes(mode))fail('E_NATIVE_HANDOFF_MODE','nativeHandoff 仅接受 off / report / strict');
   const {report,buildResult}=artifact;
   if(!artifact.threeZerosPassed || buildResult.eventCoverage?.declared!==buildResult.eventCoverage?.materialized)
     fail('E_DESIGN_NATIVE_STRUCTURE','原生结构或事件覆盖未通过。');
@@ -52,8 +53,8 @@ export function requireDesignNativeExport(artifact, design, staticCopy=[]) {
     .map(({id})=>pageId+'/'+id));
   if(missingVector.length)fail('E_DESIGN_NATIVE_VECTOR','声明的可编辑矢量未在二进制中读回：'+missingVector.join(', '));
   const native=readRp(readFileSync(artifact.outRpPath),{path:artifact.outRpPath,includeLayout:true,includeMasterWidgets:true,includeUsage:true,full:true});
-  const handoff=auditNativeHandoff(native);
-  if(handoff.status!=='passed')fail('E_DESIGN_NATIVE_HANDOFF','交互内需要可读的具名分支和原生动作。',{findings:handoff.findings});
+  const handoff=mode==='off'?{status:'not-run',mode}:auditNativeHandoff(native);
+  if(mode==='strict'&&handoff.status!=='passed')fail('E_DESIGN_NATIVE_HANDOFF','交互内需要可读的具名分支和原生动作。',{findings:handoff.findings});
   const widgetScope = new Map(buildResult.sourceMap.map(s=>[s.id,s.native||[]]));
   const wantType={repeater:'Repeater','dynamic-panel':'DynamicPanel',input:'TextBox',textarea:'TextArea',checkbox:'Checkbox',radio:'RadioButton',
     combobox:'ComboBox',listbox:'ListBox',table:'Table'};
@@ -100,7 +101,7 @@ export function requireDesignNativeExport(artifact, design, staticCopy=[]) {
 
 export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
   let stage='design-input',staged=null,unlock;
-  const created=[];
+  const created=[],displaced=[];
   try {
     assertDesignGenerationArguments(args);
     const dir=resolveWorkDir(args.cwd??args.projectDir);
@@ -109,8 +110,20 @@ export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
     for(const p of [rp,outSource,outBaseline,outReport,outEffects])assertWritable(p);
     unlock=acquireOutputLock(output);
     const unoccupied=()=>{
-      if(destinations(output).some(exists))
-        fail('E_DESIGN_REPLACE','输出或配套源码已存在，未覆盖：'+output);
+      const owned=destinations(output).filter(exists);
+      if(!owned.length)return;
+      if(args.overwrite) {
+        // Replace only a complete generated bundle whose .rp is unchanged.
+        // Never recursively consume unrelated directories or edited Axure files.
+        try {
+          const base=JSON.parse(readFileSync(outBaseline,'utf8'));
+          if(lstatSync(rp).isFile()&&lstatSync(outSource).isDirectory()&&lstatSync(outReport).isFile()
+            &&lstatSync(join(outSource,'design-projection.json')).isFile()
+            && (!exists(outEffects)||lstatSync(outEffects).isDirectory())
+            &&createHash('sha256').update(readFileSync(rp)).digest('hex')===base.rpSha256)return;
+        }catch{}
+      }
+      fail('E_DESIGN_REPLACE','输出已存在；仅支持显式覆盖未修改的、完整的设计生成包：'+output);
     };
     unoccupied();
     if(isDesignFreeze(args.design)){
@@ -129,7 +142,7 @@ export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
     saveDesignProvenance(projectDir,projected.provenance);
     stage='native-export';
     const exp=await exportStudioDocumentToRp(doc,{projectDir,outRpPath:artifact});
-    const checked=requireDesignNativeExport(exp,projected.report,projected.staticCopy);
+    const checked=requireDesignNativeExport(exp,projected.report,projected.staticCopy,args.nativeHandoff);
     if (args.strictAudit && (projected.report.pages.some(p=>p.warnings.length||p.scriptsIgnored||p.behaviorReport.dropped)
       || exp.report.compatibilityCounts.unsupported || exp.report.compatibilityCounts['rasterized-effect']))
       fail('E_DESIGN_VISUAL_COMPATIBILITY','strictAudit 拒绝未完全支持的浏览器外观或行为。',{findings:projected.report.pages.map(p=>({page:p.id,warnings:p.warnings,scriptsIgnored:p.scriptsIgnored,ignoredBehaviors:p.behaviorReport.dropped}))});
@@ -142,6 +155,8 @@ export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
       review=result;
       images=mcpImages??[];
     }
+    if(args.overwrite&&exists(output)&&args.verify&&review?.status!=='completed')
+      fail('E_DESIGN_VERIFICATION','新版本未通过请求的浏览器验证，已保留旧版本。');
     stage='output';
     beforePublish?.();
     unoccupied();
@@ -174,15 +189,25 @@ export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
       copyFileSync(src,dst,constants.COPYFILE_EXCL);
       created.push(dst);
     };
+    if(args.overwrite) {
+      const backup=join(staged,'previous');mkdirSync(backup);
+      for(const dest of destinations(output).filter(exists)) {
+        const saved=join(backup,basename(dest));renameSync(dest,saved);displaced.push([saved,dest]);
+      }
+    }
     publishDir(artifact+'.source',outSource);
     if(exists(artifact+'.effects'))publishDir(artifact+'.effects',outEffects);
     publishFile(exp.reportPath,outReport);
     publishFile(artifact+'.baseline.json',outBaseline);
     publishFile(artifact,output);
+    const previousBundle=displaced.length ? output+'.previous-'+randomUUID() : null;
+    // Sidecars may hold human notes or other files unknown to the generator.
+    // Preserve the *whole* previous bundle on a successful replacement.
+    if(previousBundle)renameSync(join(staged,'previous'),previousBundle);
     const failed=Boolean(args.verify&&review?.status!=='completed');
     return {
       status:failed?'failed':'completed', stage:failed?'browser-verification':'output',output,source:outputSource,baseline:outBaseline,
-      sha256: baseline.rpSha256,structure:structure(exp),route:'html-native-design',
+      sha256: baseline.rpSha256,structure:structure(exp),route:'html-native-design',...(previousBundle?{previousBundle}:{}),
       designProjection:{...projected.report,report:join(outSource,basename(projectionReport))},
       editorHandoff:{...checked.handoff,nativeSlots:checked.observedSlots,officialEditorNotRun:true},
       verification:{structure:true,browserLoaded:review?.verification?.browserLoaded===true,preview:!failed&&args.verify===true&&review?.verification?.behaviorVerified===true&&review.total>0,
@@ -195,6 +220,7 @@ export async function generateCreativeDesign(args,{beforePublish,preview}={}) {
     };
   } catch(error){
     for(const path of created.reverse())rmSync(path,{recursive:true,force:true});
+    for(const [saved,dest] of displaced.reverse())renameSync(saved,dest);
     return {status:'failed',stage,code:error.code??'E_DESIGN_DELIVERY',message:error.message,
       diagnostics:error.diagnostics??[{code:error.code??'E_DESIGN_DELIVERY',message:error.message,pointer:'/design',...(error.findings?{findings:error.findings}:{})}]};
   } finally {

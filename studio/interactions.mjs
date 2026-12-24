@@ -23,7 +23,7 @@ export const NATIVE_PASSTHROUGH_ACTIONS = Object.freeze({
   'raise-event': ['target', 'event'],
   wait: ['ms'],
 });
-const typed = new Set(['set-var', 'set-variable', 'show', 'hide', 'toggle', 'set-text', 'set-panel-state', 'set-check', 'set-selected', 'set-option', 'move', 'link', 'navigate',
+const typed = new Set(['enable','disable','focus','set-var', 'set-variable', 'show', 'hide', 'toggle', 'set-text', 'set-panel-state', 'set-check', 'set-selected', 'set-option', 'move', 'link', 'navigate',
   ...Object.keys(RP1_DATA_ACTION_FIELDS),
   ...Object.keys(NATIVE_PASSTHROUGH_ACTIONS),
   ...['dataset', 'repeater'].flatMap(prefix => ['add', 'update', 'delete', 'select', 'toggle-select', 'filter', 'sort', 'page'].map(op => `${prefix}-${op}`))]);
@@ -131,7 +131,7 @@ export function normalizeInteractionSpec(spec, context = null) {
   const dataFields = ['dataset','repeater','op','rowId','clearOthers','row','patch','requireNonEmpty','onEmptyShow','onEmptySelectionShow','query','field','operator','order','page'];
   const knownFields = (Object.hasOwn(RP1_DATA_ACTION_FIELDS, out.type) ? RP1_DATA_ACTION_FIELDS[out.type] : null)
     || (Object.hasOwn(NATIVE_PASSTHROUGH_ACTIONS, out.type) ? NATIVE_PASSTHROUGH_ACTIONS[out.type] : null)
-    || ({show:['target'],hide:['target'],toggle:['target'],'set-text':['target','value','text'],
+    || ({enable:['target'],disable:['target'],focus:['target'],show:['target'],hide:['target'],toggle:['target'],'set-text':['target','value','text'],
     'set-var':['name','variable','value','expr'],'set-variable':['name','variable','value','expr'],
     'set-panel-state':['target','panel','state','mode','loop','repeat','repeatInterval','repeatSkipFirst','enterAnimation','exitAnimation','enterDuration','exitDuration','duration','openIn'],
     'set-check':['target','checked','value'],
@@ -147,7 +147,7 @@ export function normalizeInteractionSpec(spec, context = null) {
   for (const keys of [['name','variable'],['value','expr'],['text','value'],['page','to']]) {
     if (keys.every(key=>out[key]!==undefined) && JSON.stringify(out[keys[0]])!==JSON.stringify(out[keys[1]])) fail(`动作字段 ${keys.join('/')} 冲突`,keys[1]);
   }
-  if (out.target !== undefined) out.target = target(out.target);
+  if (out.target !== undefined || ['enable','disable','focus'].includes(out.type)) out.target = target(out.target);
   if (Object.hasOwn(RP1_DATA_ACTION_FIELDS, out.type)) {
     if (!out.target) fail(`${out.type} 缺少 target`, 'target');
     if (out.type === 'data-add' && (!Array.isArray(out.rows) || !out.rows.length || out.rows.some(row => !row || typeof row !== 'object' || Array.isArray(row)))) fail('data-add 需要非空记录数组', 'rows');

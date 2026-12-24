@@ -144,7 +144,7 @@ export function nativeRuntimeValue(ast, ctx, { targetRows = false } = {}) {
           const arg0 = node.args[0];
           if (arg0?.kind === 'literal' && typeof arg0.value === 'number') return String(arg0.value);
           if (arg0?.kind === 'variable' && arg0.valueType === 'number') return a;
-          return `((${a})*1||0)`;
+          return `((${a})*1)`;
         }
         case 'not': return `(!(${a}))`;
         case 'concat': {

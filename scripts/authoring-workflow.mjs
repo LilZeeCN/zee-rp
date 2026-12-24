@@ -3,7 +3,7 @@ export { planDesignBrief, designDiagnostics, prepareDesignedSource } from './des
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, extname, basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -762,7 +762,10 @@ export function authoringTools({ generate, sync, listTools, listAllTools = null 
         clockScope: { enum: ['page', 'global'] },
         steps: { type: 'array', minItems: 0, maxItems: 120, description: '验收步骤（≤120）', items: compactVerifyStepSchema },
       }, additionalProperties: false },
-      handler: input => verifyOfficialPreview({ compact: true, ...input }, { runWorkflow, exportHtml: exportPrototype }), readOnly: false },
+      handler: input => verifyOfficialPreview({ compact: true, ...input,
+        proofDirectory:mkdtempSync(join(tmpdir(),'zee-verification-evidence-')),
+        cacheWorkspace:join(homedir(),'.cache','zee-rp','verification',createHash('sha256').update(resolveWorkDir(input.cwd??input.projectDir)).digest('hex')),
+      }, { runWorkflow, exportHtml: exportPrototype }), readOnly: false },
     { name: 'preview_prototype', description: '在 ego lite 空间验证真实 Axure 预览。',
       inputSchema: { type: 'object', properties: {
         source: { type: 'string' }, output: { type: 'string' },

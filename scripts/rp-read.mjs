@@ -137,7 +137,45 @@ function caseCondition(graph, kase) {
   return { hasCondition: true, conditionHash: createHash('sha256').update(JSON.stringify(snapshot(ref))).digest('hex') };
 }
 
+// Decode the actual RP operand, not the author's declared source. Recognize
+// only single bound field reads and nesting of known scalar transforms. All
+// predicates, arbitrary JS, unknown aliases and unbound row fields stay opaque.
+function scalarOperand(expression, widgetBindings, rowFields) {
+  if (expression.length>512 || !expression.startsWith('[[') || !expression.endsWith(']]')) return null;
+  function decode(s,depth=0) {
+    if (!s || depth>18) return null;
+    const widget=widgetBindings[s];
+    if (Object.hasOwn(widgetBindings,s) && ['GetWidgetText','GetSelectedOption','GetCheckState'].includes(widget.getter))
+      return {source:'widget',target:widget.target,transforms:[]};
+    if (rowFields.has(s))return {source:'row',field:rowFields.get(s),transforms:[]};
+    const wrap=(inner,op)=>{const x=decode(inner,depth+1);return x?{...x,transforms:op?[...x.transforms,op]:x.transforms}:null;};
+    if(s.startsWith('Math.floor(')&&s.endsWith(')'))return wrap(s.slice(11,-1),'floor');
+    for(const [tail,op] of [['.trim()','trim'],['.toString()','text']])if(s.endsWith(tail))return wrap(s.slice(0,-tail.length),op);
+    if(s.startsWith('(')&&s.endsWith(')')){
+      // Recurse until an exact, bound leaf is reached. No binary expression
+      // other than the compiler's numeric coercion has an accepting case.
+      if(s.endsWith('*1)'))return wrap(s.slice(1,-3),'number');
+      return wrap(s.slice(1,-1),null);
+    }
+    return null;
+  }
+  return decode(expression.slice(2,-2));
+}
+
 function interactionUsage(graph, root) {
+  const compareOperands = new Set();
+  const treeSeen=new Set();
+  function collect(node){
+    if(node?.className!=='Axure:Expr:BinaryExpr'||treeSeen.has(node.id))return;
+    treeSeen.add(node.id);
+    const op=field(node.body,'operation')?.value;
+    for(const key of ['left-expr','right-expr']){
+      const child=graph.objects.get(field(node.body,key)?.value);
+      if(op===1||op===2)collect(child);
+      else if(op>=3&&op<=8&&child?.className==='Axure:Expr:StringLiteral')compareOperands.add(child.id);
+    }
+  }
+  if(root?.tag===3)collect(graph.objects.get(root.value));
   const reads = new Set(), writes = new Set(), expressions = [];
   const visited = new Set();
   const visit = node => {
@@ -158,14 +196,32 @@ function interactionUsage(graph, root) {
       const expression = strOf(field(node.body, 'value'));
       if (expression && /\[\[|\]\]/.test(expression)) {
         const bindings = Object.fromEntries((field(node.body, 'scope')?.entries ?? []).map(([key]) => [strOf(key), true]));
+        const widgetBindings = {};
+        for (const [key,ref] of field(node.body,'scope')?.entries ?? []) {
+          const call=graph.objects.get(ref?.value), getter=strOf(field(call?.body??{},'function-name'));
+          if (call?.className!=='Axure:Expr:FCall' || !['GetWidgetText','GetSelectedOption','GetCheckState','GetPanelState','GetWidget'].includes(getter)) continue;
+          const literal=graph.objects.get(field(call.body,'args')?.items?.[0]?.value);
+          const path=graph.objects.get(field(literal?.body??{},'value')?.value);
+          const id=field(path?.body??{},'object-id')?.value;
+          const target=graph.objects.get(id);
+          if(literal?.className==='Axure:Expr:DiagramObjectPathLiteral' && target && isWidget(target) && widgetName(target))
+            Object.defineProperty(widgetBindings,strOf(key),{value:{getter,target:widgetName(target)},enumerable:true});
+        }
         const scopeKeys = new Set(Object.keys(bindings).map(key => key.toLowerCase()));
+        const rowFields=new Map(), dataset=graph.objects.get(field(node.body,'repeater-scope')?.value);
+        const columns=(field(dataset?.body??{},'columns')?.items??[]).map(r=>graph.objects.get(r.value));
         for (const ref of field(node.body, 'variable-identifiers')?.items ?? []) {
           const identifier = graph.objects.get(ref.value);
           const name = strOf(field(identifier?.body ?? {}, 'Name'));
+          if(name?.startsWith('Item.')&&identifier?.className==='Axure:Expr:TextVariableIdentifier'&&
+              field(identifier.body,'Expr')?.value===node.id&&columns.some(col=>col&&
+                strOf(field(col.body,'name'))===name.slice(5)&&field(col.body,'variable-id')?.value===field(identifier.body,'Id')?.value))
+            rowFields.set(name,name.slice(5));
           if (name && !scopeKeys.has(name.toLowerCase())) reads.add(name);
           if (name && !Object.keys(bindings).some(alias => alias.toLowerCase() === name.toLowerCase())) Object.defineProperty(bindings, name, { value: true, enumerable: true });
         }
-        expressions.push({ expression, bindings });
+        const operand=compareOperands.has(node.id)&&scalarOperand(expression,widgetBindings,rowFields);
+        expressions.push({ expression, bindings, ...(Object.keys(widgetBindings).length ? {widgetBindings} : {}), ...(operand?{editableScalar:operand}:{}) });
       }
     }
     if (node.body) visit(node.body);
@@ -598,8 +654,14 @@ function describeAction(graph, action, version, widgetsByGuid, panelStates) {
           }
         }
       } else {
-        type = /SetText/i.test(fn) ? 'set-text' : /Check/i.test(fn) ? 'set-check' : /Select/i.test(fn) ? 'set-selected' : 'set-function';
-        human = `${type} ${targets(['WidgetPaths', 'panelobjectpaths']).join('、')}（${fn}）`;
+        const block=graph.objects.get(field(action.body,'action')?.value);
+        const call=graph.objects.get(field(block?.body??{},'subexpressions')?.items?.[0]?.value);
+        const literal=graph.objects.get(field(call?.body??{},'args')?.items?.[0]?.value);
+        const path=graph.objects.get(field(literal?.body??{},'value')?.value);
+        const widget=resolveWidget(field(path?.body??{},'object-id')?.value);
+        type = fn==='SetSelectedOption'?'set-option':fn==='SetCheckState'&&widget
+          ? (['Checkbox','RadioButton'].includes(shortType(widget.className))?'set-check':'set-selected'):'set-function';
+        human = `${type} ${widget?widgetName(widget):targets(['WidgetPaths', 'panelobjectpaths']).join('、')}（${fn}）`;
       }
       break;
     }
@@ -613,27 +675,31 @@ function describeAction(graph, action, version, widgetsByGuid, panelStates) {
 
 // 原始字段 dump（--full 用）：把 payload 图翻成普通 JS 对象，引用标注指向。
 // 交互树/大纲树里有自引用（Tree.tree → 自己），用 seen 断环，否则会展开成一坨。
-function rawDump(graph, node, depth = 0, seen = new Set()) {
+function rawDump(graph, node, depth = 0, seen = new Set(), ancestors = new Set()) {
   if (!node || depth > 12) return '…';
   switch (node.tag) {
     case 1: {
       const out = {};
-      for (const [key, value] of node.entries) out[key.text ?? `tag${key.tag}`] = rawDump(graph, value, depth + 1, seen);
+      for (const [key, value] of node.entries) out[key.text ?? `tag${key.tag}`] = rawDump(graph, value, depth + 1, seen, ancestors);
       return out;
     }
-    case 2: return node.items.map(item => rawDump(graph, item, depth + 1, seen));
+    case 2: return node.items.map(item => rawDump(graph, item, depth + 1, seen, ancestors));
     case 8: return node.text;
     case 6: return node.value;
     case 3: case 0x16: {
       const target = graph.objects.get(node.value);
       if (!target) return { ref: node.value };
-      if (seen.has(target.id)) return { ref: `${target.className}#${target.id}`, circular: true };
-      seen.add(target.id);
-      return { ref: `${target.className}#${target.id}`, body: rawDump(graph, target.body, depth + 1, seen) };
+      const ref = `${target.className}#${target.id}`;
+      if (ancestors.has(target.id)) return { ref, circular: true };
+      if (seen.has(target.id)) return { ref, shared: true };
+      seen.add(target.id); ancestors.add(target.id);
+      const body = rawDump(graph, target.body, depth + 1, seen, ancestors);
+      ancestors.delete(target.id);
+      return {ref, body};
     }
     case 0x13: case 0x10: return node.values;
     case 0x1d: return `guid:${node.value}`;
-    case 9: return { object: `${node.className}#${node.id}`, body: rawDump(graph, node.body, depth + 1, seen) };
+    case 9: return { object: `${node.className}#${node.id}`, body: rawDump(graph, node.body, depth + 1, seen, ancestors) };
     default: return node.value ?? `tag${node.tag}`;
   }
 }
@@ -991,7 +1057,13 @@ function describeRp(file, version, records, { full = false, path = null, include
       const mapNode = graph.objects.get(field(object.body, 'InteractionMap')?.value);
       const interactions = readInteractions(graph, mapNode, version, widgetsByGuid, panelStates, includeUsage);
       if (interactions.length) { tally(interactions); widget.interactions = interactions; }
-      if (full) widget.raw = rawDump(graph, object.body);
+      if (full) {
+        widget.raw = rawDump(graph, object.body);
+        // Data may already have been reached through an interaction. Read it as
+        // an explicit root rather than exponentially expanding all shared edges.
+        const data=field(object.body,'Data');
+        if (widget.type==='Repeater' && data) widget.raw.Data=rawDump(graph,data);
+      }
       widgets.push(widget);
     }
     const pageInteractions = readInteractions(graph, graph.objects.get(field(pageObject?.body ?? {}, 'interactionmap')?.value), version, widgetsByGuid, panelStates, includeUsage);

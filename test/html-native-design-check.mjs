@@ -88,8 +88,8 @@ test('MCP exports a native HTML table and Studio edits a single cell without ung
     const widgets=readRp(readFileSync(path),{full:true,includeLayout:true}).pages[0].widgets;
     const tables=widgets.filter(w=>w.type==='Table'),cells=widgets.filter(w=>w.type==='TableCell');
     assert.equal(tables.length,1);
-    assert(widgets.filter(w=>w.type==='Layer').length<=2,'No new wrappers on repeated standalone imports');
-    assert.equal(widgets.length,15,'Unpainted groups must not add transparent background shapes');
+    assert(widgets.filter(w=>w.type==='Layer').length<=1,'No artificial canvas wrapper on generation or reimport');
+    assert.equal(widgets.length,14,'Unpainted groups must not add transparent backgrounds or a synthetic outer canvas layer');
     const {rows,columns,cells:refs}=tables[0].raw;
     assert.deepEqual([rows,columns],[3,3]);
     assert.deepEqual(refs.map(c=>c.ref),cells.map(c=>c.className+'#'+c.id));

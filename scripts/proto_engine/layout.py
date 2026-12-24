@@ -1227,6 +1227,10 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
         state_styles = {state: {key: resolve_color(value, theme_dict) if key in ("fill", "stroke", "color") else value
                                for key, value in values.items()}
                         for state, values in (node.get("styles") or {}).items()}
+        # RP9's HTML player returns early while enabling a shape unless its Disabled
+        # style has a checked property. Restating base opacity preserves the authored paint.
+        if node.get("disabled") is True:
+            state_styles.setdefault("disabled", {"opacity": node.get("opacity", 1)})
         has_native_style = bool(state_styles or state_fields)
         if has_native_style and ntype != "native-form":
             native_styles.append({"name": name, **state_fields, **({"styles": state_styles} if state_styles else {})})
@@ -1293,7 +1297,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 "h": nh,
                 "states": node.get("states", []),
                 "hostBackground": active_bg[0],
-                **{key: node[key] for key in ("fullWidth", "fixed") if key in node},
+                **{key: node[key] for key in ("fullWidth", "fixed", "visible") if key in node},
             })
             if not include_dynamic_panel_placeholders:
                 return None
@@ -1433,7 +1437,9 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 preview_text = (" / ".join(options[i] for i in indices) if indices else "") + (" ▾" if kind == "combobox" else "")
             flat_spec_children.append({"kind": "rect", "name": name, "x": nx, "y": ny, "w": nw, "h": nh,
                                        "fill": style.get("fill"), "stroke": style.get("stroke"), "radius": style.get("radius", 0),
-                                       "text": preview_text, "size": style["fontSize"], "weight": style["fontWeight"],
+                                       # A native check indicator is drawn by Axure, not shaped as text.
+                                       "text": (str(node.get("text", "")) if kind in ("checkbox", "radio") else preview_text),
+                                       "size": style["fontSize"], "weight": style["fontWeight"],
                                        "color": style["color"], "align": style["align"], "inModal": cur_modal})
             return make_axvg_vector_shape(next_id(), name, nx, ny, nw, nh, fill_hex=style.get("fill"), stroke_hex=style.get("stroke"),
                                           radius=style.get("radius", 0), text=preview_text, font_size=style["fontSize"], font_weight=style["fontWeight"],
@@ -1452,7 +1458,10 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             bg_name = unique_emit_name(f"bg-{name}")
             native_inputs.append({
                 "name": name,
-                "bgName": bg_name,
+                "bgName": bg_name, "slotName": bg_name,
+                "chrome": {"fill": fill_h or "#FFFFFF00", "stroke": stroke_h or "#FFFFFF00",
+                           "strokeWidth": float(node.get("strokeWidth", 1)) if stroke_h else 0,
+                           "radius": node.get("radius", 6)},
                 "placeholder": node.get("placeholder", ""),
                 "value": node.get("value", ""),
                 **({"maxLength": node["maxLength"]} if "maxLength" in node else {}),
@@ -1879,6 +1888,7 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
             "items": [
                 {
                     "id": "frame-1",
+                    "nativeCanvasWrapper": not shell_opts,
                     "name": f"frame-{frame_name}",
                     "itemType": 2,
                     "isNameDynamic": False,

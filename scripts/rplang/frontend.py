@@ -38,7 +38,6 @@ class Frontend:
         self.progress_bindings = []
         self.row_conditionals = []
         self.page_conditionals = []
-        self.initial_hidden_nodes = []
         self.input_rotations = []
         self.passthrough_layers = {}
         self.source_origins = {}
@@ -1571,7 +1570,9 @@ class Frontend:
                                 type_ok = False
                         if type_ok:
                             folded = eval_builtin_function(fn, args)
-                            if folded is not None:
+                            # JSON has no non-finite numeric literal. Retain a checked
+                            # runtime expression so text(number("bad")) can produce NaN.
+                            if folded is not None and not (type(folded) is float and not math.isfinite(folded)):
                                 return folded
                 return {"fn": fn, "args": args}
         return node
@@ -1856,8 +1857,6 @@ class Frontend:
         if "visible" in source and "hidden" in source and bool(source["visible"]) == bool(source["hidden"]):
             fail("E_PROPERTY", ptr(path, "hidden"), "Conflicting 'visible' and 'hidden' values on node")
         init_hidden = (source.get("hidden") is True) or (source.get("visible") is False)
-        if init_hidden and "when" not in source and kind != "when" and not source.get("_hidden_lookup"):
-            self.initial_hidden_nodes.append((scope, logical, ptr(path, "hidden" if "hidden" in source else "visible")))
         node_when_meta = None
         if "when" in source and kind != "when":
             cond_expr = self.expression(source.get("when"), env, ptr(path, "when"))
@@ -2838,30 +2837,8 @@ class Frontend:
                 "aggregateInitialization": True,
                 "events": [{"event": "OnLoad", "cases": cases}],
             })
-        for h_scope, h_logical, h_ptr in self.initial_hidden_nodes:
-            if h_logical not in self.symbols:
-                continue
-            h_name = self.symbols[h_logical]["name"]
-            rep_id, rep_ctx = self.row_context(h_scope)
-            if rep_ctx is not None:
-                by_id[rep_ctx["pageId"]]["interactions"].insert(0, {
-                    "trigger": rep_ctx["name"], "sourceId": rep_id, "sourcePointer": h_ptr,
-                    "events": [{"event": "OnItemLoad", "cases": [{
-                        "description": "初始隐藏",
-                        "isNewIfGroup": True,
-                        "actions": [{"type": "hide", "target": h_name}],
-                    }]}],
-                })
-            else:
-                page_id = h_scope.split("/")[0]
-                by_id[page_id]["interactions"].insert(0, {
-                    "trigger": "page", "sourceId": page_id, "sourcePointer": h_ptr,
-                    "events": [{"event": "OnLoad", "cases": [{
-                        "description": "初始隐藏",
-                        "isNewIfGroup": True,
-                        "actions": [{"type": "hide", "target": h_name}],
-                    }]}],
-                })
+        # Initial visibility is a widget property (VisibleFromSettings), not a page event.
+        # A replayed OnLoad/OnItemLoad must not clobber later authored state.
         for rep_id, scope, cond_expr, then_ids, else_ids, cond_ptr in self.row_conditionals:
             rep_ctx = self.repeaters[rep_id]
             cond_ast = self.condition(cond_expr, scope, cond_ptr)
@@ -3828,12 +3805,19 @@ class Frontend:
                     return True
             return False
 
+        captures = {}
+
         def hoist_ast(node):
             if not isinstance(node, dict):
                 return node
             if not has_item(node):
-                if node.get("kind") == "literal":
-                    return node
+                if node.get("kind") in {"literal", "variable"}:
+                    return node  # already valid in both caller and target records
+                # Repeated reads of the same deterministic value within ONE action
+                # share a capture. Never cache time/random or across events.
+                key = json.dumps(node, sort_keys=True, ensure_ascii=False) if node.get("kind") == "widget" else None
+                if key is not None and key in captures:
+                    return dict(captures[key])
                 self.bridge_var_counter += 1
                 bvar = f"rp1_bvar_{panel_hash}_{self.bridge_var_counter}"
                 vtype = node.get("valueType", "text")
@@ -3842,7 +3826,10 @@ class Frontend:
                 caller_pre.append({"type": "set-variable", "variable": bvar, "runtime": copy.deepcopy(node)})
                 if kind in {"data-add", "data-delete", "data-update"}:
                     bridge_post.append({"type": "set-variable", "variable": bvar, "value": default_val})
-                return {"kind": "variable", "name": bvar, "valueType": vtype}
+                captured = {"kind": "variable", "name": bvar, "valueType": vtype}
+                if key is not None:
+                    captures[key] = captured
+                return captured
             out_node = dict(node)
             if "left" in out_node:
                 out_node["left"] = hoist_ast(out_node["left"])
@@ -5020,7 +5007,7 @@ class Frontend:
             _ev_cn_map = {
                 "OnClick": "点击", "OnDoubleClick": "双击", "OnLoad": "载入", "OnPageLoad": "页面载入完成",
                 "OnTextChange": "输入改变", "OnSelectedChange": "勾选改变", "OnSelectionChange": "选项改变",
-                "OnFocus": "获得焦点", "OnLostFocus": "失去焦点",
+                "OnFocus": "获得焦点", "OnLostFocus": "失去焦点", "OnItemLoad": "载入数据行",
                 "OnMouseOver": "鼠标移入", "OnMouseOut": "鼠标移出", "OnMouseMove": "鼠标移动",
                 "OnMouseDown": "鼠标按下", "OnMouseUp": "鼠标松开", "OnMouseHover": "鼠标悬停",
                 "OnLongClick": "长按", "OnContextMenu": "右键菜单",
@@ -5108,6 +5095,29 @@ class Frontend:
             stmt_items = self._parse_stmt_seq(raw_seq, scope, ep, native, is_top_event=is_top_single)
             compiled_cases = self._lower_stmt_seq(stmt_items, scope, ep, title, native, guard_ast=None)
             out.append({"event": native, "cases": compiled_cases})
+        for event in out:
+            counts = {}
+            for case in event['cases']:
+                name = case.get('description', '')
+                counts[name] = counts.get(name, 0) + 1
+            # Keep every author's deliberate label (duplicates still fail strict).
+            # Name compiler-generated cases by native operation and its target.
+            used = {case.get('description', '') for case in event['cases'] if case.get('literalLabel') or counts[case.get('description', '')] == 1}
+            verbs = {'hide':'隐藏','show':'显示','set-variable':'更新','set-text':'填写','enable':'启用','disable':'禁用','focus':'聚焦','set-check':'勾选','set-selected':'选中','data-update':'更新行','data-add':'新增行','set-panel-state':'切换'}
+            for case in event['cases']:
+                old = case.get('description', '')
+                if counts[old] < 2 or case.get('literalLabel'):
+                    continue
+                a = next(iter(case.get('actions', [])), {})
+                verb = verbs.get(a.get('type'), '执行')
+                tgt = a.get('target') or a.get('variable') or a.get('page') or ''
+                stem = f'{old} · {verb}{tgt}'.strip()
+                name, idx = stem, 1
+                while name in used:
+                    idx += 1
+                    name = f'{stem}（{idx}）'
+                case['description'] = name
+                used.add(name)
         return out
 
     def compile(self):

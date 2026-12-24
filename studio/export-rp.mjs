@@ -307,7 +307,7 @@ function normalizeExportEventSpec(evSpec, exportCtx = null) {
       })
       .filter(Boolean);
     if (!cases.length) return null;
-    if (cases.length === 1 && (cases[0].else === true || (!cases[0].when && !cases[0].if))) {
+    if (cases.length === 1 && !cases[0].label && (cases[0].else === true || (!cases[0].when && !cases[0].if))) {
       return cases[0].actions;
     }
     return { ...structuredClone(evSpec), cases };

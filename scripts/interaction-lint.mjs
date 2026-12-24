@@ -259,11 +259,12 @@ export function auditNativeHandoff(rp) {
         if (active.length>1 && (!caption || /^(?:(?:case|用例)\s*\d+|case)$/i.test(caption) || names.has(caption)))
           add('E_HANDOFF_CASE_NAME','多分支需要各自独立的业务名称，不能只有编号或重名。',place);
         names.add(caption);
-        if ((c.usage?.expressions ?? []).length)
+        if ((c.usage?.expressions ?? []).some(e=>!e.editableScalar))
           add('E_HANDOFF_FORMULA_CONDITION','条件只能靠读公式理解，不能在右侧逐项看懂。尽量改用 Axure 的原生比较项。',place);
         for (const [i,a] of c.actions.entries()) {
           if (a.disabled) continue;
-          if ((a.usage?.expressions ?? []).some(e => /\bLVAR\d+\b/i.test(e.expression)))
+          if ((a.usage?.expressions ?? []).some(e => [...e.expression.matchAll(/\bLVAR\d+\b/gi)].some(([alias]) =>
+            !Object.keys(e.widgetBindings??{}).some(name=>name.toLowerCase()===alias.toLowerCase()))))
             add('E_HANDOFF_FORMULA_ACTION','动作引用了 Axure 临时变量；不适合直接交接，需拆为具名原生动作。',{...place,actionIndex:i+1});
         }
       }

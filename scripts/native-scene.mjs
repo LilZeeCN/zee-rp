@@ -130,6 +130,7 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     };
     const r = item.rect;
     put(101, xy(r.location.x, r.location.y));
+    if(item.visible===false)put(110,bool(false)); // RP9 VISIBLE, used by the official HTML exporter
     if (item.rotation) put(50, f64(item.rotation)); // 原生旋转（度），Axure 保存/预览均消费
     if (kind !== 'Layer') put(105, map({ Width: f64(r.size.width), Height: f64(r.size.height) }));
     if (hasDefaults) {

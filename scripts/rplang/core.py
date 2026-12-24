@@ -146,6 +146,8 @@ def _add_months(dt, months):
 def eval_builtin_function(fn, args, *, time_ms=0):
     if fn == "text":
         v = args[0]
+        if type(v) is float and not math.isfinite(v):
+            return "NaN" if math.isnan(v) else ("Infinity" if v > 0 else "-Infinity")
         return str(v).lower() if type(v) is bool else str(int(v)) if type(v) is float and v.is_integer() else str(v)
     if fn == "concat":
         return "".join(
@@ -281,14 +283,17 @@ def eval_builtin_function(fn, args, *, time_ms=0):
         v = args[0]
         if type(v) in (int, float) and not isinstance(v, bool):
             return v
-        s = str(v).strip()
+        if type(v) is bool:
+            return int(v)
+        s = str(v).strip().strip("\ufeff").strip()
+        if not s:
+            return 0
         if re.fullmatch(r"0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+", s):
             return int(s, 0)
-        try:
-            num = float(s) if s else 0
-            return 0 if math.isnan(num) else (int(num) if num.is_integer() else num)
-        except ValueError:
-            return 0
+        if not re.fullmatch(r"[+-]?(?:Infinity|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)", s):
+            return math.nan
+        num = float(s)
+        return int(num) if math.isfinite(num) and num.is_integer() else num
     return None
 
 def fixed_decimal(value, digits):

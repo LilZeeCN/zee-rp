@@ -75,6 +75,7 @@ export class StudioRuntimeSession {
     this.checked = {};
     this.selectedOptions = {};
     this.selectedNodes = {};
+    this.disabledOverrides = {}; this.focusRequest=null;
     this.visibility = {};
     this.textOverrides = {};
     this.textFormulas = {};
@@ -335,7 +336,7 @@ export class StudioRuntimeSession {
     }
     const prefixes = [...new Set(ownerScopes)].map(s=>s+'/@row/');
     const stale = key => prefixes.some(prefix=>key.startsWith(prefix));
-    for (const state of [this.inputs,this.checked,this.selectedOptions,this.selectedNodes,this.visibility,
+    for (const state of [this.inputs,this.checked,this.selectedOptions,this.selectedNodes,this.disabledOverrides,this.visibility,
       this.textOverrides,this.textFormulas,this.panelStates,this.panelTimers,this.widgetPositions,this.dragStartPositions]) {
       for (const key of Object.keys(state)) if (stale(key)) delete state[key];
     }
@@ -392,7 +393,14 @@ export class StudioRuntimeSession {
     return entries;
   }
 
-  findNodeEntry(pageId, targetId, { scopePrefix = this.interactionScope } = {}) {
+  findNodeEntry(pageId,targetId,options={}) {
+    const entry=this._findNodeEntry(pageId,targetId,options);
+    if(!entry||!Object.hasOwn(this.disabledOverrides,entry.scopedId))return entry;
+    const disabled=this.disabledOverrides[entry.scopedId];
+    return {...entry,node:{...entry.node,disabled,state:!disabled&&entry.node.state==='disabled'?'default':entry.node.state}};
+  }
+
+  _findNodeEntry(pageId, targetId, { scopePrefix = this.interactionScope } = {}) {
     const { raw, path, index } = liveRowSelector(targetId);
     const explicitPage = this.docSnapshot.pages.find(pg => path.startsWith(`${pg.id}/`));
     const pg = explicitPage || this.docSnapshot.pages.find(p => p.id === pageId);
@@ -1572,7 +1580,7 @@ export class StudioRuntimeSession {
         inputs: this.inputs,
         checked: this.checked,
         selectedOptions: this.selectedOptions,
-        selectedNodes: this.selectedNodes,
+        selectedNodes: this.selectedNodes,disabledOverrides:this.disabledOverrides,focusRequest:this.focusRequest,
         textOverrides: this.textOverrides,
         ...(evaluateText ? { evaluateText: (expression, context) => this.evaluateExpression(expression, context?.rowData ?? null, context) } : {}),
         datasets: Object.fromEntries(Object.entries(ds).map(([name,value])=>[name,{rows:value.visibleRows}])),
@@ -1637,7 +1645,7 @@ export class StudioRuntimeSession {
       inputs: structuredClone(this.inputs),
       checked: structuredClone(this.checked),
       selectedOptions: structuredClone(this.selectedOptions),
-      selectedNodes: structuredClone(this.selectedNodes),
+      selectedNodes: structuredClone(this.selectedNodes),disabledOverrides:{...this.disabledOverrides},focusRequest:this.focusRequest,
       panelStates: structuredClone(this.panelStates),
       panelTimers: structuredClone(this.panelTimers || {}),
       widgetPositions: structuredClone(this.widgetPositions),

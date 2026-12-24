@@ -194,8 +194,8 @@ function rewriteVisibilityWriters(index, tracked) {
 function restoreVisibilityOnLoad(tracked) {
   for (const [target, entry] of tracked) {
     prependPageLoad(entry.page, { cases: [
-      { when: `=var.${entry.visibilityVariable}`, actions: [{ type: 'show', target }] },
-      { else: true, actions: [{ type: 'hide', target }] },
+      { label: `恢复显示：${entry.node.name || target}`, when: `=var.${entry.visibilityVariable}`, actions: [{ type: 'show', target }] },
+      { label: `保持隐藏：${entry.node.name || target}`, else: true, actions: [{ type: 'hide', target }] },
     ] });
   }
 }
@@ -208,8 +208,17 @@ function restoreVisibilityOnLoad(tracked) {
  */
 export function applyNativeStatePass(spec) {
   const index = indexRp1Widgets(spec);
-  const text = collectTextContract(spec, index);
-  const visibility = collectVisibilityContract(spec, index);
+  // With a single loaded page, local widget properties already are the state.
+  // A same-page navigation can remount it, so keep the original persistence
+  // contract if navigation is declared anywhere (including a page handler).
+  let canReload = (spec.pages || []).length > 1;
+  if (!canReload) for (const {node} of [...index.owners,...(spec.pages||[]).map(node=>({node}))])
+    for (const event of Object.values(node.on||{})) mapActionTree(event,a=>{
+      if (['link','goto','navigate','open-link','back','reload'].includes(a.type)) canReload=true;
+      return a;
+    });
+  const text = canReload ? collectTextContract(spec, index) : new Map();
+  const visibility = canReload ? collectVisibilityContract(spec, index) : new Map();
 
   if (text.size) {
     allocateTextVariables(spec, text);

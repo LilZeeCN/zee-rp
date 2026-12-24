@@ -941,6 +941,10 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
         }
       }
     }
+    if(runtimeState?.disabledOverrides && Object.hasOwn(runtimeState.disabledOverrides,fullScopedId)){
+      node.disabled=runtimeState.disabledOverrides[fullScopedId];
+      if(!node.disabled&&node.state==='disabled')node.state='default';
+    }
     if (runtimeState?.selectedNodes && Object.hasOwn(runtimeState.selectedNodes, fullScopedId)) {
       node.selected = Boolean(runtimeState.selectedNodes[fullScopedId]);
     }
@@ -1692,7 +1696,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
     inputs: runtimeState?.inputs || null,
     checked: runtimeState?.checked || null,
     selectedOptions: runtimeState?.selectedOptions || null,
-    selectedNodes: runtimeState?.selectedNodes || null,
+    selectedNodes: runtimeState?.selectedNodes || null,disabledOverrides:runtimeState?.disabledOverrides || null,
     textOverrides: runtimeState?.textOverrides || null,
     // Geometry-only runtime lookups must not cache a scene in place of
     // an actual display render that evaluates per-item text and expressions.

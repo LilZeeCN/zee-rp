@@ -25,7 +25,7 @@ const SUPPORTED_ACTION_TYPES = new Set([
   'set-var',
   'set-variable',
   'set-panel-state',
-  'set-check',
+  'set-check', 'enable','disable','focus',
   'set-selected',
   'set-option',
   'move',
@@ -766,7 +766,7 @@ function buildAppJs(bundlePayload) {
       this.inputs = {};
       this.checked = {};
       this.selectedOptions = {};
-      this.selectedNodes = {};
+      this.selectedNodes = {}; this.disabledOverrides={};this.focusRequest=null;
       this.visibility = {};
       this.textOverrides = {};
       this.textFormulas = {};
@@ -947,7 +947,13 @@ function buildAppJs(bundlePayload) {
       return node.rowInstanceScope || node.scopedId.slice(0, -node.id.length - 1);
     }
 
-    findNodeInPage(pageId, targetId, { scopePrefix = this.interactionScope } = {}) {
+    _withDisabled(n){
+      if(!n||!Object.hasOwn(this.disabledOverrides,n.scopedId))return n;
+      const disabled=this.disabledOverrides[n.scopedId];
+      return {...n,disabled,state:!disabled&&n.state==='disabled'?'default':n.state};
+    }
+    findNodeInPage(pageId,targetId,options={}){return this._withDisabled(this._findNodeInPage(pageId,targetId,options));}
+    _findNodeInPage(pageId, targetId, { scopePrefix = this.interactionScope } = {}) {
       const raw = String(targetId?.ref ?? targetId);
       if (this.rowInstances) {
         const instance = this.rowInstances.get(raw)
@@ -1624,7 +1630,8 @@ function buildAppJs(bundlePayload) {
           text: curText,
           value: curVal,
           visible: Boolean(vis && (!r || (r.width > 0 && r.height > 0))),
-          enabled: !Boolean(n.disabled),
+          enabled: !Boolean(this._withDisabled(n).disabled),
+          focused: Boolean(el && document.activeElement===el),
           hitTarget:hitTarget(el,r),
           ...(checked !== null ? { checked } : {}),
           ...(panelState !== null ? { panelState } : {}),
@@ -1658,7 +1665,7 @@ function buildAppJs(bundlePayload) {
           ...(el.tagName==='SELECT'?{selectedOptions:Array.from(el.selectedOptions,o=>o.value)}:{}),
           ...(el.hasAttribute('data-checked') ? {checked:el.dataset.checked === 'true'} : {}),
           visible: r.width > 0 && r.height > 0,
-          enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
+          enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',focused:document.activeElement===el,
           hitTarget:hitTarget(el,r),
           x, y, left: x, top: y, right: x + r.width, bottom: y + r.height, width: r.width, height: r.height,
           centerX: r.left + r.width / 2, centerY: r.top + r.height / 2,
@@ -1972,6 +1979,7 @@ function buildAppJs(bundlePayload) {
         }
       }
       this._reflowText(boardEl, activeNodes);
+      if(this.focusRequest){const el=[...boardEl.querySelectorAll('[data-scoped-id]')].find(e=>e.dataset.scopedId===this.focusRequest);this.focusRequest=null;if(el&&!el.disabled)el.focus();}
     }
 
     _reflowText(boardEl, nodes) {
@@ -2166,6 +2174,7 @@ function buildAppJs(bundlePayload) {
     }
 
     _createNodeElement(n, vis, rowContext) {
+      n=this._withDisabled(n);
       const isBtn = n.type === 'button' && (n.hasSupportedInteraction || !n.unsupportedInteractions?.length);
       const rowListbox=Boolean(rowContext && n.type==='listbox');
       const tagName = n.type === 'input'
@@ -2178,7 +2187,7 @@ function buildAppJs(bundlePayload) {
       const el = document.createElement(tagName);
       if (isBtn) el.type = 'button';
       if (n.type === 'input' && !n.multiline) el.type = 'text';
-      if (n.disabled && ['input','combobox','listbox'].includes(n.type)) el.disabled = true;
+      if(n.disabled){el.setAttribute('aria-disabled','true');if('disabled' in el)el.disabled=true;}
       if (n.type==='input'&&n.readOnly) el.readOnly=true;
 
       const isCheckOrRadio = n.type === 'checkbox' || n.type === 'radio';

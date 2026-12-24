@@ -629,8 +629,9 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
           const dur = num(spec.duration);
           if (!Number.isFinite(dur) || dur < 0) throw new Error('fade duration must be a non-negative finite number');
         }
-        const duration = spec.duration !== undefined ? num(spec.duration) : 250;
-        const easing = pick(FADE_EASE, spec.animation ?? 'fade', 'animation');
+        const animated=spec.animation!==undefined ? spec.animation!=='none' : Number(spec.duration)>0;
+        const duration = spec.duration !== undefined ? num(spec.duration) : animated?250:0;
+        const easing = pick(FADE_EASE, spec.animation ?? (animated?'fade':'none'), 'animation');
         // RP 9 的 FadeWidgetInfo writer 只有 13 键，**没有** scale / scale-hide / scale-anchor /
         // scale-hide-anchor（REA Axure.DocumentModel.Interaction.FadeWidgetInfo.rv2F = 0x06008fa7）。
         // 这四个键由 spec.scale / spec.anchor 驱动；静默丢掉 = 缩放效果无声消失，所以按版本明确拒绝。

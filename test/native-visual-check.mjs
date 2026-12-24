@@ -50,7 +50,8 @@ test('native visual contracts: input styles, transparent panel/repeater canvases
       const prop = key => field(props.find(p => (field(p, 'DOAName').value & 0x3fffffff) === key), 'Value');
       assert.equal(prop(1).text, 'Inter'); assert.equal(prop(2).value, 12); assert.equal(prop(1001).value, 700);
       assert.equal(field(prop(6), 'fill-color').value, 0xff173a63);
-      assert.equal(field(prop(7), 'fill-color').value, 0); assert.equal(prop(15).value, 0);
+      // The requested chrome now belongs to the actual editable TextBox.
+      assert.equal(field(prop(7), 'fill-color').value, 0xffedf4ff); assert.equal(field(prop(8),'fill-color').value,0xff819abb); assert.equal(prop(15).value, 1);
       assert.equal(prop(11).value, 12); assert.equal(prop(13).value, 12);
     });
   } finally {

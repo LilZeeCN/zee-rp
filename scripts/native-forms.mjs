@@ -190,7 +190,11 @@ export function replaceNativeSlot(graph, strings, widget, slotName) {
     for (const [key, value] of node.entries ?? []) if (key.text === 'parent-diagram-id') Object.assign(value, structuredClone(parent));
   });
   const visibility = field(slot.body, 'VisibleFromSettings');
-  if (visibility?.value === false) e.put(widget.body, 'VisibleFromSettings', e.bool(false));
+  if (visibility?.value === false) {
+    e.put(widget.body, 'VisibleFromSettings', e.bool(false));
+    const style=e.graph.objects.get(field(widget.body,'MyStyle')?.value);
+    if(style)e.property(style,110,e.bool(false));
+  }
   // RP9's HTML exporter also follows object-definition/identity order, even
   // when diagram-objects and Layer references have a different order. Reuse
   // the slot identity and its serialized definition position as well.

@@ -689,11 +689,11 @@ test('conditional event wrappers export as native cases with converted branch ac
   const find = node => node.id === 'next' ? node : (node.children || []).map(find).find(Boolean);
   const event = find(spec.pages[0].root).on.click;
   assert.equal(event.cases.length, 2);
-  assert.match(event.cases[0].actions[0].variable, /^studio_text_/);
-  assert.equal(event.cases[0].actions[1].text, 'Second === word');
-  assert.equal(event.cases[0].actions[2].variable, 'step');
-  // 本地文字也会更新可重访的备份变量，因此原生动作数包含生成的两条写入。
-  assert(exported.report.interactionSources.some(source => source.actionCount === 5));
+  assert.equal(event.cases[0].actions[0].text, 'Second === word');
+  assert.equal(event.cases[0].actions[1].variable, 'step');
+  assert(!Object.keys(spec.variables||{}).some(v=>v.startsWith('studio_text_')),
+    'a local single-page edit needs no cross-page backup');
+  assert(exported.report.interactionSources.some(source => source.actionCount === 3));
   const checked = spawnSync('python3', ['-c', `
 import json,sys
 sys.path.insert(0, sys.argv[2] + '/scripts')

@@ -25,6 +25,7 @@ export function editableCondition(when, widgetType) {
   }
   function checkSide(node) {
     if (node?.kind === 'literal' && typeof node.value === 'boolean') return { value: node.value };
+    if (node?.kind === 'variable' && node.valueType === 'boolean') return { variable: node.name };
     if (node?.kind === 'widget' && node.valueType === 'boolean' &&
         node.accessor === 'checked' && CHECKS.has(widgetType(node.name))) {
       return { widget: node.name, fn: 'GetCheckState' };
@@ -44,9 +45,9 @@ export function editableCondition(when, widgetType) {
   }
   function predicate(ast) {
     if (!ast) return null;
-    if (ast.kind === 'widget' || (ast.kind === 'call' && ast.fn === 'not' && ast.args?.length === 1)) {
-      const left = checkSide(ast.kind === 'widget' ? ast : ast.args[0]);
-      return left?.widget ? { left, op: '==', right: { value: ast.kind === 'widget' } } : null;
+    if (['widget','variable'].includes(ast.kind) || (ast.kind === 'call' && ast.fn === 'not' && ast.args?.length === 1)) {
+      const left = checkSide(ast.kind === 'call' ? ast.args[0] : ast);
+      return left && (left.widget||left.variable) ? { left, op: '==', right: { value: ast.kind !== 'call' } } : null;
     }
     if (ast.kind !== 'binary') return null;
     const { op } = ast;
@@ -61,6 +62,22 @@ export function editableCondition(when, widgetType) {
         if (left && right) return { left, op, right };
       }
     }
+    // RP9's condition builder keeps the comparison, combinator and other operand
+    // editable even if one scalar operand needs a bounded transform. Never lower
+    // an entire boolean formula to a value operand.
+    function scalar(node) {
+      if (!node) return null;
+      const basic=textSide(node)??checkSide(node);
+      if(basic)return basic;
+      if(node.kind==='literal' && typeof node.value==='number' && Number.isFinite(node.value))return {value:node.value};
+      if(node.kind==='variable' && node.valueType==='number')return {variable:node.name};
+      if(node.kind==='item')return {runtime:node};
+      if(node.kind==='call' && ['trim','number','floor','text'].includes(node.fn) && node.args?.length===1 &&
+          scalar(node.args[0]))return {runtime:node};
+      return null;
+    }
+    const a=scalar(ast.left), b=scalar(ast.right);
+    if(a && b)return {left:a,op,right:b};
     const left = widgetLength(ast.left), right = numericLiteral(ast.right);
     if (left && right) return { left, op, right };
     const lhs = numericLiteral(ast.left), rhs = widgetLength(ast.right);
