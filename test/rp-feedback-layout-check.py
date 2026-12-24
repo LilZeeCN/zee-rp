@@ -40,6 +40,12 @@ def compile_fixture(source):
 
 
 class LayoutFeedbackContract(unittest.TestCase):
+    def test_legacy_web_scene_keeps_existing_gui_player_mode(self):
+        source = spec(box('grp-root', [label('txt')]), width=1040, height=760)
+        source["domain"] = "web"
+        _, plan, _ = compile_fixture(source)
+        self.assertNotIn("viewerDimensions", plan["pages"][0])
+
     def paragraph(self, **props):
         return {'type': 'paragraph', 'name': 'txt-description', 'fontSize': 12,
                 'text': '这是一段用于检查行间距和文字重叠的说明文字。' * 4,
