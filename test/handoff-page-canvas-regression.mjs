@@ -156,6 +156,7 @@ test('desktop layout canvas and Axure player dimensions are independent; mixed m
  const bare=join(cwd,'bare.rp'),projectDir=join(cwd,'studio');copyFileSync(rp,bare);mkdirSync(projectDir);
  const doc=importToStudioDocument(bare,{projectDir});
  assert.deepEqual(doc.pages.map(p=>p.nativeViewer),expected);
+ assert.deepEqual(doc.pages.map(p=>p.domain),['web','mobile','mobile','mobile','web']); // inferred content domain, not viewer mode
  assert.equal(doc.pages[0].canvas.w,1040);assert.equal(doc.pages[0].canvas.h,70); // bare width-only has no finite native height
  assert.deepEqual([doc.pages[1].canvas.w,doc.pages[1].canvas.h],[390,844]);
  const rebuilt=await exportStudioDocumentToRp(doc,{projectDir,outRpPath:join(cwd,'roundtrip.rp')});

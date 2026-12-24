@@ -321,9 +321,12 @@ def import_native_layout(path):
         oy=min([0,*(c["y"] for c in children)])
         page_style = page.get("nativePageStyle") or {}
         viewer=page_style.get("viewerDimensions") or {"w":page_style.get("w",0),"h":page_style.get("h",0)}
-        native_domain="mobile" if viewer["h"]>0 else "web"
-        width=math.ceil(max([page_style.get("w", 1),*(c["x"]+c["w"]-ox for c in children)])) if children else (page_style.get("w") or (402 if native_domain=="mobile" else 1440))
-        height=math.ceil(max([page_style.get("h", 1),*(c["y"]+c["h"]-oy for c in children)])) if children else (page_style.get("h") or (874 if native_domain=="mobile" else 900))
+        width=math.ceil(max([page_style.get("w", 1),*(c["x"]+c["w"]-ox for c in children)])) if children else page_style.get("w",402)
+        height=math.ceil(max([page_style.get("h", 1),*(c["y"]+c["h"]-oy for c in children)])) if children else page_style.get("h",874)
+        # Bare native files do not retain the author's domain. Keep the content
+        # width heuristic (and legacy empty-page estimate), recognize explicitly
+        # width-only web pages, and never derive actual player mode from it.
+        native_domain="web" if (viewer["w"]>0 and viewer["h"]==0) or width>=760 else "mobile"
         for c in children:
             c["x"] -= ox
             c["y"] -= oy
