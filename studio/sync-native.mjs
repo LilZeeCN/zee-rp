@@ -280,7 +280,7 @@ function matchSymbolWidgetsInModel(sym, model, pageName) {
   }
   // A lowered box owns a paint primitive, not a layer or a movable
   // source container. Empty native refs are intentional for layout-only boxes.
-  if (['page-canvas','layout-box','canvas-paint-alias'].includes(sym.nativeRole)) {
+  if (['page-canvas','layout-box','canvas-paint-alias','local-paint-alias'].includes(sym.nativeRole)) {
     return { primary: matches[0] || null, bg: null };
   }
   const symName = sym.name || sym.display || sym.nativeName || '';
@@ -616,7 +616,7 @@ export async function syncNativeRpToStudio({
   // native objects. A concurrent Studio edit can invalidate the proof (for
   // example by inserting earlier artwork or adding an interaction). Do not
   // repaint only the root and silently resurrect the old overlay on re-export.
-  const aliases=symbols.filter(s=>s.nativeRole==='canvas-paint-alias');
+  const aliases=symbols.filter(s=>['canvas-paint-alias','local-paint-alias'].includes(s.nativeRole));
   const aliasGroups=new Map();
   for(const alias of aliases){
     if(!aliasGroups.has(alias.paintAliasOf))aliasGroups.set(alias.paintAliasOf,[]);
@@ -634,6 +634,8 @@ export async function syncNativeRpToStudio({
   };
   const behaviors=doc=>({
     verify:doc.verify,
+    // A palette edit can break equality even if the authored token names stay unchanged.
+    palette:doc.palette,tokens:doc.tokens,
     pages:(doc.pages??[]).map(p=>[p.id,p.on,p.bindings]),
     nodes:[...new Set(buildNodeIndex(doc).byScopedId.values())]
       .filter(e=>e.node.on||e.node.bindings||e.node.when||e.node.relative||e.node.after)
@@ -698,6 +700,32 @@ export async function syncNativeRpToStudio({
     const targetNodeId = target.nodeId || scopedId;
 
     if (sym.nativeRole === 'layout-box') {
+      const localAliases=(aliasGroups.get(sym.id)??[]).filter(s=>s.nativeRole==='local-paint-alias');
+      if(localAliases.length){
+        // This rectangle now owns multiple logical background declarations.
+        // Do not propagate a changed fill unless the original proof remains
+        // intact; moving/deleting or restyling the owner can break coverage.
+        const changedKeys=baseState&&editState
+          ? ['x','y','w','h','rotation','name','text','shape','controlPoints','fill','stroke','strokeWidth','radius']
+            .filter(key=>canonicalJson(baseState[key])!==canonicalJson(editState[key])) : [];
+        if(deletedInNative||changedKeys.length){
+          const opaque=color=>typeof color==='string'&&/^#[0-9a-f]{6}(?:FF)?$/i.test(color);
+          if(deletedInNative||blockedAliasRoots.has(sym.id)||changedKeys.some(key=>key!=='fill')||!opaque(editState?.fill)){
+            unsupportedNativeChanges.push({scopedId,ownerId:targetNodeId,field:deletedInNative?'delete':'fill',
+              reason:'局部底色别名依赖原有覆盖、纯色与顺序；请在源容器修改并重新验证'});
+          }else{
+            const targets=[{id:scopedId},...localAliases];
+            for(const alias of targets){
+              const id=normalizeSymbolScopedId(alias,currAuth.index);
+              if(!id)continue;
+              const properties={fill:editState.fill};
+              commands.push({type:'setProperties',pageId,nodeId:id,properties});
+              changes.push({kind:'style',scopedId:id,targetNodeId:id,pageId,properties});
+            }
+          }
+        }
+        continue;
+      }
       // Moving/deleting an independently editable paint rectangle is not
       // equivalent to moving/deleting its logical owner's descendants.
       if (deletedInNative) {

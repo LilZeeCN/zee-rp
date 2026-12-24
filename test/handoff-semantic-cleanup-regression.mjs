@@ -96,3 +96,71 @@ test('later same-color cover and unpainted row bounds remain real; aliases never
  assert.equal(findNative(r,by('list/item/row')).type,'Layer','transparent template extent must be retained');
  assert.equal(by('named').display,'业务分组');assert.equal(findNative(r,by('named')).type,'Layer');
 });
+
+test('local identical leading paint aliases only under a proven rectangular owner, with reversible native recoloring',async t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-local-paint-alias-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const output=join(cwd,'local.rp'),color='#F5FAFF';
+ const html='<title>独立底板语义</title><style>*{box-sizing:border-box}body{margin:0;background:#E2EAF0;font:14px Arial}.outer{position:absolute;left:12px;width:220px;height:70px;background:'+color+'}.inner{position:absolute;left:8px;top:8px;width:180px;height:45px;background:'+color+'}.inner span{position:absolute;left:5px;top:5px;width:150px;height:30px}#owner{top:10px}#covered{top:90px}#cover{position:absolute;left:15px;top:15px;width:30px;height:35px;background:#B22222}#bordered{top:170px}#borderChild{border:1px solid #445566}#different{top:250px}#differentChild{background:#EEEEDD}#targetOwner{top:330px}#rounded{left:250px;top:10px;border-radius:14px}#roundedChild{left:0;top:0;width:220px;height:50px}#go{position:absolute;left:250px;top:190px;width:120px;height:30px}</style>' +
+  '<div id="owner" class="outer"><div id="child" class="inner"><span id="ink">正常内容</span></div></div>' +
+  '<div id="covered" class="outer"><div id="cover"></div><div id="overlapChild" class="inner"><span>覆盖背景</span></div></div>' +
+  '<div id="bordered" class="outer"><div id="borderChild" class="inner"><span>明确边框</span></div></div>' +
+  '<div id="different" class="outer"><div id="differentChild" class="inner"><span>不同颜色</span></div></div>' +
+  '<div id="targetOwner" class="outer"><div id="targetChild" class="inner"><span>交互边界</span></div></div>' +
+  '<div id="rounded" class="outer"><div id="roundedChild" class="inner"><span>圆角边界</span></div></div><button id="go">隐藏内容</button>';
+ const freeze=await generateCreativeDesign({cwd,output,design:{html,viewport:{width:500,height:430}}});assert.equal(freeze.status,'awaiting-mapping',JSON.stringify(freeze));
+ const g=await generateCreativeDesign({cwd,output,design:{draft:freeze.draft,mapping:{pages:{page_1:{click:{go:[{type:'hide',target:'targetChild'}]}}}}}});
+ assert.equal(g.status,'completed',JSON.stringify(g).slice(-4500));assert.equal(g.editorHandoff.status,'passed');
+ const r=read(output),by=id=>symbols(output).find(s=>s.id==='page_1/'+id),owner=by('owner'),child=by('child');
+ assert.equal(owner.nativeRole,'layout-box');assert.equal(owner.native.length,1);
+ assert.equal(child.nativeRole,'local-paint-alias');assert.equal(child.paintAliasOf,owner.id);assert.equal(child.display,null);assert.equal(child.native.length,0);
+ for(const id of ['overlapChild','borderChild','differentChild','targetChild','roundedChild']){
+   assert(by(id).native.length>0,id);assert.notEqual(by(id).nativeRole,'local-paint-alias',id);
+ }
+ const actual=findNative(r,owner);assert.equal(actual.nativeLayout.fill,color);
+ assert.equal(findNative(r,by('ink')).text,'正常内容');
+ const rpSource=join(output+'.source','source.json');
+ if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){
+   const proof=await verifyOfficialPreview({cwd,rp:output,source:rpSource,engine:'official',steps:[{action:'expect',target:'ink',expect:{text:'正常内容'}},{action:'expect',target:'go',expect:{hitTarget:true}},{action:'click',target:'go'},{action:'expect',target:'targetChild',expect:{visible:false}}],fast:true,noCache:true,proofDirectory:false});
+   assert.equal(proof.status,'completed',JSON.stringify(proof).slice(-4500));
+ }
+ const buf=readFileSync(output),record=readRecords(buf).find(x=>x.index===actual.record);
+ const edit=(path,property,value)=>{
+   const graph=parsePayload(record),style=graph.objects.get(field(graph.objects.get(actual.id).body,'MyStyle').value);
+   const item=field(style.body,'PropList').items.find(it=>(field(it,'DOAName').value&0x3fffffff)===property);
+   const v=field(item,'Value');if(property===7)field(v,'fill-color').value=value;else field(v,'X').value=value;
+   writeFileSync(path,replaceRecord(buf,record,encodeRecord(record,record.strings,encodePayload(graph.roots))));
+ };
+ const edited=join(cwd,'recolor.rp');edit(edited,7,0xffcbd7f0);
+ const store=new StudioDocumentStore(JSON.parse(readFileSync(join(output+'.source','studio-document.json'),'utf8')));
+ const args={store,rpPath:edited,baselinePath:output+'.baseline.json',projectDir:cwd};
+ const preview=await syncNativeRpToStudio({...args,mode:'preview'});assert(preview.ok,JSON.stringify(preview));
+ assert.deepEqual(preview.commands.filter(c=>c.properties?.fill==='#CBD7F0').map(c=>c.nodeId).sort(),['page_1/child','page_1/owner']);
+ const divergent=new StudioDocumentStore(structuredClone(store.doc));assert(divergent.applyTransaction({commands:[{type:'setProperties',pageId:'page_1',nodeId:'page_1/child',properties:{fill:'#EEAA77'}}]}).ok);
+ const blocked=await syncNativeRpToStudio({...args,store:divergent,mode:'preview'});assert(blocked.unsupportedNativeChanges.some(c=>c.scopedId===owner.id&&c.field==='fill'));assert(!blocked.commands.some(c=>c.properties?.fill==='#CBD7F0'));
+ const moved=join(cwd,'moved.rp');edit(moved,101,60);
+ const blockedMove=await syncNativeRpToStudio({...args,rpPath:moved,mode:'preview'});assert(blockedMove.unsupportedNativeChanges.some(c=>c.scopedId===owner.id));assert(!blockedMove.commands.some(c=>c.nodeId===owner.id||c.nodeId===child.id));
+ const applied=await syncNativeRpToStudio({...args,mode:'apply',previewHash:preview.previewHash,idempotencyKey:'recolor-local-paint-alias'});assert(applied.ok,JSON.stringify(applied));
+ const again=await exportStudioDocumentToRp(store.doc,{projectDir:output+'.source',outRpPath:join(cwd,'reexport.rp')});assert(again.ok&&again.threeZerosPassed,JSON.stringify(again).slice(-4500));
+ const reb=symbols(again.outRpPath).find(s=>s.id===child.id);assert.equal(reb.paintAliasOf,owner.id);assert.equal(reb.native.length,0);
+});
+
+test('frozen CSS clipped redundant paint alone is made transparent; semantic and visual negatives retain their shapes',async t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-clipped-paint-proof-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const output=join(cwd,'clipped.rp');
+ const html='<title>裁剪底色的语义</title><style>*{box-sizing:border-box}body{margin:0;background:#DCE4EA;font:14px Arial}.owner{position:absolute;left:12px;width:200px;height:80px;background:#FFFFFF;border-radius:8px;border:1px solid #CBD5E1;overflow:hidden}.head{position:absolute;left:0;top:0;width:198px;height:28px;background:#F1F5F9}.head span{position:absolute;left:2px;top:2px;width:180px;height:22px}.sub{position:absolute;left:0;top:28px;width:198px;height:50px;background:#FFFFFF}.sub span{position:absolute;left:5px;top:7px;width:150px;height:30px}#clipOwner{top:10px}#clipChild,#actionChild{left:10px;width:178px;height:38px}#overlayOwner{top:100px}#overlayHead{height:55px;background:#FF9999}#borderOwner{top:190px}#borderChild{border:1px solid #223355}#colorOwner{top:280px}#colorChild{background:#EEEECC}#unclipOwner{left:230px;top:10px;overflow:visible}#stateOwner{left:230px;top:100px}#stateChild:hover{background:#FFEEAA}#actionOwner{left:230px;top:190px}#namedOwner{left:230px;top:280px}#switch{position:absolute;left:230px;top:375px;width:90px;height:30px}</style>';
+ const fixture=[['clip','',true],['overlay','',true],['border','',true],['color','',true],['unclip','',true],['state','',true],['action','',true],['named',' data-rp-name="保留人工名"',true]].map(([id,name])=>'<div class="owner" id="'+id+'Owner"><div class="head" id="'+id+'Head"><span>表头</span></div><div class="sub" id="'+id+'Child"'+name+'><span id="'+id+'Ink">内容</span></div></div>').join('');
+ const frozen=await generateCreativeDesign({cwd,output,design:{html:html+fixture+'<button id="switch">隐藏</button>',viewport:{width:480,height:430}}});assert.equal(frozen.status,'awaiting-mapping');
+ const built=await generateCreativeDesign({cwd,output,design:{draft:frozen.draft,mapping:{pages:{page_1:{click:{switch:[{type:'hide',target:'actionChild'}]}}}}}});assert.equal(built.status,'completed',JSON.stringify(built).slice(-4500));assert.equal(built.editorHandoff.status,'passed');
+ const report=JSON.parse(readFileSync(join(output+'.source','design-projection.json'))),proofs=report.pages[0].clippedPaintAliases;
+ assert.equal(report.pages[0].clippedPaintProbe.proved,2);assert.deepEqual(proofs.map(x=>x.child),['clipChild'],JSON.stringify({proofs,probe:report.pages[0].clippedPaintProbe}));assert.equal(proofs[0].owner,'clipOwner');assert(proofs[0].pixelEvidence.maxDelta<=3);
+ const r=read(output),by=id=>symbols(output).find(s=>s.id==='page_1/'+id),owner=by('clipOwner'),child=by('clipChild');
+ assert.equal(child.nativeRole,'layout-box');assert.equal(child.display,null);assert.equal(child.native.length,0);
+ assert.equal(findNative(r,owner).nativeLayout.radius,8);
+ for(const id of ['overlayChild','borderChild','colorChild','unclipChild','stateChild','actionChild','namedChild'])assert(by(id).native.length,id);
+ const store=new StudioDocumentStore(JSON.parse(readFileSync(join(output+'.source','studio-document.json'))));
+ assert(store.applyTransaction({commands:[{type:'setProperties',pageId:'page_1',nodeId:'page_1/clipOwner',properties:{fill:'#B8DAE8'}}]}).ok);
+ const changed=await exportStudioDocumentToRp(store.doc,{projectDir:output+'.source',outRpPath:join(cwd,'recolored.rp')});assert(changed.ok&&changed.threeZerosPassed,JSON.stringify(changed).slice(-4000));
+ assert.equal(symbols(changed.outRpPath).find(s=>s.id===child.id).native.length,0);
+ assert(store.applyTransaction({commands:[{type:'setProperties',pageId:'page_1',nodeId:'page_1/clipChild',properties:{fill:'#FF99AA'}}]}).ok);
+ const explicit=await exportStudioDocumentToRp(store.doc,{projectDir:output+'.source',outRpPath:join(cwd,'explicit.rp')});assert(explicit.ok&&explicit.threeZerosPassed,JSON.stringify(explicit).slice(-4000));assert.equal(symbols(explicit.outRpPath).find(s=>s.id===child.id).native.length,1);
+});

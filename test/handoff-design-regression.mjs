@@ -49,6 +49,10 @@ test('native HTML handoff composes measured rows, blank message, real numeric er
    const named=event.cases.map(c=>c.description);
    if(conditionalFirst){assert.deepEqual(named.slice(-3),['核对选中商品','核对未选商品','计入本次仓位复核']);assert(named.length>3);}
    else assert.deepEqual(named,['计入本次仓位复核','核对选中商品','核对未选商品']);
+   for(const c of event.cases.filter(c=>c.description==='计入本次仓位复核')) {
+     assert.equal(c.hasCondition,false,'unconditional initialization needs no redundant native If true beside real conditions');
+     assert.equal(c.isNewIfGroup,true);
+   }
    const prefix=event.cases.slice(0,named.indexOf('核对选中商品')).flatMap(c=>c.actions);
    assert.equal(prefix.filter(a=>a.type==='set-check').length,1);
    assert.equal(prefix.filter(a=>a.type==='set-option').length,1);
@@ -98,4 +102,39 @@ for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1
    assert.notEqual(rowCheck.domHeight,rowCheck.nativeGeometry.height,'the native authored height must not overwrite the measured official DOM height');
    assert(r.steps.some(step=>step.observedWidget?.checkedVisual===true), 'official visual check must be independently observed');
  }}
+});
+
+
+test("mixed native condition groups execute direct unconditional cases once, without a case chooser",async t=>{
+const cwd=mkdtempSync(join(tmpdir(),'zee-case-groups-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+const source=join(cwd,'cases.json'),rp=join(cwd,'cases.rp');
+const trace=letter=>[{type:'set-variable',variable:'trace',value:'=concat($trace, "'+letter+'")'}];
+const unconditional=(letter)=>({label:'Always '+letter,actions:trace(letter)});
+const conditional=(letter,when)=>({label:'When '+letter,when,actions:trace(letter)});
+const fallback=(letter)=>({label:'Otherwise '+letter,else:true,actions:trace(letter)});
+const cases=label=>[{label:'Reset '+label,actions:[{type:'set-variable',variable:'trace',value:''}]}];
+const group=(...cases)=>({cases});
+const defs={
+ front:[group(...cases('front')),group(unconditional('A')),group(conditional('B','=$gate === true'),conditional('C','=$gate === false'),fallback('D'))],
+ middle:[group(...cases('middle')),group(conditional('A','=$gate === true')),group(unconditional('B')),group(conditional('C','=$gate === false'))],
+ after:[group(conditional('A','=$gate === false')),group(unconditional('B'))],
+ only:[group(...cases('only')),group(unconditional('A')),group(unconditional('B')),group(unconditional('C'))],
+ independent:[group(...cases('independent')),group(conditional('A','=$gate === true'),fallback('X')),group(conditional('B','=$gate === true'),fallback('Y'))],
+};
+const nodes=Object.entries(defs).map(([id,items],i)=>({id,name:'Case '+id,type:'button',x:20+i*120,y:20,w:112,h:40,text:id,on:{click:items}}));
+nodes.push({id:'gate',name:'Toggle gate',type:'button',x:20,y:80,w:150,h:40,text:'Toggle gate',onClick:[{type:'set-variable',variable:'gate',value:'=!$gate'}]},{id:'clear',name:'Clear trace',type:'button',x:200,y:80,w:150,h:40,text:'Clear trace',onClick:[{type:'set-variable',variable:'trace',value:''}]});
+const spec={language:'rp/1',target:9,name:'Case groups',domain:'web',theme:'enterprise-light',variables:{trace:{type:'text',value:''},gate:{type:'boolean',value:true}},pages:[{id:'cases',name:'Cases',canvas:[720,200],root:{id:'root',type:'box',layout:'stack',w:720,h:200,fill:'#FFFFFF',children:nodes}}]};
+writeFileSync(source,JSON.stringify(spec));const r=generatePrototype({cwd,source,output:rp,compact:false,nativeHandoff:'strict'});assert.equal(r.status,'completed',JSON.stringify(r.diagnostics??r));
+const widgets=readRp(readFileSync(rp),{full:true}).pages[0].widgets;
+for(const w of widgets.filter(w=>w.name?.startsWith('Case '))){
+  const event=w.interactions.find(e=>e.event==='OnClick');
+  for(const c of event.cases.filter(c=>c.description.startsWith('Always ')||c.description.startsWith('Reset '))){
+    assert.equal(c.hasCondition,w.name==='Case only');
+    assert.equal(c.isNewIfGroup,true);
+  }
+}
+
+const click=target=>({action:'click',target}), expectedTrace=equals=>({action:'expect',expect:{variable:'trace',equals}});
+const steps=[click('Case front'),expectedTrace('AB'),click('Case middle'),expectedTrace('AB'),click('Clear trace'),click('Case after'),expectedTrace('B'),click('Case only'),expectedTrace('ABC'),click('Case independent'),expectedTrace('AB'),click('Toggle gate'),click('Case front'),expectedTrace('AC'),click('Case middle'),expectedTrace('BC'),click('Clear trace'),click('Case after'),expectedTrace('AB'),click('Case only'),expectedTrace('ABC'),click('Case independent'),expectedTrace('XY')];
+for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){const r=await verifyOfficialPreview({cwd,source,rp,engine,page:'Cases',fast:true,noCache:true,proofDirectory:false,viewport:{width:900,height:300},timeoutMs:2000,steps});assert.equal(r.status,'completed',JSON.stringify(r.steps.filter(s=>s.status!=='passed')));assert.equal(r.passed,steps.length);}
 });

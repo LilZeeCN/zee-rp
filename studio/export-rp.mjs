@@ -388,7 +388,7 @@ export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set
   const nodeAlignmentDetails = [];
 
   const missing = [], scopes = new Map(sourceMap.map(s=>[s.id,s.native || []])), roles=new Map(sourceMap.map(s=>[s.id,s.nativeRole]));
-  const paintAliases=new Map(sourceMap.filter(s=>s.nativeRole==='canvas-paint-alias').map(s=>[s.id,s]));
+  const paintAliases=new Map(sourceMap.filter(s=>['canvas-paint-alias','local-paint-alias'].includes(s.nativeRole)).map(s=>[s.id,s]));
   const opaqueColor=color=>typeof color==='string'?color.toUpperCase().replace(/^(#[0-9A-F]{6})FF$/,'$1'):null;
   const widgets = new Map();
   for (const page of rpSummary.pages)
@@ -402,7 +402,23 @@ export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set
       visible++;
       if (canvasRoots.has(resNode.scopedId)) { containers++; continue; }
       const alias=paintAliases.get(nativeScope(resNode));
-      if(alias){
+      if(alias?.nativeRole==='local-paint-alias'){
+        const owner=nodes.get(alias.paintAliasOf);
+        const ownerRefs=scopes.get(alias.paintAliasOf)??[];
+        const native=ownerRefs.length===1?widgets.get(ownerRefs[0].record+':'+ownerRefs[0].id):null;
+        const layout=native?.nativeLayout;
+        const noStroke=n=>!n?.strokeWidth||!n?.stroke||n.stroke==='transparent'||/^#[0-9a-f]{6}00$/i.test(n.stroke);
+        if(owner&&layout&&native.type==='VectorShape'&&!alias.native?.length&&native.guid===ownerRefs[0].guid&&
+          opaqueColor(resNode.fill)===opaqueColor(layout.fill)&&opaqueColor(resNode.fill)===opaqueColor(owner.fill)&&
+          /^#[0-9A-F]{6}$/.test(opaqueColor(layout.fill)??'')&&noStroke(resNode)&&noStroke(owner)&&noStroke(layout)&&
+          !resNode.radius&&!owner.radius&&!layout.radius&&(resNode.opacity??1)===1&&(owner.opacity??1)===1&&
+          resNode.parentScopedId===owner.scopedId&&
+          resNode.pageGlobalX>=native.x&&resNode.pageGlobalY>=native.y&&
+          resNode.pageGlobalX+resNode.w<=native.x+native.w&&resNode.pageGlobalY+resNode.h<=native.y+native.h){
+          containers++;continue;
+        }
+      }
+      if(alias?.nativeRole==='canvas-paint-alias'){
         const page=rpSummary.pages.find(p=>p.guid===alias.nativePage?.guid),style=page?.nativePageStyle;
         const noStroke=!resNode.strokeWidth||!resNode.stroke||resNode.stroke==='transparent'||/^#[0-9a-f]{6}00$/i.test(resNode.stroke);
         if(canvasRoots.has(alias.paintAliasOf)&&alias.paintAliasOf.startsWith(pgScene.id+'/')&&style&&
@@ -1922,7 +1938,7 @@ async function buildStudioExport(doc,projectDir,staged,dest) {
 
     // Read back the generated .rp and run structural & geometry alignment verification
     const rpSummary = readRp(finalBytes, { path: absOutRp, includeMasterWidgets: true, includeVectors: true,
-      includeLayout: buildRes.sourceMap.some(s=>s.nativeRole==='canvas-paint-alias') });
+      includeLayout: buildRes.sourceMap.some(s=>['canvas-paint-alias','local-paint-alias'].includes(s.nativeRole)) });
     const vectorAlignment = verifyRpVectors(scene, rpSummary, buildRes.sourceMap);
 
     const geometryAlignment = verifyRpGeometry(scene,rpSummary,buildRes.sourceMap,canvasRoots);

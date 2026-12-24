@@ -7,6 +7,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
 import { extractInBrowserDom, normalizeHtmlSnapshot, promoteHtmlTables } from './html-import.mjs';
 import { launchChrome } from '../studio/cdp.mjs';
+import { decodePng } from '../studio/png-decode.mjs';
 import { normalizeVectorNodeSpec } from '../studio/vector-paths.mjs';
 
 const HTML_BYTES=2*1024*1024;
@@ -193,7 +194,108 @@ function readIslandManifest(vectors=[],late=false){
 }
 
 
-async function captureDesign(html,vp,{late=false,vectors=[]}={}) {
+// A CSS-clipped background may be redundant even if its parent's rounded
+// native shape cannot cover the full un-clipped child rectangle. Establish
+// the proof in the original HTML, not by teaching the RP/1 renderer to
+// pretend rounded parents are square.
+function clippedPaintCandidates() {
+  const rect=e=>e.getBoundingClientRect();
+  const inside=(a,b)=>a.left>=b.left&&a.top>=b.top&&a.right<=b.right&&a.bottom<=b.bottom;
+  const intersects=(a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+  const plain=(e,c)=>c.backgroundImage==='none'&&c.backgroundClip==='border-box'&&c.opacity==='1'&&c.transform==='none'&&c.rotate==='none'&&
+    c.scale==='none'&&c.translate==='none'&&c.clipPath==='none'&&c.maskImage==='none'&&
+    c.filter==='none'&&c.backdropFilter==='none'&&c.mixBlendMode==='normal'&&c.boxShadow==='none'&&
+    (c.outlineStyle==='none'||parseFloat(c.outlineWidth)===0)&&c.animationName==='none'&&c.transitionDuration.split(',').every(d=>parseFloat(d)===0)&&
+    ['::before','::after'].every(p=>['normal','none'].includes(getComputedStyle(e,p).content));
+  const opaque=v=>/^rgb\(\d+,\s*\d+,\s*\d+\)$/.test(v);
+  const normalOrder=c=>['auto','0'].includes(c.zIndex)&&c.float==='none';
+  const stateRules=[];
+  const collect=items=>{for(const rule of items){if(rule.selectorText)stateRules.push(rule.selectorText);else if(rule.cssRules)collect(rule.cssRules);}};
+  try{for(const sheet of document.styleSheets)collect(sheet.cssRules);}catch{return [];}
+  const statePseudo=/:hover\b|:focus(?:-visible|-within)?\b|:active\b|:checked\b|:disabled\b|:enabled\b|:target\b|:visited\b|:link\b/g;
+  const stateDependent=e=>stateRules.some(selector=>{
+    if(/:has\(/.test(selector))return true; // relational dynamic state not proven
+    const stripped=selector.replace(statePseudo,'');
+    if(stripped===selector)return false;
+    try{return e.matches(stripped);}catch{return true;}
+  });
+  const measured=[];
+  for(const e of document.querySelectorAll('div[id],section[id],article[id]')){
+    const p=e.parentElement;if(!p?.id||!e.children.length||e.hasAttribute('data-rp-name')||p.hasAttribute('data-rp-name'))continue;
+    const a=getComputedStyle(e),b=getComputedStyle(p),r=rect(e),q=rect(p);
+    if(!['hidden','clip'].includes(b.overflowX)||!['hidden','clip'].includes(b.overflowY)||
+      !plain(e,a)||!plain(p,b)||stateDependent(e)||stateDependent(p)||!normalOrder(a)||!normalOrder(b)||
+      [...p.querySelectorAll('*')].some(n=>!normalOrder(getComputedStyle(n)))||!opaque(a.backgroundColor)||a.backgroundColor!==b.backgroundColor||
+      a.borderRadius.split(' ').some(v=>parseFloat(v)!==0)||['Top','Right','Bottom','Left'].some(side=>parseFloat(a['border'+side+'Width'])!==0)||
+      !inside(r,q)||r.width<4||r.height<4||r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight||
+      ![r.x,r.y,r.width,r.height,q.x,q.y,q.width,q.height].every(Number.isInteger))continue;
+    // Prove all earlier siblings and their actual ink are disjoint. Touching
+    // border boxes alone are allowed; a hidden, transformed or positioned
+    // sibling whose paint order cannot be proven prevents normalization.
+    const preceding=[];let safe=true;
+    for(const sibling of p.children){
+      if(sibling===e)break;
+      if(!sibling.id){safe=false;break;}
+      preceding.push(sibling.id);
+      for(const node of [sibling,...sibling.querySelectorAll('*')]){
+        const c=getComputedStyle(node),z=rect(node);
+        if(c.display==='none'||c.visibility!=='visible'||!normalOrder(c)||stateDependent(node)||c.transform!=='none'||c.rotate!=='none'||
+          c.scale!=='none'||c.translate!=='none'||c.boxShadow!=='none'||c.textShadow!=='none'||
+          (c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0)||
+          c.filter!=='none'||c.backdropFilter!=='none'||c.mixBlendMode!=='normal'||
+          ['::before','::after'].some(p=>!['normal','none'].includes(getComputedStyle(node,p).content))||
+          intersects(z,r)){safe=false;break;}
+        for(const text of node.childNodes)if(text.nodeType===3&&text.textContent.trim()){
+          const range=document.createRange();range.selectNodeContents(text);
+          if([...range.getClientRects()].some(ink=>intersects(ink,r))){safe=false;break;}
+        }
+        if(!safe)break;
+      }
+      if(!safe)break;
+    }
+    if(safe)measured.push({child:e.id,owner:p.id,fill:a.backgroundColor,clip:[b.overflowX,b.overflowY],
+      radius:b.borderRadius,preceding,rect:{x:r.x,y:r.y,w:r.width,h:r.height},ownerRect:{x:q.x,y:q.y,w:q.width,h:q.height}});
+  }
+  return measured;
+}
+
+async function proveClippedPaint(page) {
+  const candidates=await page.evaluate(`(${clippedPaintCandidates.toString()})()`);
+  const result=[];
+  // Bound renderer work. Every accepted candidate has geometry proof AND an
+  // independent source screenshot check, not just an opaque-color heuristic.
+  for(const candidate of candidates.slice(0,6)){
+    const {child,rect}=candidate,id=JSON.stringify(child);
+    const read=()=>page.screenshot({clip:rect});
+    const before=decodePng(await read());
+    const ownerId=JSON.stringify(candidate.owner);
+    const currentGeometry=()=>page.evaluate(`([document.getElementById(${id}),document.getElementById(${ownerId})].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))`);
+    const originalGeometry=await currentGeometry();
+    const saved=await page.evaluate(`(()=>{const e=document.getElementById(${id}),old=e.getAttribute('style');e.style.setProperty('background-color','transparent','important');return old;})()`);
+    try {
+      await page.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+      if(JSON.stringify(await currentGeometry())!==JSON.stringify(originalGeometry))continue;
+      const after=decodePng(await read());
+      if(before.width!==after.width||before.height!==after.height)continue;
+      let changed=0,maxDelta=0,interiorChange=false;
+      for(let i=0;i<before.pixels.length;i+=4){
+        const delta=Math.max(...[0,1,2,3].map(j=>Math.abs(before.pixels[i+j]-after.pixels[i+j])));
+        if(!delta)continue;
+        changed++;maxDelta=Math.max(maxDelta,delta);
+        const x=i/4%before.width,y=Math.floor(i/4/before.width);
+        if(x>1&&y>1&&x<before.width-2&&y<before.height-2)interiorChange=true;
+      }
+      if(!interiorChange&&maxDelta<=3&&changed<=Math.max(32,2*(before.width+before.height)))
+        result.push({...candidate,pixelEvidence:{width:before.width,height:before.height,changed,maxDelta}});
+    }finally{
+      await page.evaluate(`(()=>{const e=document.getElementById(${id}),v=${JSON.stringify(saved)};if(v===null)e.removeAttribute('style');else e.setAttribute('style',v);return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()`);
+      if(JSON.stringify(await currentGeometry())!==JSON.stringify(originalGeometry))throw Error('Paint proof did not restore source geometry');
+    }
+  }
+  return {evidence:result,eligible:candidates.length,measured:Math.min(candidates.length,6)};
+}
+
+async function captureDesign(html,vp,{late=false,vectors=[],paintProof=false}={}) {
   // Fulfill one synthetic document inside CDP; never serve user files.
   // A deny-only loopback proxy is a second boundary for browser-level
   // preconnect, speculative requests, or anything outside this tab's Fetch.
@@ -242,6 +344,10 @@ async function captureDesign(html,vp,{late=false,vectors=[]}={}) {
     // Only named, native controls are sampled, using real Chromium state.
     // The isolated document CSP forbids scripts and form actions and Fetch
     // blocks external requests. Never focus/click an element or infer selected.
+    if(paintProof){
+      try{const probe=await proveClippedPaint(page);captured.details.clippedPaint=probe.evidence;captured.details.clippedPaintProbe={status:'completed',eligible:probe.eligible,measured:probe.measured,proved:probe.evidence.length};}
+      catch(error){captured.details.clippedPaint=[];captured.details.clippedPaintProbe={status:'unavailable',reason:String(error.message).slice(0,240)};}
+    }
     if(late)try{captured.snapshot.statePaint=await sampleControlStatePaint(page);}
     catch{captured.snapshot.statePaint={samples:{},warnings:[{node:'root',feature:'CSS state sampling unavailable; declare styles explicitly'}]};}
     return {...captured,blocked};
@@ -680,11 +786,12 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
       if(bounds)slot.expectedBounds={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};
     }
   }
-  const declaredEvents=[];
+  const declaredEvents=[], nativeActions=[];
   const checkActionList=(list,depth=0)=>{
     need(Array.isArray(list)&&list.length&&depth<=16,'An event must use explicit, bounded JSON action objects');
     for(const item of list){
       need(object(item),'Native design does not accept executable code or inline action shorthand');
+      if(item.type)nativeActions.push(item);
       if(item.actions)checkActionList(item.actions,depth+1);
       if(item.cases)checkActionList(item.cases,depth+1);
       for(const branch of [item.then,item.else]){
@@ -701,6 +808,44 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
       declaredEvents.push({id:node.id,name:node.name??node.id,type:node.type,event,...(node.pageLevel?{pageLevel:true}:{scope:scopes.get(node.id)})});
     }
   }
+  // A proved source paint is normalized to transparent, not a new RP/1
+  // clipping feature. Its logical box remains addressable and a later
+  // explicit Studio fill edit creates a real native paint shape again.
+  const clippedPaintAliases=[];
+  const fixedActions=new Set(['set-variable','set-text','set-value','set-check','set-option','set-selected','disable','enable','hide','show','focus',
+    'data-update','data-add','data-delete','data-filter','data-clear-filter','data-sort','data-clear-sort']);
+  const mentioned=(value,id)=>{
+    if(typeof value==='string')return value.includes(id);
+    if(value&&typeof value==='object')return Object.entries(value).some(([k,v])=>k===id||mentioned(v,id));
+    return false;
+  };
+  const actionContracts=[contract.click,contract.on,contract.pageOn,contract.initial,contract.styles,contract.names,contract.slots,
+    ...Object.values(contract.repeaters??{})];
+  const plainBox=n=>n?.type==='box'&&!n.name&&!n.on&&!n.styles&&!n.tableColumns&&n.visible!==false&&n.opacity===undefined&&n.rotation===undefined&&
+    !n.shadow&&!n.gradient&&!n.fills&&!n.shadows&&Array.isArray(n.children)&&n.children.length;
+  const descendants=n=>[n,...(n.children??[]).flatMap(descendants)];
+  for(const proof of manifest.clippedPaint??[]){
+    if(!nativeActions.every(a=>fixedActions.has(a.type)))break;
+    const child=nodes.get(proof.child),owner=nodes.get(proof.owner);
+    if(!plainBox(child)||!plainBox(owner)||!owner.children.includes(child)||scopes.get(proof.child)!==page.id+'/'+proof.child||
+      scopes.get(proof.owner)!==page.id+'/'+proof.owner||actionContracts.some(v=>mentioned(v,proof.child)||mentioned(v,proof.owner))||
+      !/^#[0-9a-f]{6}$/i.test(child.fill??'')||child.fill.toUpperCase()!==owner.fill?.toUpperCase()||
+      child.radius||child.stroke&&child.strokeWidth||
+      [child.w,child.h,owner.w,owner.h,child.x,child.y].join(',')!==
+        [proof.rect.w,proof.rect.h,proof.ownerRect.w,proof.ownerRect.h,proof.rect.x-proof.ownerRect.x,proof.rect.y-proof.ownerRect.y].join(','))continue;
+    const earlier=owner.children.slice(0,owner.children.indexOf(child));
+    if(earlier.length!==proof.preceding.length||earlier.some((n,i)=>n.id!==proof.preceding[i]))continue;
+    const precedingNodes=earlier.flatMap(descendants);
+    if(precedingNodes.some(n=>['dynamic-panel','repeater'].includes(n.type)||n.shadow||n.rotation||
+      Object.values(n.styles??{}).some(style=>Object.keys(style).some(key=>!['fill','stroke','color','opacity'].includes(key)))||
+      nativeActions.some(a=>['set-text','set-value','set-option'].includes(a.type)&&mentioned(a,n.id))))continue;
+    const color=child.fill;
+    // A transparent explicit fill survives Studio normalization; omission
+    // may inherit defaults. The authored background is retained in evidence.
+    child.fill='#00000000';
+    clippedPaintAliases.push({...proof,fill:color,childScope:scopes.get(proof.child),ownerScope:scopes.get(proof.owner),
+      normalForm:'transparent-clipped-paint'});
+  }
   // Surviving static copy can be checked by exact source-map scope. Promoted
   // repeater fields are checked against the dataset and item template instead.
   const copy=[];
@@ -709,7 +854,7 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     if(typeof node?.text==='string'&&scopes.get(id)===page.id+'/'+id)
       copy.push({scope:scopes.get(id),text:node.text});
   }
-  return {page:result,copy,report:{id:page.id,pageName:result.name,...ordinary.summary,projected,restoredCopy,nativeSlots,nativeRowControls,declaredEvents,
+  return {page:result,copy,report:{id:page.id,pageName:result.name,...ordinary.summary,projected,restoredCopy,nativeSlots,nativeRowControls,declaredEvents,clippedPaintAliases,clippedPaintProbe:manifest.clippedPaintProbe,
     scriptsIgnored:manifest.ignoredScripts,editability:'native shapes, text and supported explicit native widgets; bitmap assets stay separate'}};
 }
 
@@ -916,7 +1061,7 @@ export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={})
     const vectors=pageMap?.vectors??[];
     need(Array.isArray(vectors)&&vectors.length<=12&&vectors.every(validId)&&new Set(vectors).size===vectors.length,
       'Choose unique measured SVG IDs for post-HTML promotion');
-    const captured=await captureDesign(html,vp,{vectors,late:source!==null});
+    const captured=await captureDesign(html,vp,{vectors,late:source!==null,paintProof:source!==null});
     if(source)unopened(captured);
     const effectiveDomain=domain??(vp.width<=520?'mobile':'web');
     const ordinary=normalizeHtmlSnapshot(captured.snapshot,{vp,domain,assetsDir,fitCanvas:'viewport',

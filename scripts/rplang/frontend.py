@@ -5602,11 +5602,16 @@ class Frontend:
                                 cases.pop(i)
                             else:
                                 i += 1
-                    if len(event["cases"]) > 1:
-                        for case in event["cases"]:
+                    if len(cases) > 1:
+                        # In RP9 a multi-case event only shows the case chooser
+                        # if EVERY case lacks a condition. Once a real condition
+                        # enables simulation, an independent conditionless group
+                        # can run directly; marking it as If true is redundant.
+                        has_condition = any("when" in case for case in cases)
+                        for case in cases:
                             if "when" not in case and case.get("condition") != "else":
                                 case["isNewIfGroup"] = True
-                                if case.get("description") != "初始化任务状态":
+                                if not has_condition and case.get("description") != "初始化任务状态":
                                     case["when"] = {"left": True, "op": "==", "right": True}
                                     case.setdefault("condition", "if")
         compiled_invariants = []

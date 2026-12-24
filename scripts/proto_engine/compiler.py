@@ -2210,6 +2210,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         layout_node(root_main, 0, 0, cw, ch)
         canvas_symbol = None
         canvas_paint_aliases = []
+        local_paint_aliases = []
         # An explicitly declared layout root can lower to the native PageStyle.
         # Exclude any visual/property that cannot be represented by the page.
         if (p_spec.get("canvasRoot") and not dev_shell and not p_spec.get("reflow")
@@ -2241,6 +2242,46 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                     elif paint[3] > 0:
                         break
                     parent = child
+        # An actual local painted container can own an identical child paint.
+        # Require a leading child and static layout boxes at both ends. A later
+        # sibling may cover existing artwork; rounded/stroked owners do not
+        # promise a rectangular opaque interior all the way to their edges.
+        if canvas_symbol:
+            def plain_opaque(node):
+                if not node.get("_native_layout_box") or node.get("_native_redundant_canvas_paint") or node.get("radius"):
+                    return None
+                if (float(node.get("strokeWidth", 1)) > 0 and
+                        hex_to_rgba_tuple(resolve_color(node.get("stroke"), theme_dict))[3] > 0):
+                    return None
+                paint = resolve_color(node.get("fill"), theme_dict)
+                rgba = hex_to_rgba_tuple(paint)
+                return rgba if paint and rgba[3] == 255 else None
+
+            def contains_rect(parent, child):
+                return (child["_x"] >= parent["_x"] and child["_y"] >= parent["_y"]
+                        and child["_x"] + child["_w"] <= parent["_x"] + parent["_w"]
+                        and child["_y"] + child["_h"] <= parent["_y"] + parent["_h"]
+                        and child["_w"] > 0 and child["_h"] > 0)
+
+            def prove_local_aliases(parent):
+                children = parent.get("children", [])
+                if not children:
+                    return
+                child = children[0]
+                owner = symbols_by_name.get(parent.get("name"))
+                alias = symbols_by_name.get(child.get("name"))
+                parent_paint = plain_opaque(parent)
+                if (owner and alias and parent_paint is not None
+                        and parent_paint == plain_opaque(child) and contains_rect(parent, child)):
+                    child["_native_redundant_canvas_paint"] = True
+                    local_paint_aliases.append({"id": alias["id"], "owner": owner["id"]})
+                for item in children:
+                    # Do not cross native ownership scopes, interactive or
+                    # hidden groups, modal boundaries, row/panel templates.
+                    if item.get("_native_layout_box"):
+                        prove_local_aliases(item)
+
+            prove_local_aliases(root_main)
         em_main = emit_tree_to_axvg(root_main, theme_dict, include_dynamic_panel_placeholders=False,
                                   base_dir=base_dir, lock_font_sizes="reflow" in p_spec)
         if dev_shell:
@@ -2498,6 +2539,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             **({"canvasRoot": canvas_symbol["name"], "canvasRootId": canvas_symbol["id"],
                 "canvasBackground": resolve_color(root_main.get("fill", "$bg"), theme_dict).upper(),
                 "canvasPaintAliases": canvas_paint_aliases} if canvas_symbol else {}),
+            **({"localPaintAliases": local_paint_aliases} if local_paint_aliases else {}),
             "dynamicPanels": dp_plans,
             "repeaters": repeater_plans,
             "nativeInputs": em_main["nativeInputs"], "nativeStyles": em_main["nativeStyles"],

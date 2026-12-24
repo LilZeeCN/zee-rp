@@ -8,7 +8,7 @@ export const officialIdOf = guid => typeof guid === 'string' && /^[0-9a-f]{32}$/
 // A source identity may contribute page paint or layout without owning a native widget.
 // An empty name belongs to an actual anonymous widget; null means no widget to name.
 export const isVirtualNativeSymbol = symbol =>
-  ['page-canvas', 'canvas-paint-alias', 'layout-box'].includes(symbol?.nativeRole) &&
+  ['page-canvas', 'canvas-paint-alias', 'local-paint-alias', 'layout-box'].includes(symbol?.nativeRole) &&
   Array.isArray(symbol.native) && symbol.native.length === 0 && !symbol.nativeBindingMissing && !symbol.unboundNative?.length;
 
 export function normalizeNativeDisplay(symbol) {

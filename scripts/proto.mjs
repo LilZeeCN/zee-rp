@@ -820,9 +820,11 @@ export function buildInteractiveRp(
   // object identity. Duplicate display labels cannot redirect interactions.
   const canvasRoles=new Set(pagesList.flatMap(p=>p.canvasRootId?[p.canvasRootId]:[]));
   const canvasPaintAliases=new Map(pagesList.flatMap(p=>(p.canvasPaintAliases??[]).map(id=>[id,p.canvasRootId])));
+  const localPaintAliases=new Map(pagesList.flatMap(p=>(p.localPaintAliases??[]).map(alias=>[alias.id,alias.owner])));
   const sourceMap = (plan.sourceMap ?? []).map(symbol => ({ ...symbol,
     ...(canvasRoles.has(symbol.id)?{nativeRole:'page-canvas'}:
-      canvasPaintAliases.has(symbol.id)?{nativeRole:'canvas-paint-alias',paintAliasOf:canvasPaintAliases.get(symbol.id)}:{}),
+      canvasPaintAliases.has(symbol.id)?{nativeRole:'canvas-paint-alias',paintAliasOf:canvasPaintAliases.get(symbol.id)}:
+      localPaintAliases.has(symbol.id)?{nativeRole:'local-paint-alias',paintAliasOf:localPaintAliases.get(symbol.id)}:{}),
     native: (widgetsByName.get(symbol.nativeName ?? symbol.name) ?? [])
       .map(w => ({ record: w.record, id: w.id, container: w.container ?? [] })),
   }));
@@ -879,7 +881,7 @@ export function buildInteractiveRp(
     return false;
   };
   const renameSymbols = [...sourceMap]
-    .filter(symbol => symbol.nativeRole!=='canvas-paint-alias' && typeof symbol.display === 'string' && symbol.display !== symbol.name)
+    .filter(symbol => !['canvas-paint-alias','local-paint-alias'].includes(symbol.nativeRole) && typeof symbol.display === 'string' && symbol.display !== symbol.name)
     .sort((a, b) => (b.nativeName ?? b.name).length - (a.nativeName ?? a.name).length);
   const renames = new Map();
   for (const symbol of renameSymbols) {
@@ -909,7 +911,7 @@ export function buildInteractiveRp(
     currentBuf = interactionWriter.finish();
   } else if (renames.size) currentBuf = setWidgetNames(currentBuf, [...renames.values()]).file;
   const finalSummary = (!assembledSummary || renames.size || includeNativeUsage || canvasRoles.size)
-    ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage, includeLayout:canvasRoles.size>0 })
+    ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage, includeLayout:canvasRoles.size>0||localPaintAliases.size>0 })
     : assembledSummary;
   for(const stage of pagesList.filter(p=>p.canvasRootId)){
     const page=finalSummary.pages.find(p=>p.name===stage.pageName),style=page?.nativePageStyle;
@@ -935,6 +937,11 @@ export function buildInteractiveRp(
     const w = finalWidgets.get(`${loc.record}:${loc.id}`);
     loc.container = w?.container ?? [];
     if (w?.guid) loc.guid = w.guid;
+  }
+  for(const symbol of sourceMap.filter(s=>s.nativeRole==='local-paint-alias')){
+    const owner=sourceMap.find(s=>s.id===symbol.paintAliasOf);
+    if(symbol.native.length||widgetsByName.has('bg-'+symbol.name)||owner?.nativeRole!=='layout-box'||owner.native.length!==1)
+      throw Object.assign(Error('局部底色别名缺少唯一原生所有者或仍存在独立图元：'+symbol.id),{code:'E_NATIVE_PAINT_ALIAS'});
   }
   // Final metadata describes actual native objects, not pre-assembly names.
   for (let i = 0; i < sourceMap.length; i++) sourceMap[i] = normalizeNativeDisplay(sourceMap[i]);
