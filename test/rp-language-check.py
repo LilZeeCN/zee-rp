@@ -847,14 +847,17 @@ class LanguageContract(unittest.TestCase):
         page0 = lowered["pages"][0]
         self.assertEqual(page0["canvas"], {"w": 402, "h": 874})
         self.assertEqual(page0["device"], "iphone-17")
-        # Check initial hide action is emitted on OnLoad for toastOverlay
+        # Initial invisibility belongs to the editable widget, not synthetic OnLoad actions.
+        toast = next(node for node in page0["root"]["children"] if node.get("name") == "grp-toastOverlay")
+        self.assertIs(toast.get("hidden"), True)
+        self.assertIs(toast.get("visible"), False)
         onload_events = [
             ev
             for ix in page0.get("interactions", [])
             for ev in ix.get("events", [])
             if ev.get("event") == "OnLoad"
         ]
-        self.assertTrue(any(
+        self.assertFalse(any(
             act.get("type") == "hide" and "toastOverlay" in str(act.get("target"))
             for ev in onload_events
             for case in ev.get("cases", [])

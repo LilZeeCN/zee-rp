@@ -37,6 +37,7 @@ jobs:
       - run: npm run test:format-invariants
       - run: npm run test:native-idiomatic
       - run: npm run test:source-contract
+      - run: npm run test:language
       - run: npm run test:styles
       - run: npm run test:mcp-export
       - run: npm run test:sync
