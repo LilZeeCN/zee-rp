@@ -387,7 +387,7 @@ export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set
   let maxErrorPx = 0;
   const nodeAlignmentDetails = [];
 
-  const missing = [], scopes = new Map(sourceMap.map(s=>[s.id,s.native || []]));
+  const missing = [], scopes = new Map(sourceMap.map(s=>[s.id,s.native || []])), roles=new Map(sourceMap.map(s=>[s.id,s.nativeRole]));
   const widgets = new Map();
   for (const page of rpSummary.pages)
     for (const widget of page.widgets) widgets.set(page.record+':'+widget.id,widget);
@@ -412,6 +412,8 @@ export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set
       const measured = candidates.filter(w=>[w.x,w.y,w.w,w.h].every(Number.isFinite));
       const rpWidget = measured.find(w=>w.name?.startsWith('bg-')) ?? measured[0];
       if (!rpWidget) {
+        const transparent=color=>!color || color==='transparent'||(/^#[0-9a-f]{8}$/i.test(color)&&color.slice(-2).toLowerCase()==='00');
+        if(roles.get(nativeScope(resNode))==='layout-box'&&transparent(resNode.fill)&&(transparent(resNode.stroke)||!resNode.strokeWidth)){containers++;continue;}
         missing.push({pageId:pgScene.id,nodeId:resNode.id,scopedId:resNode.scopedId});
         continue;
       }
@@ -1185,7 +1187,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
 
   const out = {
     id: node.id,
-    ...(node.name&&node.name!==node.id ? { name:node.name } : {}),
+    ...(typeof node.name==='string'&&node.name!==node.id ? { name:node.name } : {}),
     // Studio already expanded these macros. Send their resolved editable tree,
     // otherwise the native compiler would reject/expand it a second time.
     type: ['instance', 'card', 'spacer', 'divider', 'stat-row', 'list-item'].includes(node.type) || STUDIO_SOURCE_ONLY_MACROS.has(node.type) ? 'box' : node.type,
@@ -1215,6 +1217,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
       else if (align === 'right') out.x = Math.max(0, out.x - hugWidthBuffer);
     }
   }
+  if (node.styles) out.styles=structuredClone(node.styles);
   // Initially hidden nodes must stay hidden in Axure; show/hide actions reveal them at runtime.
   if (node.visible === false || node.hidden === true) out.visible = false;
   if (node.type === 'path') {
@@ -1579,6 +1582,7 @@ function assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets) {
       name: pgScene.name,
       ...(pgScene.device ? { device: pgScene.device } : {}),
       ...(isPhoneShell ? {} : { canvas: { w: pgScene.board.screenW, h: pgScene.board.screenH } }),
+      ...(authored?.canvasRoot===true ? { canvasRoot:true } : {}),
       ...(pageEvents ? { on: pageEvents } : {}),
       ...(authored?.bindings ? { bindings: structuredClone(authored.bindings) } : {}),
       ...(authored?.views ? { views: structuredClone(authored.views) } : {}),
@@ -1867,12 +1871,12 @@ async function buildStudioExport(doc,projectDir,staged,dest) {
     const studioSourceBytes=JSON.stringify(snapshotDoc,null,2)+'\n';
     writeFileSync(studioSourcePath,studioSourceBytes);
     const compiledPlan = JSON.parse(readFileSync(planPath,'utf8'));
-    const canvasRoots = new Set();
+    const canvasRoots = new Set(compiledPlan.pages.flatMap(stage=>stage.canvasRootId?[stage.canvasRootId]:[]));
     if (snapshotDoc.sourceMeta?.nativeImport) {
       for (const [index,page] of exportSpec.pages.entries()) {
         const {children,...root} = page.root;
         const stage = compiledPlan.pages?.[index];
-        if (!stage || root.id!=='native_root' || root.type!=='box' || !children?.length ||
+        if (!stage || stage.canvasRootId || root.id!=='native_root' || root.type!=='box' || !children?.length ||
             root.fill!=='#FFFFFF' || Object.keys(root).some(k=>!['id','type','x','y','w','h','layout','padding','gap','fill'].includes(k))) continue;
         const symbol = compiledPlan.sourceMap.find(s=>s.id===page.id+'/'+root.id);
         if (!symbol || JSON.stringify(stage.interactions ?? []).includes(symbol.name)) continue;

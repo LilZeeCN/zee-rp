@@ -29,6 +29,17 @@ export function createRpLayoutReader(docGraph) {
   const sheet = docGraph.objects.get(val(doc?.body, 'StyleSheet'));
   const defaultStyle = docGraph.objects.get(val(sheet?.body, 'DefaultStyle'));
   const defaults = props(defaultStyle?.body);
+  const pageSheet=docGraph.objects.get(val(doc?.body,'PageStyleSheet'));
+  const defaultPageStyle=props(docGraph.objects.get(val(pageSheet?.body,'DefaultPageStyle'))?.body);
+  function forPage(graph,page){
+    const local=props(graph.objects.get(val(page?.body,'page-style'))?.body);
+    const prop=id=>(local.get(id)?.flags&0x40000000 ? local.get(id) : defaultPageStyle.get(id)??local.get(id))?.value;
+    const fill=prop(7), type=str(fill,'fill-type'), background=argb(val(fill,'fill-color'));
+    const size=prop(105),w=val(size,'Width'),h=val(size,'Height');
+    return { ...(type==='solid'&&background ? {background} : !fill ? {background:'#FFFFFF'} : {backgroundUnsupported:true}),
+      ...(Number.isFinite(w)&&w>0&&Number.isFinite(h)&&h>0?{w,h}:{}),
+      ...(prop(26)?.value===1?{alignment:'center'}:{alignment:'left'}) };
+  }
   const guidOf = (graph, node) => node?.tag === 17 ? graph.roots.find(n => n.tag === 30)?.values[node.value-1] : null;
   const styleKey = (graph, body) => [guidOf(graph, get(body, 'LibraryId')),guidOf(graph, get(body, 'Id'))].join(':');
   const custom = new Map([val(sheet?.body, 'DefaultStyle'), ...refs(sheet?.body, 'CustomStyles')].flatMap(ref => {
@@ -155,5 +166,5 @@ export function createRpLayoutReader(docGraph) {
       }:{}),
     };
   }
-  return { assets, forWidget };
+  return { assets, forWidget, forPage };
 }

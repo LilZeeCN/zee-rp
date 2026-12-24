@@ -976,10 +976,45 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
 
     # 7. B 层结构质量 (原生编组覆盖率 + 语义命名率 + 0 重名检查)
     struct_stats = count_axvg_group_coverage(emitted_preview["axvg"])
-    group_applicable = bool(struct_stats["totalNodes"]) and not (
-        compile_plan.get("auditScope") == "container-local" and struct_stats["totalNodes"] == 1
-    )
-    group_total = struct_stats["totalNodes"] if group_applicable else 0
+    # Native canvas lowering makes primitive count a bad grouping obligation:
+    # a blank page, single text or unowned decorations must not be wrapped
+    # merely to satisfy an arbitrary 80% ratio. On explicitly lowered pages
+    # require every remaining semantic owner, not fabricated layout shells.
+    canvas_owner = compile_plan.get("canvasRoot")
+    native_layout = bool(canvas_owner or any(s.get("nativeRole") == "layout-box" for s in compile_plan.get("sourceSymbols", [])))
+    group_threshold = 80.0
+    group_reason = "empty-or-single-primitive-local-scene"
+    if native_layout:
+        group_threshold = 100.0
+        group_reason = "no-semantic-owners"
+        groups = {}
+        def index_emitted(items):
+            for item in items:
+                groups[item.get("name")] = item.get("itemType")
+                index_emitted(item.get("scene", {}).get("items", []))
+        index_emitted(emitted_preview["axvg"].get("scene", {}).get("items", []))
+        required = []
+        def semantic_owners(node):
+            if node.get("type") in ("dynamic-panel", "repeater") or node.get("_master_instance"):
+                return
+            name = node.get("name")
+            if (node.get("isGroup") and node.get("children") and not node.get("_native_layout_box")
+                    and name != canvas_owner and not node.get("tableColumns")):
+                required.append(name)
+            for child in node.get("children", []):
+                semantic_owners(child)
+        semantic_owners(root_node)
+        missing_owners = [name for name in required if groups.get(name) != 0]
+        group_total = len(required)
+        group_applicable = bool(group_total)
+        struct_stats["groupedNodes"] = group_total - len(missing_owners)
+        struct_stats["groupCoveragePct"] = round(100 * struct_stats["groupedNodes"] / max(1, group_total), 2)
+        struct_stats["ungroupedNames"] = missing_owners
+    else:
+        group_applicable = bool(struct_stats["totalNodes"]) and not (
+            compile_plan.get("auditScope") == "container-local" and struct_stats["totalNodes"] == 1
+        )
+        group_total = struct_stats["totalNodes"] if group_applicable else 0
     for dup_nm in struct_stats["duplicateNames"]:
         cnt = struct_stats.get("nameCounts", {}).get(dup_nm, 2)
         failures.append({"gate": "no_duplicate_names", "severity": "structural",
@@ -992,13 +1027,13 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
                          "actual_pct": struct_stats["semanticNamingPct"], "threshold_pct": 90.0,
                          "badWidgets": bad_nms,
                          "detail": f"语义命名率 {struct_stats['semanticNamingPct']}% < 90.0%"})
-    if group_applicable and struct_stats["groupCoveragePct"] < 80.0:
+    if group_applicable and struct_stats["groupCoveragePct"] < group_threshold:
         ug_nms = struct_stats.get("ungroupedNames", [])[:8]
         failures.append({"gate": "group_coverage_ok", "severity": "structural",
                          "widget": ", ".join(ug_nms[:3]),
-                         "actual_pct": struct_stats["groupCoveragePct"], "threshold_pct": 80.0,
+                         "actual_pct": struct_stats["groupCoveragePct"], "threshold_pct": group_threshold,
                          "ungroupedWidgets": ug_nms,
-                         "detail": f"原生 Layer 编组覆盖率 {struct_stats['groupCoveragePct']}% < 80.0%"})
+                         "detail": f"原生 Layer 编组覆盖率 {struct_stats['groupCoveragePct']}% < {group_threshold}%"})
 
     # 8. C 层四态覆盖率与交互目标完整性
     dp_list = compile_plan.get("dynamicPanels", [])
@@ -1140,7 +1175,7 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
         "declared_position_ok": declared_position_mismatch_count == 0,
         "no_duplicate_names": struct_stats["duplicateNameCount"] == 0,
         "semantic_naming_ok": not struct_stats["totalNodes"] or struct_stats["semanticNamingPct"] >= 90.0,
-        "group_coverage_ok": not group_applicable or struct_stats["groupCoveragePct"] >= 80.0,
+        "group_coverage_ok": not group_applicable or struct_stats["groupCoveragePct"] >= group_threshold,
         "interaction_targets_ok": dangling_targets == 0,
         "no_invisible_text": invisible_text_count == 0,
     }
@@ -1208,7 +1243,7 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
                                         "applicable": struct_stats["totalNodes"], "passed": struct_stats["semanticNodes"]},
                      "groupCoverage": {"status": ("pass" if structural_gates["group_coverage_ok"] else "fail") if group_applicable else "not-applicable",
                                        "applicable": group_total, "passed": struct_stats["groupedNodes"] if group_applicable else 0,
-                                       "reason": None if group_applicable else "empty-or-single-primitive-local-scene"}},
+                                       "reason": None if group_applicable else group_reason}},
         "_weights": raw_weights,
         "failures": failures,
         "structural_gates": structural_gates,

@@ -85,11 +85,16 @@ test('MCP exports a native HTML table and Studio edits a single cell without ung
   const built=await call('generate_prototype',{output,design:{draft:frozen.draft,mapping:{}}});
   assert(built.editorHandoff.nativeSlots.some(s=>s.id==='orders'&&s.type==='Table'&&s.rowCount===3&&s.columnCount===3));
   function verify(path,amount){
-    const widgets=readRp(readFileSync(path),{full:true,includeLayout:true}).pages[0].widgets;
+    const page=readRp(readFileSync(path),{full:true,includeLayout:true}).pages[0],widgets=page.widgets;
     const tables=widgets.filter(w=>w.type==='Table'),cells=widgets.filter(w=>w.type==='TableCell');
     assert.equal(tables.length,1);
-    assert(widgets.filter(w=>w.type==='Layer').length<=1,'No artificial canvas wrapper on generation or reimport');
-    assert.equal(widgets.length,14,'Unpainted groups must not add transparent backgrounds or a synthetic outer canvas layer');
+    assert.equal(cells.length,9);
+    assert.equal(widgets.filter(w=>w.type==='Layer').length,0,'No artificial canvas wrapper on generation or reimport');
+    const rest=widgets.filter(w=>!['Table','TableCell'].includes(w.type));
+    assert.equal(widgets.length,11,'Exactly one native table, nine native cells, and the title; no fake canvas controls');
+    assert.equal(rest.length,1);assert.equal(rest[0].type,'VectorShape');assert.match(rest[0].text,/^(采购订单|另一份原稿)$/);
+    assert.equal(page.nativePageStyle.background,'#FFFFFF');
+    assert.deepEqual([page.nativePageStyle.w,page.nativePageStyle.h],[desktop.width,desktop.height]);
     const {rows,columns,cells:refs}=tables[0].raw;
     assert.deepEqual([rows,columns],[3,3]);
     assert.deepEqual(refs.map(c=>c.ref),cells.map(c=>c.className+'#'+c.id));

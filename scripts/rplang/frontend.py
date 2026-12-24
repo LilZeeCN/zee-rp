@@ -30,6 +30,8 @@ class Frontend:
         self.variables = {}
         self.computed_vars = {}
         self.symbols = {}
+        self.referenced_symbols = set()
+        self.explicitly_named_symbols = set()
         self.identity_labels = {}
         self.pages = {}
         self.pending = []
@@ -1726,6 +1728,7 @@ class Frontend:
             candidates.append(var_name)
         for candidate in candidates:
             if candidate in self.symbols:
+                self.referenced_symbols.add(candidate)
                 return self.symbols[candidate]
         page_prefix = scope.split("/")[0] + "/"
         nested_matches = sorted(
@@ -2396,7 +2399,8 @@ class Frontend:
         self._used_native_names.add(name)
         if "name" in source:
             self.typecheck(source["name"], "text", ptr(path, "name"))
-        display = re.sub(r"[\r\n]+", " ", source.get("name", "")).strip() or name
+            self.explicitly_named_symbols.add(logical)
+        display = "" if source.get("name") == "" else (re.sub(r"[\r\n]+", " ", source.get("name", "")).strip() or name)
         self.identity_labels[logical] = source.get("id")
         self.symbols[logical] = {"id": logical, "kind": kind, "name": name,
                                  "display": display,
@@ -2564,6 +2568,7 @@ class Frontend:
                     "event": ev_name,
                     "cases": [{
                         "description": "按当前行同步显示",
+                        "_rowBindingHydration": True,
                         "isNewIfGroup": False,
                         "actions": ginfo["actions"],
                     }],
@@ -5265,7 +5270,7 @@ class Frontend:
         lowered["pages"] = []
         for i, page in enumerate(pages):
             pp = ptr("/pages", i)
-            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal"}, pp)
+            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal", "canvasRoot"}, pp)
             if "slug" in page:
                 if "id" in page and page["id"] != page["slug"]:
                     fail("E_PAGE", ptr(pp, "slug"), "slug 与 id 冲突；只保留一个")
@@ -5289,6 +5294,12 @@ class Frontend:
                       **({"domain": page["domain"]} if "domain" in page else ({"domain": self.spec["domain"]} if "domain" in self.spec else {})),
                       **({"device": page["device"]} if "device" in page else {}),
                       "root": self.node(page["root"], pid, {}, ptr(pp, "root")), "interactions": []}
+            if "canvasRoot" in page:
+                self.typecheck(page["canvasRoot"], "boolean", ptr(pp, "canvasRoot"))
+            if page.get("canvasRoot") is True and page["root"].get("type") == "box" and not any(
+                key in page["root"] for key in ("name", "on", "when", "hidden", "visible", "adaptive")
+            ):
+                result["canvasRoot"] = True
             if page.get("reveal"):
                 result["scrollReveal"] = True
             if "alignment" in page:
@@ -5570,6 +5581,23 @@ class Frontend:
             page["interactions"] = list(merged.values())
             for interaction in page["interactions"]:
                 for event in interaction["events"]:
+                    # The text-binding stage has no author case name. Where a
+                    # named unconditional row case follows it, both are one
+                    # initialization sequence. Never pull hydration under a
+                    # predicate or move it past an earlier authored action.
+                    cases = event["cases"]
+                    if event["event"] == "OnItemLoad":
+                        i = 0
+                        while i < len(cases):
+                            case = cases[i]
+                            hydration = case.pop("_rowBindingHydration", False)
+                            following = cases[i+1] if i+1 < len(cases) else None
+                            if (hydration and following and following.get("literalLabel")
+                                and "when" not in following and following.get("condition") != "else"):
+                                following["actions"] = case["actions"] + following["actions"]
+                                cases.pop(i)
+                            else:
+                                i += 1
                     if len(event["cases"]) > 1:
                         for case in event["cases"]:
                             if "when" not in case and case.get("condition") != "else":
@@ -5608,8 +5636,54 @@ class Frontend:
                 symbol["master"] = owner
             for child in node.get("children", []):
                 assign_master_names(child, page_id, owner)
+        def verify_targets(value):
+            if isinstance(value, dict):
+                for key, entry in value.items():
+                    if key in {"target", "ref", "relative", "after", "input"} and isinstance(entry, str):
+                        yield entry.lstrip("@")
+                    else:
+                        yield from verify_targets(entry)
+            elif isinstance(value, list):
+                for entry in value:
+                    yield from verify_targets(entry)
+        observed_targets = set(verify_targets(self.spec.get("verify", [])))
+        def externally_observed(symbol):
+            return bool({symbol["id"], symbol["name"], symbol["id"].rsplit("/", 1)[-1]} & observed_targets)
+        def owns_event(symbol, page):
+            return any(ix.get("sourceId") == symbol["id"] or ix.get("trigger") == symbol["name"] for ix in page["interactions"])
         for page in lowered["pages"]:
             assign_master_names(page["root"], page["slug"])
+            symbol = symbols_by_name.get(page["root"].get("name"))
+            if page.get("canvasRoot") and (not symbol or symbol["id"] in self.referenced_symbols
+                or externally_observed(symbol) or owns_event(symbol, page)):
+                page.pop("canvasRoot", None)
+        def contains_unslotted_package(node):
+            return node.get("type") == "dynamic-panel" or node.get("_master_instance") or any(
+                contains_unslotted_package(child) for child in node.get("children", []))
+        def mark_layout_boxes(node, is_root=True):
+            symbol = symbols_by_name.get(node.get("name"))
+            if node.get("type") in {"dynamic-panel", "repeater"} or node.get("_master_instance"):
+                return
+            children = node.get("children", [])
+            if (not is_root and symbol and symbol["kind"] == "box" and node.get("type") == "box" and children
+                and symbol["id"] not in self.referenced_symbols and symbol["id"] not in self.explicitly_named_symbols
+                and symbol["id"] not in owned_events and not externally_observed(symbol)
+                and not contains_unslotted_package(node)
+                and set(node) <= {"type", "name", "x", "y", "w", "h", "layout", "padding", "gap", "fill", "stroke", "strokeWidth", "radius", "borderSides", "children"}):
+                node["_native_layout_box"] = True
+                symbol["nativeRole"] = "layout-box"
+            for child in children:
+                mark_layout_boxes(child, False)
+        owned_events = {ix.get("sourceId") for p in lowered["pages"] for ix in p["interactions"]}
+        for page in lowered["pages"]:
+            if self.pages[page["slug"]].get("canvasRoot") is True and not page.get("reflow") and not page.get("device"):
+                mark_layout_boxes(page["root"])
+        for symbol in self.symbols.values():
+            if symbol["display"] == "" and (symbol["kind"] not in {"box", "card", "label", "paragraph", "image", "path", "icon", "divider", "sparkline", "badge"}
+                or symbol["id"] in self.referenced_symbols
+                or any(ix.get("sourceId") == symbol["id"] or ix.get("trigger") == symbol["name"]
+                       for page in lowered["pages"] for ix in page["interactions"])):
+                fail("E_ANONYMOUS_WIDGET", ptr(symbol["pointer"], "name"), "An interactive or referenced native widget needs a readable name; omit the name or supply a meaningful label")
         symbols = sorted(self.symbols.values(), key=lambda symbol: symbol["id"])
         ir = {"language": "rp/1", "irVersion": 2, "target": 9,
               "theme": lowered.get("theme", "slate"),

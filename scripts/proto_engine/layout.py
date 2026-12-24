@@ -1799,6 +1799,21 @@ def emit_tree_to_axvg(root_node, theme_dict, include_dynamic_panel_placeholders=
                 else:
                     sub_items.append(emitted)
         child_items.extend(sub_items)
+        if node.get("_native_layout_box"):
+            # Layout was solved in absolute page/owner coordinates. Emit a
+            # visible independent paint surface followed by ordered children.
+            if child_items and len(child_items) > len(sub_items):
+                paint = child_items[0]
+                if not ((fill_h and hex_to_rgba_tuple(fill_h)[3] > 0) or
+                        (stroke_h and float(node.get("strokeWidth", 1)) > 0 and hex_to_rgba_tuple(stroke_h)[3] > 0)):
+                    child_items.pop(0)
+                    flat_spec_children[:] = [c for c in flat_spec_children if c.get("name") != bg_name]
+                else:
+                    paint["name"] = name
+                    for flat in flat_spec_children:
+                        if flat.get("name") == bg_name:
+                            flat["name"] = name
+            return child_items
         if not sub_items:
             raw_bg = node.get("bgName")
             leaf_name = raw_bg if (raw_bg and not str(raw_bg).startswith("bg-")) else name

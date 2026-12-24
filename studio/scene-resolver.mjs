@@ -986,6 +986,12 @@ export function measureAndLayoutTree(rootNode, canvasW, canvasH, doc, pageId, { 
         ? node[prop].map((value, index) => resolveNumeric(value, `padding[${index}]`))
         : resolveNumeric(node[prop]);
     }
+    // Runtime states are visual overlays, never replacements for the authored base.
+    // Export/authoring resolution intentionally keeps the normal paint intact.
+    if(runtimeState&&node.styles){
+      const state=node.disabled?'disabled':node.selected?'selected':null;
+      if(state&&node.styles[state])Object.assign(node,node.styles[state]);
+    }
     // RP/1 button variants must paint a usable default, with explicit styles winning.
     const buttonPaint = node.type === 'button' ? ({
       primary: { fill: palette.brand, color: palette['ink-inv'] || '#FFFFFF' },
@@ -1817,7 +1823,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         parentLayout: parentNode?.layout || 'stack',
         panelOwnerId: panelOwnerId || null,
         renderOrder: destination.length + 1,
-        name: n.name || n.id,
+        name: n.name ?? n.id,
         type: n._booleanResult ? 'path' : n.type,
         ...(n._booleanResult ? {
           booleanOp: n.booleanOp,
@@ -1892,6 +1898,7 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         ...(Number.isInteger(n.maxLength) && n.maxLength >= 0 ? { maxLength: n.maxLength } : {}),
         ...(n.readOnly ? { readOnly: true } : {}),
         ...(n.multiline ? { multiline: true } : {}),
+        ...(n.styles ? {styles:Object.fromEntries(Object.entries(n.styles).map(([state,paint])=>[state,Object.fromEntries(Object.entries(paint).map(([key,value])=>[key,['fill','stroke','color'].includes(key)?resolveColorValue(value,palette):value]))]))} : {}),
         ...(n.disabled ? { disabled: true } : {}),
         ...(['checkbox', 'radio'].includes(n.type) ? { checked: Boolean(n.checked ?? n.selected) } : {}),
         ...(typeof n.selected === 'boolean' ? { selected: n.selected } : {}),

@@ -1071,7 +1071,7 @@ function describeRp(file, version, records, { full = false, path = null, include
     pageSummaries.push({
       name: page.name, folder: page.folder, record: record.index,
       interactions: pageInteractions,
-      ...(layout ? { guid:guids[1], diagramObjects:diagramOrder(graph,pageObject) } : {}),
+      ...(layout ? { guid:guids[1], diagramObjects:diagramOrder(graph,pageObject), nativePageStyle:layout.forPage(graph,pageObject) } : {}),
       widgets,
       counts: {
         widgets: widgets.length,

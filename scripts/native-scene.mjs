@@ -53,10 +53,14 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
   const list = items => ({ tag: 2, items });
   const map = obj => ({ tag: 1, entries: Object.entries(obj).map(([k, v]) => [str(k), v]) });
   const xy = (x, y) => map({ X: f64(x), Y: f64(y) });
-  if (scene.pageAlignment === 'center') {
-    const pageStyle = graph.objects.get(field(page.body, 'page-style').value);
-    field(pageStyle.body, 'PropList').items.push(map({ DOAName: int(0xc000001a), Value: int(1) }));
-  }
+  const pageStyle = graph.objects.get(field(page.body, 'page-style').value);
+  const setPageProp=(id,value)=>{
+    const entries=field(pageStyle.body,'PropList').items;
+    const found=entries.findIndex(p=>(field(p,'DOAName').value&0x3fffffff)===id);
+    const entry=map({DOAName:int(0xc0000000+id),Value:value});
+    if(found<0)entries.push(entry);else entries[found]=entry;
+  };
+  if(scene.pageAlignment==='center')setPageProp(26,int(1));
   const newId = () => { guids.push(randomBytes(16).toString('hex')); return guids.length; };
   const created = [];
   const obj = (id, className, body) => {
@@ -91,6 +95,14 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     return ((channel(c.a ?? 1) << 24) | (channel(c.r) << 16) | (channel(c.g) << 8) | channel(c.b)) >>> 0;
   };
   const paint = c => map({ 'fill-type': str('solid'), 'fill-color': int(c ? color(c) : 0) });
+  if(scene.pageBackground){
+    const {color,width,height}=scene.pageBackground;
+    setPageProp(7,paint(color));
+    setPageProp(105,map({Width:f64(width),Height:f64(height)}));
+    // The measured HTML origin is left-aligned. Do not inherit the native
+    // template's centered default (RP9 exports fixed page sizes left-aligned).
+    setPageProp(26,int(0));
+  }
   // Match the RP9 serializer's normalized center, axis endpoints, and ARGB stop values.
   const paintGradient = gradient => {
     const { x, y } = gradient.center;

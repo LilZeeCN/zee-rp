@@ -302,6 +302,7 @@ function serializePageNode(n, assetRewriteMap, nodeUnsupportedMap, nodeSupported
     readOnly: Boolean(n.readOnly),
     multiline: Boolean(n.multiline),
     disabled: Boolean(n.disabled),
+    ...(n.styles?{styles:structuredClone(n.styles)}:{}),
     ...(['checkbox', 'radio'].includes(n.type) ? { checked: Boolean(n.checked) } : {}),
     ...(typeof n.selected === 'boolean' ? { selected: n.selected } : {}),
     group: n.group || null,
@@ -2248,6 +2249,21 @@ function buildAppJs(bundlePayload) {
       if (n.opacity !== undefined && n.opacity !== 1) el.style.opacity = String(n.opacity);
       if (n.threeDTransform) el.style.transform = n.threeDTransform;
       else if (n.rotation) el.style.transform = 'rotate(' + n.rotation + 'deg)';
+      // Native widget states win over ordinary paint. No layout or interaction is inferred.
+      if(n.styles){
+        const cssKeys={fill:'background-color',stroke:'border-color',color:'color',fontFamily:'font-family',fontSize:'font-size',fontWeight:'font-weight',radius:'border-radius',strokeWidth:'border-width',opacity:'opacity'};
+        const styled=()=>{
+          const statePaint=n.disabled?(n.styles.disabled??{}):{...(isSelectedVisual?n.styles.selected:{}),...(el.matches(':hover')?n.styles.hover:{}),...(document.activeElement===el?n.styles.focused:{})};
+          for(const [key,prop] of Object.entries(cssKeys)){
+            const stateValue=statePaint[key]; const value=stateValue===undefined?basePaint[prop]:String(stateValue)+(['fontSize','radius','strokeWidth'].includes(key)?'px':'');
+            el.style.setProperty(prop,value);
+          }
+        };
+        // Text content sets its own styles below; install after creation.
+        const basePaint={};
+        queueMicrotask(()=>{for(const p of Object.values(cssKeys))basePaint[p]=el.style.getPropertyValue(p);styled();});
+        for(const evt of ['mouseenter','mouseleave','focus','blur'])el.addEventListener(evt,styled);
+      }
       if (n.clip || n.overflow === 'hidden') el.style.overflow = 'hidden';
       if (n.booleanRect) el.style.pointerEvents = 'none';
 

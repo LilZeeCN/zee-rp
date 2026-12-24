@@ -19,6 +19,7 @@ const need=(test,message,code='E_DESIGN_CONTRACT')=>{if(!test) fail(code,message
 const goodName=(name,id)=>name===undefined ? id : (
   need(typeof name==='string' && name.trim() && name.length<=80 && !/[\u0000-\u001f\u007f]/.test(name),'Name must be 1–80 printable characters: '+id,'E_DESIGN_NAME'),name.trim()
 );
+const goodWidgetName=(name,id)=>name===''?'':goodName(name,id);
 const safeKeys = ['id','name','html','source','viewport'];
 const dataType = v=>v===null || ['number','string','boolean'].includes(typeof v);
 const round=n=>Math.round(n*1000)/1000;
@@ -64,7 +65,7 @@ export function describeNativeHtmlDesign({name,draft,cwd}={}) {
   };
   return {stage:'map-native',draft:sealed,capabilities:name?{[name]:NATIVE_CARD[name]}:NATIVE_CARD,
     ...(name?{guidance:details[name]??'Use mapping.pages[pageId].slots[anchorId], with a real RP/1 node, same ID; the measured box owns its geometry.'}:{}),
-    input:'generate_prototype({output,design:{draft,mapping:{native:{datasets,variables},pages:{[pageId]:{names,repeaters,slots,vectors,initial,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
+    input:'generate_prototype({output,design:{draft,mapping:{native:{datasets,variables},pages:{[pageId]:{names,repeaters,slots,vectors,initial,styles,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
     limits:'无法保留用户明确的原生语义就停止，诊断或建议完整 RP/1；不执行网页脚本。选择后发真实点击验证，不把映射当作审美或官方 Axure 证明。'};
 }
 
@@ -238,6 +239,11 @@ async function captureDesign(html,vp,{late=false,vectors=[]}={}) {
       details:(${readIslandManifest.toString()})(${JSON.stringify(vectors)},${late})
     }))()`,{timeoutMs:15000});
     need(captured?.snapshot?.root && captured.snapshot.url===address,'The design page was not measured at its original location','E_DESIGN_BROWSER');
+    // Only named, native controls are sampled, using real Chromium state.
+    // The isolated document CSP forbids scripts and form actions and Fetch
+    // blocks external requests. Never focus/click an element or infer selected.
+    if(late)try{captured.snapshot.statePaint=await sampleControlStatePaint(page);}
+    catch{captured.snapshot.statePaint={samples:{},warnings:[{node:'root',feature:'CSS state sampling unavailable; declare styles explicitly'}]};}
     return {...captured,blocked};
   } catch(cause) {
     if(cause.code) throw cause;
@@ -245,6 +251,62 @@ async function captureDesign(html,vp,{late=false,vectors=[]}={}) {
   } finally {
     try { await chrome?.close(); } finally { proxy.close();proxy.closeAllConnections?.(); }
   }
+}
+
+async function sampleControlStatePaint(page) {
+  const candidates=await page.evaluate(`(()=>{
+    const rules=[];const collect=items=>{for(const r of items){if(r.selectorText)rules.push(r.selectorText);else if(r.cssRules)collect(r.cssRules);}};
+    for(const sheet of document.styleSheets)try{collect(sheet.cssRules)}catch{}
+    return Array.from(document.querySelectorAll('button[id],input[id],textarea[id],select[id]'))
+      .filter(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0).map(e=>{
+        const states={};for(const [state,pattern] of [['hover',/:hover\\b/g],['focused',/:focus(?:-visible|-within)?\\b/g],['disabled',/:(?:disabled|enabled)\\b/g]]){
+          states[state]=rules.some(selector=>{const stripped=selector.replace(pattern,'');if(stripped===selector)return false;try{return e.matches(stripped)}catch{return true}});
+        }
+        if(e.matches(':disabled'))states.disabled=true;
+        return {id:e.id,disabled:e.disabled,htmlDisabled:e.matches(':disabled'),states};
+      }).filter(e=>Object.values(e.states).some(Boolean));})()`);
+  if(candidates.length>80)return {samples:{},warnings:[{node:'root',feature:'CSS state sampling budget exceeded; declare styles explicitly'}]};
+  const samples=Object.create(null),warnings=[];
+  await page.send('DOM.enable');await page.send('CSS.enable');
+  const {root}=await page.send('DOM.getDocument',{depth:0});
+  for(const {id,disabled,htmlDisabled,states} of candidates){
+    if(htmlDisabled!==disabled){warnings.push({node:id,feature:'Inherited CSS disabled state requires explicit native state styles'});continue;}
+    const query=JSON.stringify(id), selector=await page.evaluate(`'#'+CSS.escape(${query})`);
+    const {nodeId}=await page.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    if(!nodeId)continue;
+    const read=()=>page.evaluate(`(()=>{const e=document.getElementById(${query}),c=getComputedStyle(e),r=e.getBoundingClientRect();
+      const hex=v=>{const m=v.match(/^rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)$/);return m?'#'+[+m[1],+m[2],+m[3],Math.round((m[4]===undefined?1:+m[4])*255)].map(x=>x.toString(16).padStart(2,'0')).join('').replace(/ff$/,''):null};
+      const sides=['Top','Right','Bottom','Left'];const borders=sides.map(side=>[c['border'+side+'Width'],c['border'+side+'Color'],c['border'+side+'Style']]);
+      const paint={fill:c.backgroundImage==='none'?hex(c.backgroundColor):null,color:hex(c.color),opacity:Number(c.opacity)};
+      if(borders.every(b=>String(b)===String(borders[0]))){paint.stroke=hex(borders[0][1]);paint.strokeWidth=parseFloat(borders[0][0]);}
+      const unsupported=[c.backgroundImage,c.boxShadow,c.textShadow,c.outlineStyle,c.outlineStyle!=='none'?c.outlineWidth:null,c.outlineStyle!=='none'?c.outlineColor:null,c.transform,c.fontFamily,c.fontSize,c.fontWeight,c.borderRadius,c.borderStyle,c.display,c.visibility];
+      return {rect:[r.x,r.y,r.width,r.height],paint,unsupported};})()`);
+    const set=enabled=>page.evaluate(`(()=>{document.getElementById(${query}).disabled=${!enabled};return true})()`);
+    const force=pseudoClasses=>page.send('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:pseudoClasses});
+    const oldStyle=await page.evaluate(`document.getElementById(${query}).getAttribute('style')`);
+    try{
+      await page.evaluate(`(()=>{document.getElementById(${query}).style.setProperty('transition','none','important');return true})()`);
+      await set(true);const normal=await read();const styles={};
+      for(const [state,pseudo] of [['hover',['hover']],['focused',['focus','focus-visible']],['disabled',[]]]){
+        if(!states[state])continue;
+        if(state==='disabled')await set(false);else await force(pseudo);
+        const actual=await read();
+        const diff=Object.fromEntries(Object.entries(actual.paint).filter(([key,value])=>value!==null&&value!==undefined&&normal.paint[key]!==value));
+        if(JSON.stringify(normal.rect)!==JSON.stringify(actual.rect)){
+          warnings.push({node:id,feature:'CSS '+state+' changes geometry; declare native style explicitly'});
+        }else{
+          if(Object.keys(diff).length)styles[state]=diff;
+          if(Object.keys(diff).length&&JSON.stringify(normal.unsupported)!==JSON.stringify(actual.unsupported))
+            warnings.push({node:id,feature:'CSS '+state+' includes additional unsupported paint; projected only measured fill/stroke/color/opacity'});
+        }
+        await force([]);await set(true);
+      }
+      samples[id]={styles,...(disabled&&styles.disabled?{normal:Object.fromEntries(Object.entries(normal.paint).filter(([key,value])=>Object.hasOwn(styles.disabled,key)&&value!==null&&value!==undefined))}:{})};
+    }finally{
+      await force([]);await set(!disabled);await page.evaluate(`(()=>{const e=document.getElementById(${query});const v=${JSON.stringify(oldStyle)};if(v===null)e.removeAttribute('style');else e.setAttribute('style',v);return true})()`);
+    }
+  }
+  return {samples,warnings};
 }
 
 function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId,formLosses) {
@@ -367,11 +429,14 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   result.id=page.id;
   result.name=goodName(page.name??ordinary.summary.title??page.id,page.id);
   result.domain=ordinary.spec.domain;
+  // An HTML root is a page layout surface, not a business widget. Keep
+  // existing container ownership if measured CSS has unsupported geometry.
+  if(!ordinary.summary.warnings?.some(w=>/clip|mask|filter|blend|transform|scroll|overflow/i.test(w.feature??'')))result.canvasRoot=true;
   const nodes=new Map(), scopes=new Map();
   const index=(node,prefix=page.id)=>{
     need(!nodes.has(node.id),'Duplicate editable id: '+node.id,'E_DESIGN_ID');
     if(node.id!=='root') need(validId(node.id),'Invalid editable id: '+node.id,'E_DESIGN_ID');
-    if(node.name!==undefined)node.name=goodName(node.name,node.id);
+    if(node.name!==undefined)node.name=goodWidgetName(node.name,node.id);
     nodes.set(node.id,node);scopes.set(node.id,prefix+'/'+node.id);
     for(const ch of node.children||[])index(ch,prefix);
     for(const st of node.states||[])if(st.root)index(st.root,prefix+'/'+node.id+'/'+st.id);
@@ -389,7 +454,7 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
       need(validId(mark.id)&&!nodes.has(mark.id)&&typeof mark.d==='string','Each marked SVG path needs a unique editable ID: '+mark.id,'E_DESIGN_VECTOR');
       const {id,d,fill,stroke,strokeWidth,viewBox,fillRule,visible,x,y,w,h}=mark;
       const child={id,type:'path',d,viewBox,fill:fill||'#00000000',stroke:stroke||'#00000000',strokeWidth:round(strokeWidth),
-        ...(mark.name?{name:goodName(mark.name,id)}:{}),
+        ...(mark.name!==undefined?{name:goodWidgetName(mark.name,id)}:{}),
         fillRule,strokeLinecap:'round',strokeLinejoin:'round',visible};
       const shape=normalizeVectorNodeSpec(child);
       const points=shape.subpaths.reduce((n,p)=>n+p.points.length,0);
@@ -436,7 +501,7 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     need(Buffer.byteLength(manifest.contract)<=NATIVE_BYTES,'Native page contract exceeds 128 KiB');
     try {contract=JSON.parse(manifest.contract);}catch {fail('E_DESIGN_CONTRACT','rp-native-contract is not valid JSON');}
   }
-  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors','initial']), 'Unknown native page contract key');
+  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors','initial','styles']), 'Unknown native page contract key');
   for(const [key,table] of Object.entries(contract)) if(key!=='vectors')need(object(table),'Native contract '+key+' must be an object');
   const slots=contract.slots??{};
   const hydration=new Map();
@@ -511,7 +576,7 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   }
   for(const [id,name] of Object.entries(contract.names??{})){
     need(validId(id)&&nodes.has(id),'Unknown measured node to name: '+id);
-    nodes.get(id).name=goodName(name,id);
+    nodes.get(id).name=goodWidgetName(name,id);
   }
   for(const [anchorId,rule] of Object.entries(contract.repeaters??{})){
     const anchor=nodes.get(anchorId);
@@ -542,7 +607,16 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
       const key=normalize(name);
       if(key==='itemload'&&hydration.has(id)) {
         const authored=Array.isArray(value)?value:[value];
-        node.on.itemload=[...hydration.get(id),...authored]; hydration.delete(id);
+        // Hydrate every row before evaluating any authored condition. Only a
+        // leading, named unconditional case is guaranteed to run on every row.
+        const first=authored[0], leading=first?.cases;
+        const unconditional=Array.isArray(leading)&&leading.length===1&&leading[0];
+        if(unconditional&&typeof unconditional.label==='string'&&!Object.hasOwn(unconditional,'when')
+           &&!Object.hasOwn(unconditional,'else')&&Array.isArray(unconditional.actions)&&unconditional.actions.length){
+          unconditional.actions=[...hydration.get(id),...unconditional.actions];
+          node.on.itemload=authored;
+        }else node.on.itemload=[...hydration.get(id),...authored];
+        hydration.delete(id);
       }else {
         need(!Object.hasOwn(node.on??{},key),'Duplicate event declaration: '+id);
         node.on={...node.on,[key]:value};
@@ -572,6 +646,20 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     for(const k of ['actions','then','else','cases'])if(spec[k])recognizeTextHost(spec[k]);
   };
   for(const n of [result,...nodes.values()])for(const e of Object.values(n.on??{}))recognizeTextHost(e);
+  const stateKinds=new Set(['button','label','paragraph','badge','input','textarea','checkbox','radio','combobox','listbox']);
+  const stateKeys=['fill','stroke','color','fontFamily','fontSize','fontWeight','radius','strokeWidth','opacity'];
+  need(contract.styles===undefined||object(contract.styles),'styles must map editable node IDs to state paints');
+  for(const [id,styles] of Object.entries(contract.styles??{})){
+    const node=nodes.get(id);
+    need(validId(id)&&node&&stateKinds.has(node.type)&&allKeys(styles,['hover','selected','disabled','focused'])&&Object.keys(styles).length>0,
+      'styles requires a supported editable control or text node: '+id,'E_DESIGN_STATE_STYLE');
+    for(const [state,paint] of Object.entries(styles)){
+      need(allKeys(paint,stateKeys)&&Object.keys(paint).length>0&&Object.entries(paint).every(([k,v])=>
+        ['fill','stroke','color','fontFamily'].includes(k)?typeof v==='string'&&!/[;{}\\]/.test(v)&&!/(?:url|image-set|cross-fade|element)\s*\(/i.test(v):Number.isFinite(v)&&v>=0),
+        'Invalid state paint for '+id+'/'+state,'E_DESIGN_STATE_STYLE');
+      node.styles={...(node.styles??{}),[state]:{...(node.styles?.[state]??{}),...structuredClone(paint)}};
+    }
+  }
   const tables=promoteHtmlTables(result.root,ordinary.tableParts,[result.on,...Array.from(nodes.values(),n=>n.on)]);
   for(const id of requiredTables)need(tables.some(t=>t.id===id),
     'A native table requires a contiguous rectangular text grid without merged cells or row actions: '+id,'E_DESIGN_REQUIRED_NATIVE');
@@ -590,6 +678,15 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
       const bounds=authoredBounds.find(record=>record.id===slot.id);
       if(bounds)slot.expectedBounds={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};
     }
+  }
+  // HTML has no author label for these purely painted, non-semantic leaves.
+  // Only clear measured generated ids when the entire native mapping leaves
+  // them unaddressed (including expression references and repeater fields).
+  const mappingText=JSON.stringify(contract);
+  for(const id of ordinary.decorativeIds??[]){
+    const n=nodes.get(id);
+    if(n&&scopes.get(id)===page.id+'/'+id&&!Object.hasOwn(n,'name')&&!n.on&&!n.children?.length&&
+        ['box','divider'].includes(n.type)&&!n.text&&!n.src&&!mappingText.includes(id))n.name='';
   }
   const declaredEvents=[];
   const checkActionList=(list,depth=0)=>{
@@ -837,6 +934,24 @@ export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={})
       need(sealed.sourceSha256===hash(html)&&sealed.geometrySha256===measureRecord(ordinary).geometry
         &&(!sealed.textRuns||JSON.stringify(sealed.textRuns)===JSON.stringify(ordinary.textRuns)),
         'Measured layout differs from the frozen original; re-freeze instead of silently binding elsewhere: '+id,'E_DESIGN_LAYOUT_DRIFT');
+    }
+    const paints=captured.snapshot.statePaint;
+    if(paints){
+      const apply=node=>{
+        const sampled=Object.hasOwn(paints.samples,node.id)?paints.samples[node.id]:null;
+        if(sampled){
+          if(sampled.normal)for(const [key,value] of Object.entries(sampled.normal))if(value!==null&&value!==undefined){
+            if(key==='opacity'&&['checkbox','radio','combobox','listbox'].includes(node.type)){
+              if(value===1)delete node.opacity;
+              else paints.warnings.push({node:node.id,feature:'Native option/check control cannot preserve non-default normal opacity'});
+            }else node[key]=value;
+          }
+          if(Object.keys(sampled.styles).length)node.styles=sampled.styles;
+        }
+        for(const child of node.children??[])apply(child);
+      };
+      apply(ordinary.spec.pages[0].root);
+      ordinary.summary.warnings.push(...paints.warnings);
     }
     const item=applyDesign(ordinary,captured.details,{id,name:pageName},projectNative,pageMap);
     if(!spec)spec={...ordinary.spec,...projectNative,authoringRoute:'html-native-design',pages:[]};

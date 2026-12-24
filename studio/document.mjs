@@ -688,7 +688,7 @@ function normalizeNode(node, pageId, seenIds, pathPtr, assetCollector, interacti
   }
   seenIds.add(nodeId);
   copy.id = nodeId;
-  if (!copy.name) copy.name = rawId;
+  if (copy.name == null) copy.name = rawId;
   copy.type = copy.type || 'box';
   if (copy.type === 'svg' || copy.type === 'sparkline') {
     copy.type = 'path';
@@ -898,6 +898,7 @@ export function importToStudioDocument(sourcePathOrObject, { projectDir = null, 
         h: canvasH,
       },
       root: rootNode,
+      ...(pg.canvasRoot===true ? { canvasRoot:true } : {}),
       ...(on ? { on } : {}),
       ...(pg.views ? { views: structuredClone(pg.views) } : {}),
       ...(pg.bindings ? { bindings: structuredClone(pg.bindings) } : {}),

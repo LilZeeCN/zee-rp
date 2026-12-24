@@ -277,15 +277,24 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
             w.addEventListener('error', e => add(probe.errors, { message: e.message, source: e.filename, line: e.lineno }));
             w.addEventListener('unhandledrejection', e => add(probe.errors, { message: String(e.reason) }));
           }
-          let offX = 0, offY = 0, curW = w;
+          // Axure's fixed-size/adaptive viewer applies CSS scale to mainPanelContainer.
+          // Child DOM rectangles are in the iframe's CSS pixels, not the outer
+          // CDP mouse coordinate system. Compose each frame's measured transform.
+          let offX = 0, offY = 0, scaleX = 1, scaleY = 1, curW = w;
+          const frameTransforms=[];
           while (curW && curW !== window) {
             const fe = curW.frameElement;
             if (!fe) break;
             const fr = fe.getBoundingClientRect();
-            offX += fr.left + (fe.clientLeft || 0);
-            offY += fr.top + (fe.clientTop || 0);
+            const sx=fr.width/(fe.offsetWidth||fr.width||1)||1, sy=fr.height/(fe.offsetHeight||fr.height||1)||1;
+            const tx=fr.left+(fe.clientLeft||0)*sx, ty=fr.top+(fe.clientTop||0)*sy;
+            frameTransforms.push({frame:fe,parent:curW.parent,tx,ty,sx,sy});
+            offX=tx+offX*sx;offY=ty+offY*sy;scaleX*=sx;scaleY*=sy;
             curW = curW.parent;
           }
+          const outerHit=(x,y)=>frameTransforms.every(({frame,parent,tx,ty,sx,sy})=>{
+            x=tx+x*sx;y=ty+y*sy;return parent.document.elementFromPoint(x,y)===frame;
+          });
           const labelElements = [...d.querySelectorAll('[data-label]')];
           const nativeElements = (ax.getAllElementIds?.() ?? []).map(id => d.getElementById(id)).filter(Boolean);
           const identities = new Set(officialIds);
@@ -433,12 +442,12 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   enabled: !input?.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.classList.contains('disabled'),
                   ...(input?.type === 'checkbox' || input?.type === 'radio' ? {checked:Boolean(input.checked)} : {}),
                   ...(input?.tagName === 'SELECT' ? {selectedOptions:Array.from(input.selectedOptions,option=>option.value)} : {}),
-                  hitTarget: Boolean(visible && receiver && el.contains(receiver)),
+                  hitTarget: Boolean(visible && receiver && el.contains(receiver) && outerHit(clientX,clientY)),
                   assetLoaded: Boolean(visible && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0),
                   textFits, textInk, domTop: offY + r.top, domBottom: offY + r.bottom, domHeight:r.height,
                   vectorRendered: Boolean(vectorRendered),
-                  inViewport: Boolean(visible && r.left + offX >= -1 && r.right + offX <= window.innerWidth + 1
-                    && r.top + offY >= -1 && r.bottom + offY <= window.innerHeight + 1),
+                  inViewport: Boolean(visible && r.left*scaleX+offX >= -1 && r.right*scaleX+offX <= window.innerWidth + 1
+                    && r.top*scaleY+offY >= -1 && r.bottom*scaleY+offY <= window.innerHeight + 1),
                   focused: Boolean(input && d.activeElement === input),
                   domWidth: r.width,
                   inputId: input?.id ?? null,
@@ -446,8 +455,9 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   panelState,
                   x, y, left: x, top: y, right: x + width, bottom: y + height,
                   width, height,
-                  centerX: offX + hit.left + hit.width / 2,
-                  centerY: offY + hit.top + hit.height / 2,
+                  centerX: offX + clientX*scaleX,
+                  centerY: offY + clientY*scaleY,
+                  viewportScaleX:scaleX, viewportScaleY:scaleY,
                   ...(readStyle ? readStyle(el, {
                     shape: d.getElementById(el.id + '_div') || el,
                     textNode: el.querySelector('.text span, input, textarea, select') || el,
@@ -680,7 +690,8 @@ async function captureFramedScreenshot(page, { frame = 'viewport', activeEngine,
         }
       } else {
         const mainFrame = document.querySelector('#mainFrame') || document.querySelector('iframe');
-        const frameRect = mainFrame ? mainFrame.getBoundingClientRect() : { left: 0, top: 0, width: vw, height: vh };
+        const frameRect = mainFrame ? mainFrame.getBoundingClientRect() : { left: 0, top: 0, right:vw, bottom:vh, width: vw, height: vh };
+        const sx=mainFrame ? frameRect.width/(mainFrame.offsetWidth||frameRect.width||1) : 1, sy=mainFrame ? frameRect.height/(mainFrame.offsetHeight||frameRect.height||1) : 1;
         const doc = mainFrame?.contentDocument || document;
         const base = doc.getElementById('base') || doc.body;
         const items = [...doc.querySelectorAll('[data-label]')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
@@ -691,15 +702,15 @@ async function captureFramedScreenshot(page, { frame = 'viewport', activeEngine,
           const minT = Math.min(...items.map(r => r.top));
           const maxR = Math.max(...items.map(r => r.right));
           const maxB = Math.max(...items.map(r => r.bottom));
-          const w = Math.min(vw - x, Math.ceil(maxR - Math.max(0, minL)));
-          const h = Math.min(vh - y, Math.ceil(maxB - Math.max(0, minT)));
-          x = Math.max(0, Math.floor(frameRect.left + Math.max(0, minL)));
-          y = Math.max(0, Math.floor(frameRect.top + Math.max(0, minT)));
+          x = Math.max(0, Math.floor(frameRect.left + Math.max(0,minL)*sx));
+          y = Math.max(0, Math.floor(frameRect.top + Math.max(0,minT)*sy));
+          const w = Math.min(vw - x, Math.ceil((maxR - Math.max(0,minL))*sx),Math.ceil(frameRect.right-x));
+          const h = Math.min(vh - y, Math.ceil((maxB - Math.max(0,minT))*sy),Math.ceil(frameRect.bottom-y));
           if (w >= 32 && h >= 32) return { x, y, width: w, height: h };
         }
         const bRect = base ? base.getBoundingClientRect() : frameRect;
-        const w = Math.min(vw - x, Math.round(cw || bRect.width || frameRect.width));
-        const h = Math.min(vh - y, Math.round(ch || bRect.height || frameRect.height));
+        const w = Math.min(vw - x, Math.round((cw || bRect.width || frameRect.width/sx)*sx),Math.ceil(frameRect.width));
+        const h = Math.min(vh - y, Math.round((ch || bRect.height || frameRect.height/sy)*sy),Math.ceil(frameRect.height));
         if (w >= 32 && h >= 32) return { x, y, width: w, height: h };
       }
       return null;
@@ -1764,8 +1775,8 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
 
         if (step.action === 'click') {
           if (!widget.enabled) throw Object.assign(new Error(`目标 "${step.target}" 当前被禁用。`), { code: 'E_PREVIEW_DISABLED', stepIndex: i });
-          const x = widget.centerX + (step.dx ?? 0);
-          const y = widget.centerY + (step.dy ?? 0);
+          const x = widget.centerX + (step.dx ?? 0)*(widget.viewportScaleX??1);
+          const y = widget.centerY + (step.dy ?? 0)*(widget.viewportScaleY??1);
           if (!Number.isFinite(x) || !Number.isFinite(y) || outsideViewport({ centerX:x, centerY:y })) {
             throw Object.assign(new Error('点击位置超出当前预览视口。'), { code:'E_PREVIEW_OUTSIDE_VIEWPORT', stepIndex:i });
           }
@@ -1829,7 +1840,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
         } else if (step.action === 'drag') {
           const dx = Number(step.dx ?? 0);
           const dy = Number(step.dy ?? 0);
-          await page.mouseDrag(widget.centerX, widget.centerY, widget.centerX + dx, widget.centerY + dy, {
+          await page.mouseDrag(widget.centerX, widget.centerY, widget.centerX + dx*(widget.viewportScaleX??1), widget.centerY + dy*(widget.viewportScaleY??1), {
             steps: step.steps ?? 12,
             stepDelayMs: step.stepDelayMs ?? (input.fast ? 3 : 10),
           });
@@ -1839,7 +1850,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           const dir = step.direction ?? 'left';
           const vec = { left: [-dist, 0], right: [dist, 0], up: [0, -dist], down: [0, dist] }[dir];
           if (!vec) throw Object.assign(new Error(`不支持的滑动方向 "${dir}"`), { code: 'E_VERIFY_INPUT', stepIndex: i });
-          await page.mouseDrag(widget.centerX, widget.centerY, widget.centerX + vec[0], widget.centerY + vec[1], {
+          await page.mouseDrag(widget.centerX, widget.centerY, widget.centerX + vec[0]*(widget.viewportScaleX??1), widget.centerY + vec[1]*(widget.viewportScaleY??1), {
             steps: step.steps ?? 6,
             stepDelayMs: input.fast ? 3 : 8,
           });

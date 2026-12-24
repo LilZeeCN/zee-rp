@@ -17,6 +17,28 @@ import { writeTextBlock } from './set-widget-text.mjs';
 // Studio adds a canvas for layout. Do not materialize it as another two groups.
 export function readNativeStage(path, canvasRoot) {
   const scene = JSON.parse(readFileSync(path,'utf8'));
+  if (scene.nativePageCanvas) {
+    const {rootName,rootPaint,color,width,height}=scene.nativePageCanvas;
+    const [frame]=scene.scene.items;
+    const [root]=frame.scene.items;
+    const full=item=>item?.rect?.location?.x===0&&item.rect.location.y===0&&item.rect.size.width===width&&item.rect.size.height===height;
+    const matching=item=>item?.itemType===1&&full(item)&&JSON.stringify(item.backgroundFills?.[0]?.color)===JSON.stringify(color);
+    const bad=()=>{throw Object.assign(new Error('无法将页面布局根安全降为原生页面背景'),{code:'E_NATIVE_PAGE_CANVAS'});};
+    if(scene.scene.items.length!==1||!frame.nativeCanvasWrapper||!matching(frame.backgroundShape)||frame.scene.items.length>1)bad();
+    if(!root){if(rootPaint)bad();scene.scene.items=[];}
+    else {
+      if(root.name!==rootName||!full(root))bad();
+      if(root.itemType===1){if(!rootPaint||!matching(root))bad();scene.scene.items=[];}
+      else {
+        if(root.itemType!==0)bad();
+        const [background,...children]=root.scene.items;
+        if(rootPaint&&(!matching(background)||background.name!=='bg-'+rootName))bad();
+        scene.scene.items=rootPaint?children:root.scene.items;
+      }
+    }
+    scene.pageBackground={color,width,height};
+    return scene;
+  }
   if (!canvasRoot) {
     // A generated page/stage canvas has no semantic identity or behavior. Emit
     // its real backing paint and owned contents in the same order, rather than

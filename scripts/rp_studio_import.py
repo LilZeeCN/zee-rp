@@ -184,7 +184,10 @@ def import_native_layout(path):
                 typ = w["type"]
                 name = w["name"]
                 x, y = (rect_value(m, k, rect_value(w, k, 0)) for k in ("x", "y"))
-                base = {"id": nid, "name": name or nid, "x": x, "y": y,
+                # Native files without a sidecar can already contain unnamed controls.
+                # Keep their safe synthesized names when an editable native role needs one.
+                anonymous_leaf_or_group = (typ in {"VectorShape", "Shape", "Layer", "ImageBox", "HorizontalLine", "VerticalLine"} and not w.get("interactions"))
+                base = {"id": nid, "name": name if name or anonymous_leaf_or_group else nid, "x": x, "y": y,
                         **({"visible": False} if not m["visible"] else {}),
                         **({"locked": True} if m["locked"] else {})}
                 if name:
@@ -316,16 +319,24 @@ def import_native_layout(path):
         # viewport. Keep the original origin explicit instead of clamping each node.
         ox=min([0,*(c["x"] for c in children)])
         oy=min([0,*(c["y"] for c in children)])
-        width=math.ceil(max([1,*(c["x"]+c["w"]-ox for c in children)])) if children else 402
-        height=math.ceil(max([1,*(c["y"]+c["h"]-oy for c in children)])) if children else 874
+        page_style = page.get("nativePageStyle") or {}
+        width=math.ceil(max([page_style.get("w", 1),*(c["x"]+c["w"]-ox for c in children)])) if children else page_style.get("w",402)
+        height=math.ceil(max([page_style.get("h", 1),*(c["y"]+c["h"]-oy for c in children)])) if children else page_style.get("h",874)
         for c in children:
             c["x"] -= ox
             c["y"] -= oy
         if ox or oy:
             issue("negative-native-origin-rebased",pid,detail="Canvas origin rebased; relative geometry retained.")
 
-        root={"id":"native_root","type":"box","layout":"stack","fill":"#FFFFFF","w":width,"h":height,"children":children}
+        background = page_style.get("background", "#FFFFFF")
+        if page_style.get("backgroundUnsupported"):
+            issue("unsupported-page-background",pid,detail="Page background paint is not a supported solid fill.")
+        root={"id":"native_root","type":"box","layout":"stack","fill":background,"w":width,"h":height,"children":children}
+        # Fixed-size native pages retain their canvas; existing unbounded
+        # pages must not spontaneously acquire viewer fit-to-page semantics.
         result={"id":pid,"name":page["name"],"canvas":{"w":width,"h":height},"root":root}
+        if page_style.get("w") and page_style.get("h") and re.fullmatch(r"#[0-9a-fA-F]{6}", background) and not (ox or oy):
+            result["canvasRoot"] = True
         native_events.append((page,result,pid))
         for w,node,scope in native_events:
             events, limited=_lift_widget_events_ex(w,name_to_id,names,owner_sym={"id":node["id"]})

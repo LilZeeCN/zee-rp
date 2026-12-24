@@ -805,7 +805,9 @@ export function buildInteractiveRp(
   }
   // Resolve stable backend names after all events are bound, then rename by
   // object identity. Duplicate display labels cannot redirect interactions.
+  const canvasRoles=new Set(pagesList.flatMap(p=>p.canvasRootId?[p.canvasRootId]:[]));
   const sourceMap = (plan.sourceMap ?? []).map(symbol => ({ ...symbol,
+    ...(canvasRoles.has(symbol.id)?{nativeRole:'page-canvas'}:{}),
     native: (widgetsByName.get(symbol.nativeName ?? symbol.name) ?? [])
       .map(w => ({ record: w.record, id: w.id, container: w.container ?? [] })),
   }));
@@ -862,7 +864,7 @@ export function buildInteractiveRp(
     return false;
   };
   const renameSymbols = [...sourceMap]
-    .filter(symbol => symbol.display && symbol.display !== symbol.name)
+    .filter(symbol => typeof symbol.display === 'string' && symbol.display !== symbol.name)
     .sort((a, b) => (b.nativeName ?? b.name).length - (a.nativeName ?? a.name).length);
   const renames = new Map();
   for (const symbol of renameSymbols) {
@@ -876,7 +878,8 @@ export function buildInteractiveRp(
       const match = !renames.has(key) && matchWrapperName(w.name, backendName, symbol.pageId);
       if (!match) continue;
       let nextName;
-      if (match.kind === 'primary') nextName = symbol.display;
+      if (symbol.display === '') nextName = '';
+      else if (match.kind === 'primary') nextName = symbol.display;
       else if (match.kind === 'frame') nextName = `${symbol.display}（画板层）${match.suffix}`;
       else if (match.kind === 'bg-frame') nextName = `${symbol.display}_画板底板${match.suffix}`;
       else if (match.kind === 'bg') nextName = `${symbol.display}_${isInput ? '外框' : '底板'}${match.suffix}`;
@@ -890,9 +893,17 @@ export function buildInteractiveRp(
     flatProject.applyNames(renames.values());
     currentBuf = interactionWriter.finish();
   } else if (renames.size) currentBuf = setWidgetNames(currentBuf, [...renames.values()]).file;
-  const finalSummary = (!assembledSummary || renames.size || includeNativeUsage)
-    ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage })
+  const finalSummary = (!assembledSummary || renames.size || includeNativeUsage || canvasRoles.size)
+    ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage, includeLayout:canvasRoles.size>0 })
     : assembledSummary;
+  for(const stage of pagesList.filter(p=>p.canvasRootId)){
+    const page=finalSummary.pages.find(p=>p.name===stage.pageName),style=page?.nativePageStyle;
+    if(!style||style.background!==stage.canvasBackground||style.w!==stage.canvas.w||style.h!==stage.canvas.h||style.alignment!=='left')
+      throw Object.assign(Error('原生页面背景、画布尺寸或对齐未从 RP9 PageStyle 正确读回：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
+    const symbol=sourceMap.find(s=>s.id===stage.canvasRootId);
+    if(!symbol||symbol.native.length)throw Object.assign(Error('原生页面仍包含伪造的独立布局根：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
+    symbol.nativePage={record:page.record,guid:page.guid};
+  }
   const finalWidgets = new Map([
     ...finalSummary.pages.flatMap(p => p.widgets.map(w => [`${p.record}:${w.id}`, w])),
     ...(finalSummary.containedWidgets ?? []).map(w => [`${w.record}:${w.id}`, w]),

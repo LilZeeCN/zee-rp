@@ -141,7 +141,7 @@ function extractWidgetDetail(graph, obj, baseInfo) {
 }
 
 export function extractRpModel(rpBuffer, rpPath = null) {
-  const rp = readRp(rpBuffer, { path: rpPath, includeMasterWidgets: true, includeVectors: true });
+  const rp = readRp(rpBuffer, { path: rpPath, includeMasterWidgets: true, includeVectors: true, includeLayout: true });
   const records = readRecords(rpBuffer);
   const graphs = new Map();
   for (const rec of records) {
@@ -278,6 +278,11 @@ function matchSymbolWidgetsInModel(sym, model, pageName) {
       if (hit) matches.push(hit);
     }
   }
+  // A lowered box owns a paint primitive, not a layer or a movable
+  // source container. Empty native refs are intentional for layout-only boxes.
+  if (sym.nativeRole === 'page-canvas' || sym.nativeRole === 'layout-box') {
+    return { primary: matches[0] || null, bg: null };
+  }
   const symName = sym.name || sym.display || sym.nativeName || '';
   const symLabel = sym.label || String(sym.id || '').split('/').pop();
   const escLabel = String(symLabel).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -315,8 +320,10 @@ function findCounterpartInEdited(baseW, editedModel) {
   if (baseW.guid && editedModel.byGuid.has(baseW.guid)) {
     return editedModel.byGuid.get(baseW.guid);
   }
+  // A nameless native primitive has no unique name-based fallback.
+  if (!baseW.name) return null;
   const byRec = editedModel.byRecordId.get(`${baseW.record}:${baseW.id}`);
-  if (byRec && (byRec.name === baseW.name || byRec.type === baseW.type)) {
+  if (byRec?.name && (byRec.name === baseW.name || byRec.type === baseW.type)) {
     return byRec;
   }
   return (
@@ -543,7 +550,9 @@ export async function syncNativeRpToStudio({
     if (basePrimary?.guid) mappedBaseGuids.add(basePrimary.guid);
     if (baseBg?.guid) mappedBaseGuids.add(baseBg.guid);
 
-    const editPrimary = findCounterpartInEdited(basePrimary, editedModel);
+    const editPrimary = sym.nativeRole === 'layout-box' && basePrimary?.guid
+      ? editedModel.byGuid.get(basePrimary.guid) || null
+      : findCounterpartInEdited(basePrimary, editedModel);
     const editBg = findCounterpartInEdited(baseBg, editedModel);
 
     const baseState = effectiveWidgetState(basePrimary, baseBg);
@@ -603,6 +612,36 @@ export async function syncNativeRpToStudio({
     };
   };
 
+  // Page paint is bound to a stable Page record, independently of the
+  // source root node's lack of a native widget.
+  for (const sym of symbols.filter(s => s.nativeRole === 'page-canvas')) {
+    const scopedId = normalizeSymbolScopedId(sym, currAuth.index);
+    if (!scopedId) continue;
+    const pageId = sym.pageId || scopedId.split('/')[0];
+    const pageGuid = sym.nativePage?.guid;
+    const before = baseModel.rp.pages.find(p => p.guid === pageGuid)?.nativePageStyle;
+    const after = editedModel.rp.pages.find(p => p.guid === pageGuid)?.nativePageStyle;
+    if (!before || !after) {
+      unsupportedNativeChanges.push({ scopedId, field: 'page', reason: '页面身份或原生页面样式缺失，不能可靠回填' });
+      continue;
+    }
+    if (before.background !== after.background || before.backgroundUnsupported !== after.backgroundUnsupported) {
+      if (!after.background || after.backgroundUnsupported) {
+        unsupportedNativeChanges.push({ scopedId, field: 'fill', reason: '原生页面背景不是可回填的纯色' });
+      } else {
+        const c = checkConflict({ scopedId, targetNodeId: scopedId, pageId, fieldName: 'fill', nativeValue: after.background, baseValue: before.background });
+        if (c.applyNative) {
+          const properties = { fill: after.background };
+          commands.push({ type: 'setProperties', pageId, nodeId: scopedId, properties });
+          changes.push({ kind: 'style', scopedId, targetNodeId: scopedId, pageId, properties });
+        }
+      }
+    }
+    for (const key of ['w','h','alignment']) if (before[key] !== after[key]) {
+      unsupportedNativeChanges.push({ scopedId, field: key, reason: '页面尺寸或对齐修改可能改变布局，请在源画板修改' });
+    }
+  }
+
   for (const [scopedId, item] of symbolStates.entries()) {
     const { sym, pageId, baseState, editState, deletedInNative } = item;
     const pageObj = pageById.get(pageId);
@@ -620,6 +659,32 @@ export async function syncNativeRpToStudio({
       editable: !sourceEntry?.node?.locked,
     };
     const targetNodeId = target.nodeId || scopedId;
+
+    if (sym.nativeRole === 'layout-box') {
+      // Moving/deleting an independently editable paint rectangle is not
+      // equivalent to moving/deleting its logical owner's descendants.
+      if (deletedInNative) {
+        unsupportedNativeChanges.push({ scopedId, ownerId: targetNodeId, field: 'delete', reason: '仅删除了布局背景图元，不能等同于删除源容器和子节点' });
+      } else if (baseState && editState) {
+        for (const key of ['x','y','w','h','rotation','name','text','shape','controlPoints']) {
+          if (canonicalJson(baseState[key]) !== canonicalJson(editState[key])) {
+            unsupportedNativeChanges.push({ scopedId, ownerId: targetNodeId, field: key, reason: '独立背景图元的修改不能安全移动或改写源容器' });
+          }
+        }
+        const properties = {};
+        for (const key of ['fill','stroke','strokeWidth','radius']) {
+          if (canonicalJson(baseState[key]) === canonicalJson(editState[key])) continue;
+          const val = editState[key] ?? (['fill','stroke'].includes(key) ? '#00000000' : 0);
+          const c = checkConflict({ scopedId, targetNodeId, pageId, fieldName: key, nativeValue: val, baseValue: baseState[key] });
+          if (c.applyNative) properties[key] = val;
+        }
+        if (Object.keys(properties).length) {
+          commands.push({ type: 'setProperties', pageId, nodeId: targetNodeId, properties });
+          changes.push({ kind: 'style', scopedId, targetNodeId, pageId, properties });
+        }
+      }
+      continue;
+    }
 
     if (deletedInNative) {
       if (target.kind === 'node') {
@@ -667,6 +732,7 @@ export async function syncNativeRpToStudio({
     const parentScopedId = authNode?.layoutContext?.parentId || (sourceEntry?.parent ? `${sourceEntry.scope}/${sourceEntry.parent.id}` : null);
     const parentSymState = parentScopedId ? symbolStates.get(parentScopedId) : null;
     const sameDiagramAsParent =
+      parentSymState?.sym.nativeRole !== 'layout-box' &&
       parentSymState?.baseState &&
       parentSymState?.editState &&
       parentSymState.baseState.containerKey === baseState.containerKey;
@@ -1204,18 +1270,25 @@ export async function syncNativeRpToStudio({
 
   // Detect brand-new widgets added in editedRp on known pages
   const baseGuids = new Set(baseModel.allWidgets.map(w => w.guid).filter(Boolean));
-  const baseRecordIds = new Set(baseModel.allWidgets.map(w => `${w.record}:${w.id}`));
   const baseContainerNames = new Set(baseModel.allWidgets.map(w => `${w.containerKey}::${w.name}`));
   for (const w of editedModel.allWidgets) {
-    if ((w.guid && baseGuids.has(w.guid)) || baseRecordIds.has(`${w.record}:${w.id}`) || baseContainerNames.has(`${w.containerKey}::${w.name}`)) {
+    const knownGuid = w.guid && baseGuids.has(w.guid);
+    // Every anonymous native primitive has the same display label. A record
+    // ordinal may also be reused when Axure removes and adds a widget. Only
+    // GUID establishes identity in that case; retain legacy fallbacks for
+    // named content and files without a usable GUID.
+    const priorRecord = baseModel.byRecordId.get(`${w.record}:${w.id}`);
+    const knownFallback = (w.name && baseContainerNames.has(`${w.containerKey}::${w.name}`)) ||
+      (priorRecord && ((w.name && priorRecord.name) || !w.guid || !priorRecord.guid));
+    if (knownGuid || knownFallback) {
       continue;
     }
     if (!w.pageName || /^bg-/.test(w.name || '')) continue;
     const pageObj = pageByName.get(w.pageName) || pageById.get(w.pageName);
     if (!pageObj) continue;
-    const rawId = String(w.name || `native_${w.guid.slice(0, 8)}`)
+    const rawId = String(w.name || `native_${w.guid ?? `${w.record}_${w.id}`}`)
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
-      .replace(/^_+|_+$/g, '') || `native_${w.guid.slice(0, 8)}`;
+      .replace(/^_+|_+$/g, '') || `native_${w.guid ?? `${w.record}_${w.id}`}`;
     const nodeType =
       w.type === 'TextBox' || w.type === 'TextArea'
         ? 'input'
@@ -1228,7 +1301,7 @@ export async function syncNativeRpToStudio({
               : 'box';
     const newNode = {
       id: rawId,
-      name: w.name || rawId,
+      name: w.name || (['VectorShape','Shape'].includes(w.type) && !w.interactions?.length ? '' : rawId),
       type: nodeType,
       x: Math.round(w.x ?? 0),
       y: Math.round(w.y ?? 0),
