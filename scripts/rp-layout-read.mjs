@@ -91,11 +91,28 @@ export function createRpLayoutReader(docGraph) {
       underline:prop(5)?.value === true || undefined, strikethrough:prop(95)?.value === true || undefined,
       textAlign:textAlign(number(9)), textVerticalAlign:({0:'top',1:'middle',2:'bottom'})[number(10)],
     };
-    if (number(80) !== undefined && number(80) !== 15 && number(15) > 0) {
-      const mask=number(80);
-      for (const [bit,side] of [[1,'borderTop'],[2,'borderRight'],[4,'borderBottom'],[8,'borderLeft']]) style[side]=Boolean(mask & bit);
+    const table=widget.className.endsWith(':Table'), cell=widget.className.endsWith(':TableCell');
+    const edges=['left','top','right','bottom'];
+    let mask=number(80);
+    if (cell && edges.every(edge=>Number.isFinite(val(body,edge+'-border-width')))) {
+      const strokes=new Map();
+      mask=0;
+      for (const [index,edge] of edges.entries()) {
+        const width=val(body,edge+'-border-width'), color=argb(val(body,edge+'-border-color'));
+        if (width<=0) continue;
+        mask |= 1 << index;
+        strokes.set(width+':'+color,{strokeWidth:width,stroke:color});
+      }
+      if (strokes.size>1) limits.add('mixed-table-cell-borders');
+      else Object.assign(style,strokes.values().next().value ?? {strokeWidth:0,stroke:'#00000000'});
     }
-    if (!isGroup && [11,12,13,14].some(n=>Math.abs(number(n) || 0)>0.01)) limits.add('native-text-insets');
+    if (mask !== undefined && mask !== 15 && style.strokeWidth > 0) {
+      for (const [i,side] of ['borderLeft','borderTop','borderRight','borderBottom'].entries()) style[side]=Boolean(mask & (1<<i));
+    }
+    const [left,top,right,bottom]=[11,12,13,14].map(n=>number(n) ?? 0);
+    if ((cell || widget.className.endsWith(':VectorShape')) && left>=0 && left===right && !top && !bottom)
+      style.textPaddingX=left;
+    else if (!table && !isGroup && [left,top,right,bottom].some(n=>Math.abs(n)>0.01)) limits.add('native-text-insets');
     const textBlock=deref(graph,get(body,'RichTextBlock') ?? get(body,'TextBlock'));
     const paragraphs=list(get(textBlock,'attributed-string'),'Paragraphs');
     const runs=paragraphs.map(p=>{
@@ -124,6 +141,7 @@ export function createRpLayoutReader(docGraph) {
       x:val(position,'X') ?? location?.[0], y:val(position,'Y') ?? location?.[1], w:width, h:height,
       visible:val(body,'VisibleFromSettings')!==false, locked:val(body,'IsLocked')===true, disabled:val(body,'Disabled')===true,
       isGroup, childIds:refs(body,'DiagramObjects'), limits:[...limits],
+      ...(table ? {table:{rows:val(body,'rows'),columns:val(body,'columns'),cells:refs(body,'cells')}} : {}),
       ...(image ? { image } : {}),
       ...(paragraphs.length && spans.length ? { text:spans.map(s=>s.text).join(''),...(spans.length>1?{spans}:{}) } :
           typeof str(textBlock,'text')==='string'?{text:str(textBlock,'text')}:{}),

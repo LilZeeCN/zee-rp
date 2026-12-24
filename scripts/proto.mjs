@@ -30,7 +30,7 @@ import { fillPanelState } from './fill-panel-state.mjs';
 import { synthesizeNativeFormWidget } from './native-widget-synthesizer.mjs';
 import { createInteractionWriter } from './ix-actions.mjs';
 import { mergePages } from './merge-pages.mjs';
-import { openFlatNativeProject, supportsFlatNativeProject } from './native-project-build.mjs';
+import { openFlatNativeProject, supportsFlatNativeProject, readNativeStage } from './native-project-build.mjs';
 import { placeMaster } from './place-master.mjs';
 import { resolvePageRecord } from './ix-actions.mjs';
 import { readRp } from './rp-read.mjs';
@@ -401,11 +401,11 @@ export function buildInteractiveRp(
   const plan = compiledPlan ?? JSON.parse(readFileSync(resolve(planPath), 'utf8'));
   backend ??= plan.language === 'rp/1' ? 'native' : 'gui';
   if (!['native', 'gui'].includes(backend)) throw new Error('backend must be native or gui');
-  const buildStage = (path, prefix) => {
+  const buildStage = (path, prefix, canvasRoot) => {
     if (backend === 'gui') return placeAxvgToCachedRp(path, cacheDir, verbose);
     const start = Date.now();
     let widgets;
-    const buffer = writeNativeScene(createBlankPageBuffer(), JSON.parse(readFileSync(path, 'utf8')), {
+    const buffer = writeNativeScene(createBlankPageBuffer(), readNativeStage(path,canvasRoot), {
       stagePrefix: prefix, onSceneWritten: count => { widgets = count.widgets; }
     });
     return { buffer, backend, cached: false, widgets, elapsedMs: Date.now() - start };
@@ -466,7 +466,7 @@ export function buildInteractiveRp(
   };
 
   const assemble = (stage, label, prefix) => {
-    const start = buildStage(stage.mainAxvgPath ?? stage.axvgPath, prefix);
+    const start = buildStage(stage.mainAxvgPath ?? stage.axvgPath, prefix, stage.canvasRoot);
     stageReport.push({ page:label, role:'scene', ...stageInfo(start) });
     let buffer = backend === 'native' ? stageBuffer(start) : dedupStagePageNames(stageBuffer(start),prefix);
     for (const dp of stage.dynamicPanels ?? []) {

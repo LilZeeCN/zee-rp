@@ -213,7 +213,10 @@ export class McpEventHub {
   emitEvent({ dedupeKey, name, level = 'notice', source, resourceUri, data, autoUnsubscribeUri = null }) {
     if (this.closed) return null;
     if (dedupeKey && this.deduped.has(dedupeKey)) return null;
-    if (dedupeKey) this.deduped.add(dedupeKey);
+    if (dedupeKey) {
+      this.deduped.add(dedupeKey);
+      if (this.deduped.size > this.maxEvents) this.deduped.delete(this.deduped.values().next().value);
+    }
 
     this.seq += 1;
     const cursor = String(this.seq);
@@ -357,6 +360,12 @@ export class McpEventHub {
     const resolvedDir = projectDir ?? op.projectDir ?? this.trackedOperations.get(op.id)?.projectDir ?? null;
     this.trackedOperations.set(op.id, { ...op, ...(resolvedDir ? { projectDir: resolvedDir } : {}) });
 
+    if (this.trackedOperations.size > this.maxEvents) {
+      for (const [id,previous] of this.trackedOperations) {
+        if (this.trackedOperations.size <= this.maxEvents) break;
+        if (id !== op.id && TERMINAL_OP_STATUSES.has(previous.status)) this.trackedOperations.delete(id);
+      }
+    }
     const resourceUri = `zee-rp://operations/${op.id}`;
     const endIso = op.completedAt ?? op.failedAt ?? op.stoppedAt ?? op.updatedAt ?? new Date().toISOString();
     const durationMs = computeDurationMs(op.createdAt, endIso);
@@ -501,20 +510,25 @@ export class McpEventHub {
       if (id && event.data?.id !== id) return false;
       return true;
     });
-    const events = matched.slice(-cap).map(e => structuredClone(e));
+    const paged = sinceCursor != null && sinceCursor !== '';
+    const events = structuredClone(paged ? matched.slice(0,cap) : matched.slice(-cap));
+    const oldestCursor = this.events[0]?.cursor ?? null;
+    const gap = paged && oldestCursor !== null && minSeq < Number(oldestCursor)-1;
+    const hasMore = paged && matched.length > events.length;
     return {
       events,
       count: events.length,
       total: matched.length,
-      cursor: String(this.seq),
-      truncated: matched.length > events.length,
+      cursor: paged && events.length ? events.at(-1).cursor : String(this.seq),
+      latestCursor: String(this.seq), oldestCursor, gap, hasMore,
+      truncated: gap || matched.length > events.length,
     };
   }
 
   async waitForEvents({ sinceCursor = null, id = null, waitMs = 0, limit = 50 } = {}) {
     const immediate = this.listEvents({ sinceCursor, id, limit });
     const clampedWait = Math.min(MAX_WAIT_MS, Math.max(0, Number(waitMs) || 0));
-    if (immediate.count > 0 || clampedWait === 0 || this.closed) return immediate;
+    if (immediate.count > 0 || immediate.gap || clampedWait === 0 || this.closed) return immediate;
 
     await new Promise(resolveWait => {
       const done = () => {
@@ -578,6 +592,7 @@ export class McpEventHub {
 
   getWorkspaceState({
     jobsList = [],
+    totalJobs = jobsList.length,
     activeProfile = DEFAULT_MCP_PROFILE,
     protocolEra = null,
     strictProfile = false,
@@ -627,7 +642,7 @@ export class McpEventHub {
         skills: Boolean(extensions.skills),
       },
       activeJobs,
-      totalJobs: jobsList.length,
+      totalJobs,
       trackedOperations,
       recentEvents,
       latestCursor: String(this.seq),

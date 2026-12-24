@@ -1,3 +1,4 @@
+import { designProvenanceFiles } from '../scripts/html-native-design.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync, readdirSync, lstatSync, copyFileSync, openSync, closeSync, constants } from 'node:fs';
@@ -202,6 +203,8 @@ function collectResources(doc,projectDir,input,kind){
     const hash=sha256(readFileSync(source));if(expected&&hash!==expected)fail('E_OPERATION_RESOURCE_DRIFT',`资源字节与登记版本不同：${relativePath}`);
     resources.set(relativePath,{source,path:relativePath,sha256:hash});
   };
+  for (const [path,bytes] of designProvenanceFiles(projectDir,doc.sourceMeta?.designLineage?.draftSha256))
+    add(path,sha256(bytes));
   for(const asset of Object.values(doc.assetsManifest||{})){add(asset.relativePath,asset.sha256);if(asset.media?.originalPath)add(asset.media.originalPath);}
   const inspect=value=>{if(!value||typeof value!=='object')return;if(value.type==='image'&&value.src)add(value.src);if(value.type==='registerAsset'&&value.asset?.relativePath)add(value.asset.relativePath,value.asset.sha256);for(const item of Object.values(value))if(item&&typeof item==='object'){if(Array.isArray(item))item.forEach(inspect);else inspect(item);}};
   inspect(doc);if(kind==='explore')inspect(input.candidates);
@@ -366,7 +369,29 @@ export async function runStudioOperation(directory,id){
       }
     }
     writeOperationFile(join(directory,'result.json'),result);
-    await operations.update(id,current=>({...current,status:'succeeded',phase:'completed',completedAt:stamp(),resultSummary:{kind:request.kind,validationPassed:result.report?result.report.summary.threeZerosPassed&&result.report.compatibilityCounts.unsupported===0&&result.report.geometryAlignment.passed99PercentWithin1Px&&result.report.typographyAlignment.allFontsPreserved:result.manifest?result.manifest.interactionCompatibility?.fakeButtonsEmitted===0:undefined,output:result.rpPath||result.output||result.outRpPath||result.outDir||null,reportPath:result.reportPath||result.manifestPath||null,contactSheet:result.contactSheet||null,candidates:result.candidates?.map(c=>({id:c.id,label:c.label,status:c.status,...(c.error?{error:{code:c.error.code,message:c.error.message?.slice(0,2000)}}:{}),designIntent:c.designIntent,frames:c.frames?.map(f=>({id:f.id,status:f.status,path:f.path}))})),mediaCount:result.results?.length}}));
+    const geometry = result.report?.geometryAlignment;
+    const resultSummary = {
+      kind:request.kind,
+      ...(geometry ? {
+        importComplete:result.report.summary.importComplete,
+        importLossCount:result.report.summary.importLossCount,
+        geometryCompared:geometry.totalCompared,
+        geometryCoverage:geometry.coverage,
+      } : {}),
+      validationPassed:result.report?.summary?.validationPassed ??
+        (result.manifest ? result.manifest.interactionCompatibility?.fakeButtonsEmitted===0 : undefined),
+      output:result.rpPath || result.output || result.outRpPath || result.outDir || null,
+      reportPath:result.reportPath || result.manifestPath || null,
+      contactSheet:result.contactSheet || null,
+      candidates:result.candidates?.map(c=>({
+        id:c.id,label:c.label,status:c.status,
+        ...(c.error ? {error:{code:c.error.code,message:c.error.message?.slice(0,2000)}} : {}),
+        designIntent:c.designIntent,
+        frames:c.frames?.map(f=>({id:f.id,status:f.status,path:f.path})),
+      })),
+      mediaCount:result.results?.length,
+    };
+    await operations.update(id,current=>({...current,status:'succeeded',phase:'completed',completedAt:stamp(),resultSummary}));
   }catch(error){
     let detail={code:error.code||'E_OPERATION_FAILED',message:error.message,binding:request.binding};
     try{const {errorDiagnostic}=await import('./diagnostics.mjs');const {resolveDocumentScene}=await import('./scene-resolver.mjs');detail=errorDiagnostic(error,{store:{doc:request.doc},scene:resolveDocumentScene(request.doc)});}catch{}

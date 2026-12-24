@@ -220,7 +220,12 @@ do {
             FileHandle.standardError.write(Data("AXURE_GUI_CLOSE_FAIL phase=focus-lost\n".utf8))
             return false
         }
-        _ = tryScript("""
+        if let item = axMenuItem(app, ["文件", "File"], [chinese, english]),
+           (axAttr(item, kAXEnabledAttribute as String) as? Bool) != false,
+           windowIsFocused(app, window),
+           AXUIElementPerformAction(item, kAXPressAction as CFString) == .success { return true }
+        guard windowIsFocused(app, window) else { return false }
+        let result = tryScript("""
         tell application "System Events" to tell process "\(procName)"
           if exists menu bar item "文件" of menu bar 1 then
             click menu item \(literal(chinese)) of menu "文件" of menu bar item "文件" of menu bar 1
@@ -229,21 +234,25 @@ do {
           else
             return false
           end if
+          return true
         end tell
         """, timeout: 10)
-        return windowIsFocused(app, window) || tryScript("""
-        tell application "System Events" to tell process "\(procName)"
-          return exists menu bar item "File" of menu bar 1
-        end tell
-        """) != nil
+        return result?.booleanValue == true
+    }
+
+    // RP9 localized menus expose mnemonic suffixes such as 文件(F) and 保存(S).
+    // Match complete titles only so Save As can never be selected for Save.
+    func menuTitle(_ element: AXUIElement) -> String {
+        axTitle(element).replacingOccurrences(of: #"\s*[(（][A-Za-z][)）](?=…?$|\.\.\.$)"#,
+                                             with: "", options: .regularExpression)
     }
 
     func axMenuItem(_ app: NSRunningApplication, _ menuNames: [String], _ itemNames: [String]) -> AXUIElement? {
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         guard let bar = axAttr(axApp, kAXMenuBarAttribute as String), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
-        for menu in axChildren(bar as! AXUIElement) where menuNames.contains(axTitle(menu)) {
+        for menu in axChildren(bar as! AXUIElement) where menuNames.contains(menuTitle(menu)) {
             for sub in axChildren(menu) {
-                for item in axChildren(sub) where itemNames.contains(axTitle(item)) { return item }
+                for item in axChildren(sub) where itemNames.contains(menuTitle(item)) { return item }
             }
         }
         return nil
@@ -563,13 +572,16 @@ do {
     for attempt in 1...3 {
         let requestedAt = try fileAction("保存", "Save", directFirst: attempt == 1)
         var writtenAt: Date?
-        _ = pollUntil(6) {
+        // RP9 also exposes its short-lived save progress sheet as "Save".
+        // Observe it until it disappears. Never accept a persistent dialog.
+        _ = pollUntil(8) {
+            if blockingDialog() != nil { return false }
             let after = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
             if let after = after, after != before {
                 writtenAt = after
                 return true
             }
-            return blockingDialog() != nil
+            return false
         }
         try rejectBlockingDialog()
         if let writtenAt = writtenAt {
@@ -592,26 +604,9 @@ do {
     phase("reopened")
     if wantPreview {
         try focusTarget()
-        if (try? appleScript("""
-        tell application "System Events" to tell process "\(procName)"
-          if exists menu bar item "发布" of menu bar 1 then
-            if exists menu item "预览" of menu "发布" of menu bar item "发布" of menu bar 1 then
-              click menu item "预览" of menu "发布" of menu bar item "发布" of menu bar 1
-            else
-              click menu item "预览..." of menu "发布" of menu bar item "发布" of menu bar 1
-            end if
-          else if exists menu bar item "Publish" of menu bar 1 then
-            if exists menu item "Preview" of menu "Publish" of menu bar item "Publish" of menu bar 1 then
-              click menu item "Preview" of menu "Publish" of menu bar item "Publish" of menu bar 1
-            else
-              click menu item "Preview..." of menu "Publish" of menu bar item "Publish" of menu bar 1
-            end if
-          end if
-        end tell
-        """)) == nil {
-            guard isTargetFocused(), axPressMenu(["发布", "Publish"], ["预览", "预览...", "Preview", "Preview..."]) else {
-                throw GuiFailure.message("Axure Preview menu press failed for the owned document")
-            }
+        guard isTargetFocused(),
+              axPressMenu(["发布", "Publish"], ["预览", "预览...", "预览…", "Preview", "Preview...", "Preview…"]) else {
+            throw GuiFailure.message("Axure Preview menu press failed for the owned document")
         }
         phase("preview")
     }

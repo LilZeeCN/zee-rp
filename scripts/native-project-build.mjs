@@ -13,6 +13,25 @@ import { setWidgetNameInGraph } from './name-widget.mjs';
 import { synthesizeNativeFormWidgetGraph } from './native-widget-synthesizer.mjs';
 import { writeTextBlock } from './set-widget-text.mjs';
 
+// An imported native diagram already owns its actual layers and backgrounds.
+// Studio adds a canvas for layout. Do not materialize it as another two groups.
+export function readNativeStage(path, canvasRoot) {
+  const scene = JSON.parse(readFileSync(path,'utf8'));
+  if (!canvasRoot) return scene;
+  const [frame] = scene.scene.items;
+  const [root] = frame.scene.items;
+  if (scene.scene.items.length!==1 || frame.itemType!==2 || frame.scene.items.length!==1 ||
+      root?.itemType!==0 || root.name!==canvasRoot || root.tableColumns!==undefined)
+    throw Object.assign(new Error('无法识别导入画布的原生层级'),{code:'E_IMPORT_CANVAS'});
+  // The compiler emits the unedited white background first, followed by
+  // all original objects. No name heuristic is applied to original layers.
+  const [background,...items] = root.scene.items;
+  if (background?.name!=='bg-'+canvasRoot || background.itemType!==1)
+    throw Object.assign(new Error('无法识别导入画布底色'),{code:'E_IMPORT_CANVAS'});
+  scene.scene.items = items;
+  return scene;
+}
+
 export function supportsFlatNativeProject(plan, pages) {
   return plan.language === 'rp/1' && !plan.masters?.length && (plan.adaptiveViews ?? []).every(v => v.activation === 'native')
     && !Object.keys(plan.variables ?? {}).length
@@ -60,7 +79,7 @@ export function openFlatNativeProject() {
       graphs.set(record.index, graph);
       let widgets;
       const start = Date.now();
-      writeNativeSceneGraph(graph, record.strings, JSON.parse(readFileSync(stage.mainAxvgPath ?? stage.axvgPath, 'utf8')), doc, {
+      writeNativeSceneGraph(graph, record.strings, readNativeStage(stage.mainAxvgPath ?? stage.axvgPath,stage.canvasRoot), doc, {
         stagePrefix: prefix, onSceneWritten: count => { widgets = count.widgets; },
       });
       const elapsedMs = Date.now() - start;

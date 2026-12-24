@@ -708,6 +708,7 @@ export const studioHandlers = {
       const expRes = await callServerJson(baseUrl, '/api/export-rp', 'POST', {
         outRpPath,
         outReportPath,
+        ...(!args.async && args.overwrite !== undefined ? {overwrite:args.overwrite} : {}),
         ...(args.baseRevision !== undefined ? { baseRevision: args.baseRevision } : {}),
         ...(args.async !== undefined ? { async: args.async, requestKey: args.requestKey } : {}),
       });
@@ -1043,7 +1044,7 @@ export const studioHandlers = {
           return importProjectBundle({
             bundleDir: args.bundleDir,
             targetProjectDir: targetDir,
-            overwrite: Boolean(args.overwrite),
+            overwrite: args.overwrite === true,
           });
         }
       }

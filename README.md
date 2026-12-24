@@ -222,6 +222,7 @@ zee-rp clone-library-widget /path/to/components.rplib /path/to/project.rp /path/
 - **服务端主导异步（SEP-2663 `io.modelcontextprotocol/tasks`）**：声明 Tasks 扩展的 `2026-07-28` 客户端调用 `generate_prototype` / `revise_prototype` 时，超过 `ZEE_MCP_TASK_PROMOTE_MS`（默认 `4000`ms，设 `off` 关闭自动升级）会自动升级为原生 Task 句柄，也可显式传 `async:true` 立即返回或 `async:false` 强制同步；支持 `tasks/cancel` 取消。
 - **边沿触发推送（SEP-3415 `io.modelcontextprotocol/events`）**：在 `2026-07-28` 上暴露 `job.changed`（按 `id`/`kind`/`status` 过滤）与 `operation.changed`（按 `id`/`kind`/`projectDir`/`status` 过滤），支持游标重放与 stdio `events/stream` 推送，仅对符合活跃推送订阅过滤条件的事件抑制冗余 `<hint>`；未匹配的事件仍可在后续工具调用中收到提示。`2025-11-25` 老客户端继续享有 `notifications/message`（logger: `zee-rp.events`）、`resources/subscribe`（终态自动退订）以及被动宿主 `<hint>` / `jobs({ "action": "events", "sinceCursor": "...", "waitMs": ... })`。
 - **内置 MCP Skills（SEP-2640）**：零 `tools/list` 开销内置 4 份经摘要校验的工作流指南（`zee-rp-authoring`、`zee-rp-studio`、`zee-rp-async-events`、`zee-rp-surgical-rp`），双代客户端均可经 `skills/list` 按需读取。
+- 用 `jobs({action:"events",sinceCursor:"0"})` 从保留窗口起点顺序读取。若 `hasMore=true`，把本页的 `cursor` 传给下一次调用。遇到 `gap=true` 时先核对任务状态和产物。默认保留最近 200 条事件与 100 个已结束任务，运行中和排队任务独立保留。
 - **LOD 0 状态快照**：读取 `zee-rp://state` 获取精简工作区快照（当前档位、协议代数、活跃任务、长操作与最新事件游标）。
 
 </details>

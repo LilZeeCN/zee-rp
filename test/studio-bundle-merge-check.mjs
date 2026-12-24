@@ -1,3 +1,5 @@
+import { withPublication } from '../studio/publication.mjs';
+import { verifyRpGeometry } from '../studio/export-rp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -283,7 +285,8 @@ test('P02: portable project bundle exports full closure, strips absolute paths, 
     assert.equal(existsSync(origSourceDir), false);
     assert.equal(existsSync(origProjectDir), false);
 
-    // 5. Import bundle into relocatedProjectDir
+    // 5. An empty directory can be initialized without overwrite.
+    mkdirSync(relocatedProjectDir);
     const importRes = await studioHandlers.studio_project_bundle({
       action: 'import',
       bundleDir,
@@ -294,12 +297,34 @@ test('P02: portable project bundle exports full closure, strips absolute paths, 
     assert.equal(existsSync(join(relocatedProjectDir, 'assets', 'cover-photo.png')), true);
     assert.equal(existsSync(join(relocatedProjectDir, 'fonts', 'studio-test-sans.ttf')), true);
 
+    const destination={bundleDir,targetProjectDir:relocatedProjectDir};
+    const priorVersion=join(relocatedProjectDir,'history','snapshots','rev-12345.json');
+    writeFileSync(priorVersion,'unrelated history');
+    const snapshot=()=>readdirSync(relocatedProjectDir,{recursive:true,withFileTypes:true})
+      .filter(entry=>entry.isFile()).map(entry=>[entry.name,readFileSync(join(entry.parentPath,entry.name))]);
+    const original=snapshot();
+    for (const overwrite of [undefined,false]) {
+      assert.throws(()=>importProjectBundle({...destination,overwrite}),{code:'EEXIST'});
+      assert.deepEqual(snapshot(),original);
+    }
+    assert.throws(()=>importProjectBundle({...destination,overwrite:true,targetProjectDir:bundleDir}),{code:'EEXIST'});
+    const replacement=importProjectBundle({...destination,overwrite:true});
+    assert.equal(replacement.documentId,importRes.documentId);
+    assert(!existsSync(priorVersion));
+    assert.deepEqual(readdirSync(workRoot).filter(f=>f.includes('zee-publish')||f.endsWith('.lock')),[]);
+
     // 6. Start a new Studio server on relocatedProjectDir and verify open, screenshot, edit, scenario, and .rp export
     const started2 = await startStudioServer({
       projectDir: relocatedProjectDir,
       port: 0,
     });
     studio2 = started2.studio;
+    const opened=snapshot();
+    for (const overwrite of [false,true]) {
+      const rejected=await studioHandlers.studio_project_bundle({url:studio2.url,action:'import',...destination,overwrite});
+      assert.equal(rejected.code,'EEXIST');
+      assert.deepEqual(snapshot(),opened);
+    }
 
     const ctx = await studioHandlers.studio_get_context({ url: studio2.url, verbose: true, includeDoc: true });
     assert.equal(ctx.ok, true);
@@ -633,4 +658,46 @@ test('M01: 3-way merge auto-merges independent human+AI edits into a single undo
     await closeInProcessStudioServer();
     rmSync(workRoot, { recursive: true, force: true });
   }
+});
+
+test('Studio publication restores all previous files after a later rename conflict', async t=>{
+  const root=mkdtempSync(join(tmpdir(),'studio-publish-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const paths={source:join(root,'batch.rp.source'),rp:join(root,'batch.rp'),report:join(root,'report')};
+  mkdirSync(paths.source);
+  mkdirSync(paths.report);
+  writeFileSync(join(paths.source,'data'),'original');
+  writeFileSync(paths.rp,'first');
+  const files=readdirSync(root).sort();
+  await assert.rejects(withPublication(paths,async staged=>{
+    assert.throws(()=>withPublication({rp:paths.rp},()=>{}),{code:'E_OUTPUT_LOCKED'});
+    mkdirSync(staged.source);
+    writeFileSync(join(staged.source,'data'),'replacement');
+    writeFileSync(staged.rp,'second');
+    writeFileSync(staged.report,'type mismatch');
+  }),{code:'EEXIST'});
+  assert.throws(()=>withPublication({...paths,report:join(paths.source,'nested','report')},()=>{}),{code:'EEXIST'});
+  assert.deepEqual(readdirSync(root).sort(),files);
+  assert.deepEqual(readdirSync(paths.source),['data']);
+  assert.equal(readFileSync(join(paths.source,'data'),'utf8'),'original');
+  assert.equal(readFileSync(paths.rp,'utf8'),'first');
+});
+
+test('Geometry uses scoped identity and table coordinates, rejecting empty coverage, missing cells and real displacement',()=>{
+  const table={id:'grid',scopedId:'p/grid',visible:true,pageGlobalX:12,pageGlobalY:90,w:100,h:35};
+  const cell={...table,id:'amount',scopedId:'p/amount',parentScopedId:'p/grid'};
+  const scene={pages:[{id:'p',nodes:[table,cell]}]};
+  const sourceMap=[table,cell].map((node,i)=>({id:node.scopedId,native:[{id:i,record:2,guid:'stable'+i}]}));
+  const widgets=[{id:0,name:'改名',type:'Table',guid:'stable0',x:12,y:90,w:100,h:35},
+    {id:1,name:'改名',type:'TableCell',guid:'stable1',x:0,y:0,w:100,h:35}];
+  const check=list=>verifyRpGeometry(scene,{pages:[{record:2,widgets:list}]},sourceMap);
+  assert.equal(check(widgets).passed99PercentWithin1Px,true);
+  assert.equal(check([]).within1PxRatio,null);
+  assert.equal(check([]).passed99PercentWithin1Px,false);
+  assert.equal(check(widgets.slice(0,1)).coverage,.5);
+  assert.equal(check([widgets[0],{...widgets[1],guid:'different'}]).passed99PercentWithin1Px,false);
+  const shifted=check([widgets[0],{...widgets[1],x:3}]);
+  assert(!shifted.passed99PercentWithin1Px);
+  assert.equal(shifted.outliers[0].coordinateSpace,'table');
+  assert.equal(shifted.maxErrorPx,3);
 });

@@ -1,7 +1,7 @@
 // 跨平台运行环境自检工具：3 秒排查 Node / Python / 依赖 / Chrome / RP9 空白模板 / Axure RP 宿主。
 // CLI：node bin/axure.mjs doctor [--json] [--strict]
 // 库调用：import { runDoctor } from './doctor.mjs'
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pythonCommand, spawnPythonSync } from './python.mjs';
@@ -38,7 +38,9 @@ export function runDoctor({ strict = false } = {}) {
   const isWin = process.platform === 'win32';
   const nodeVersion = process.versions.node;
   const nodeMajor = Number(nodeVersion.split('.')[0] || 0);
-  const nodeCheck = { ok: nodeMajor >= 18, version: nodeVersion, required: '>=18' };
+  const { engines } = JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+  const minimumMajor = Number(/^>=(\d+)$/.exec(engines.node)?.[1]);
+  const nodeCheck = { ok: nodeMajor >= minimumMajor, version: nodeVersion, required: engines.node };
 
   let pythonCheck = { ok: false, command: null, version: null, error: null };
   let pythonDepsCheck = {
@@ -104,7 +106,7 @@ export function runDoctor({ strict = false } = {}) {
 
   const recommendations = [];
   if (!nodeCheck.ok) {
-    recommendations.push('请升级 Node.js 至 18+（建议 Node 22 或 24）。');
+    recommendations.push(`请升级 Node.js 至 ${nodeCheck.required}。`);
   }
   if (!pythonCheck.ok) {
     recommendations.push(isWin

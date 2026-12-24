@@ -361,6 +361,7 @@ const LIB_SCRIPTS = [
   { script: "mcp-v2-extensions.mjs", summary: "MCP SDK v2.6.0 实验扩展隔离适配层（SEP-3415 Events 与 SEP-2663 服务端主导 Tasks）", evidence: "internal" },
   { script: "compiler-resident.mjs", summary: "同一精确布局编译器的进程内复用通道", evidence: "internal" },
   { script: "native-project-build.mjs", summary: "事务式原生多页生成，直接构建并写入 .rp 对象图", evidence: "internal" },
+  { "script": "prototype-job.mjs", "summary": "原型作业共用同步工具入口、输入校验与发布前检查", "evidence": "internal" },
   { "script": "prototype-worker.mjs", "summary": "异步原型生成子进程；返回结构化生成结果并保持 MCP 可响应", "evidence": "internal" },
   { "script": "image-structure.mjs", "summary": "图片重建分组、重复模式、共享样式和编辑边界的只读审阅", "evidence": "structure" },
   { "script": "proof-report.mjs", "summary": "生成原型行为证明与证据索引", "evidence": "preview" },

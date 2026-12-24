@@ -73,7 +73,7 @@ export function formatJobFinalToolResult(job) {
   return {
     isError,
     structuredContent: payload,
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
+    content: [{ type: 'text', text: JSON.stringify(payload) }, ...(job?.images ?? [])],
   };
 }
 
@@ -235,7 +235,7 @@ export function createZeeRpTasksExtension({ jobs, eventHub }) {
       try { jobs.cancel(jobId); } catch {}
     }, { once: true });
 
-    const current = jobs.get(jobId);
+    const current = jobs.get(jobId,{attachments:true});
     if (current && TERMINAL_JOB_STATUSES.has(current.status)) {
       settleJob(current);
       return task;
@@ -243,7 +243,7 @@ export function createZeeRpTasksExtension({ jobs, eventHub }) {
     if (initialPhase || current?.phase) {
       await handle.status(String(initialPhase ?? current.phase)).catch(() => {});
     }
-    const afterStatus = jobs.get(jobId);
+    const afterStatus = jobs.get(jobId,{attachments:true});
     if (!settled && afterStatus && TERMINAL_JOB_STATUSES.has(afterStatus.status)) {
       settleJob(afterStatus);
     }
@@ -306,7 +306,7 @@ export function createZeeRpTasksExtension({ jobs, eventHub }) {
   const raceJobOrPromoteToTask = async (ctx, { startJob, toolName, promoteAfterMs = 4000, formatFinalResult = formatJobFinalToolResult }) => {
     const started = startJob();
     const jobId = started.id;
-    const immediate = jobs.get(jobId);
+    const immediate = jobs.get(jobId,{attachments:true});
     if (immediate && TERMINAL_JOB_STATUSES.has(immediate.status)) {
       eventHub.acknowledgeResource(jobId);
       return { promoted: false, jobId, result: formatFinalResult(immediate) };
@@ -333,7 +333,7 @@ export function createZeeRpTasksExtension({ jobs, eventHub }) {
       const timer = setTimeout(() => finish(null), promoteAfterMs);
       timer.unref?.();
       // Guard against synchronous/fast completion between startJob and subscribe
-      const check = jobs.get(jobId);
+      const check = jobs.get(jobId,{attachments:true});
       if (check && TERMINAL_JOB_STATUSES.has(check.status)) finish(check);
     });
 

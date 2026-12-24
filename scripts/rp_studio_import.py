@@ -30,6 +30,39 @@ def rect_value(meta, key, fallback):
     return value if finite(value) else fallback
 
 
+def table_grid(meta, widgets, members):
+    # Native TableCell objects belong to the table, outside diagram order.
+    table = meta.get("table") or {}
+    rows, cols, ids = table.get("rows"), table.get("columns"), table.get("cells") or []
+    if (type(rows) is not int or type(cols) is not int or min(rows, cols) < 1
+            or rows * cols != len(ids) or len(set(ids)) != len(ids)):
+        return None
+    widths = []
+    x = y = 0
+    for index, oid in enumerate(ids):
+        cell = widgets.get(oid)
+        if oid in members or not cell or cell["type"] != "TableCell":
+            return None
+        m = cell["nativeLayout"]
+        w, h = m.get("w"), m.get("h")
+        if not all(finite(v) for v in (w, h, m.get("x"), m.get("y"))) or min(w, h) <= 0:
+            return None
+        col = index % cols
+        if not col:
+            height = h
+        if index < cols:
+            widths.append(w)
+        if any(abs(diff) > .01 for diff in (m["x"]-x, m["y"]-y, w-widths[col], h-height)):
+            return None
+        x += w
+        if col == cols-1:
+            if abs(x-rect_value(meta, "w", 0)) > .01:
+                return None
+            x = 0
+            y += height
+    return (cols, ids) if abs(y-rect_value(meta, "h", 0)) <= .01 else None
+
+
 def stable_id(prefix, guid, fallback):
     if isinstance(guid, str) and re.fullmatch(r"[a-f0-9]{32}", guid) and int(guid, 16):
         return prefix + guid
@@ -143,8 +176,8 @@ def import_native_layout(path):
                     child_map.setdefault(gid, []).append(child)
             roots = [oid for oid in members if oid not in parents or parents[oid] in interleaved]
 
-            def add(oid, layer=0):
-                w = members[oid]
+            def add(oid, layer=0, cell=False):
+                w = widgets[oid]
                 m = w["nativeLayout"]
                 nid = contextual_id(w, record)
                 scope = f"{parent_scope}/{nid}"
@@ -175,10 +208,13 @@ def import_native_layout(path):
                         n["x"] -= gx
                         n["y"] -= gy
                     node = {**base, "x":gx, "y":gy, "w":gw, "h":gh, "type":"box",
-                            "layout":"stack", "fill":"#00000000", "stroke":"#00000000", "children": children}
+                            "layout":"stack", "children": children}
                     stats["groups"] += 1
                 else:
-                    kind = KNOWN_TYPES.get(typ)
+                    grid = table_grid(m, widgets, members) if typ == "Table" else None
+                    if typ == "Table" and not grid:
+                        issue("incomplete-native-table", pid, nid, name)
+                    kind = "box" if grid else "label" if cell else KNOWN_TYPES.get(typ)
                     raw_w = rect_value(m, "w", rect_value(w, "w", 0))
                     raw_h = rect_value(m, "h", rect_value(w, "h", 0))
                     text = m.get("text", w.get("text")) or ""
@@ -189,7 +225,7 @@ def import_native_layout(path):
                         w0, h0 = (w0,thickness) if horizontal else (thickness,h0)
                     elif raw_w <= 0 or raw_h <= 0:
                         issue("missing-or-degenerate-native-size", pid, nid)
-                    if kind == "box" and text.strip():
+                    if kind == "box" and not grid and text.strip():
                         kind = "button" if name.startswith("btn-") else "label"
                     proxy = (not kind or typ == "ImageBox" and not m.get("image")
                              or "non-rectangular-native-vector" in m["limits"]
@@ -203,6 +239,10 @@ def import_native_layout(path):
                     else:
                         stats["editableWidgets"] += 1
                         node = {**base, "type":kind, "w":w0, "h":h0, **{k:m[k] for k in STYLES if k in m}}
+                        if grid:
+                            cols, ids = grid
+                            node = {**base, "type":"box", "layout":"stack", "w":w0, "h":h0,
+                                    "tableColumns":cols, "children":[add(ch, layer+1, cell=True) for ch in ids]}
                         if typ in ("HorizontalLine", "VerticalLine"):
                             node.update(fill=m.get("stroke") or m.get("color") or "#000000", strokeWidth=0, stroke="#00000000")
                         if kind in ("box", "dynamic-panel"):
@@ -211,6 +251,10 @@ def import_native_layout(path):
                             node["src"]=m["image"]
                         if kind in ("label","button","input","checkbox","radio","combobox","listbox"):
                             node.update({k:m[k] for k in TEXT_STYLE if k in m})
+                            if kind == "label" and "textPaddingX" in m:
+                                node["textPaddingX"] = m["textPaddingX"]
+                            elif m.get("textPaddingX"):
+                                issue("native-text-insets", pid, nid, name)
                             if kind in ("label","button","checkbox","radio"):
                                 node["text"] = literal(text)
                             if kind in ("label", "button"):

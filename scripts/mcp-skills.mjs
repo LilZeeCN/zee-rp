@@ -52,6 +52,9 @@ description: Interactive Studio canvas workflow, atomic commands, revision safet
 7. \`studio_export\` — export to \`.rp\`, runnable code, or project bundle (supports \`async: true\`).
 8. \`studio_operations\` — inspect or cancel durable \`op_*\` background operations.
 
+Read \`validationPassed\` and the compatibility report after export. A completed operation can still contain import losses or unverified geometry.
+Use \`overwrite:false\` to refuse existing outputs. Bundle import needs an empty target or explicit replacement of a closed Studio project.
+
 ## Extended Studio Tools (\`--profile=studio\` or \`--profile=full\`)
 Switch to \`--profile=studio\` (or set \`ZEE_MCP_PROFILE=studio\`) when you need:
 - \`studio_stage\` — stage planning metadata and reference packs.
@@ -71,6 +74,8 @@ description: Zero-polling long-running tasks and edge-triggered push notificatio
 - **Server-directed Tasks (\`io.modelcontextprotocol/tasks\`, SEP-2663)**: When a client declares the tasks extension, \`generate_prototype\` and \`revise_prototype\` (without \`includeImage\`/\`verify\`) automatically promote to a native Task if execution exceeds \`ZEE_MCP_TASK_PROMOTE_MS\` (default \`4000\`ms). Pass \`async: true\` to return a Task immediately, or \`async: false\` to force synchronous completion. Cancel anytime via \`tasks/cancel\`.
 - **Predicate Event Push (\`io.modelcontextprotocol/events\`, SEP-3415)**: Subscribe to \`job.changed\` (filters: \`id\`, \`kind\`, \`status\`) or \`operation.changed\` (filters: \`id\`, \`kind\`, \`projectDir\`, \`status\`) via \`events/stream\` (push), \`events/poll\`, or \`events/list\`. Events are edge-triggered (terminal states + first anomaly) with monotonic cursor replay. While a push stream is active, redundant \`<hint>\` blocks are suppressed.
 - **LOD 0 Workspace Snapshot**: Read \`zee-rp://state\` for a compact snapshot of active profile, protocol era, running jobs, tracked operations, and latest event cursor.
+
+When polling jobs, start with \`sinceCursor:"0"\`. Pass the returned \`cursor\` to the next request while \`hasMore\` is true. A \`gap\` signals expired history. Refresh active state and inspect affected outputs. The server retains 200 events and 100 terminal jobs by default.
 
 ## MCP 2025-11-25 (Legacy Era)
 - Receive edge-triggered \`notifications/message\` (\`logger: "zee-rp.events"\`, configurable via \`logging/setLevel\`).

@@ -154,7 +154,7 @@ try {
       'zee-rp://state',
       { description: 'LOD 0 workspace snapshot (profile, era, active jobs, tracked ops, latest event cursor).', mimeType: 'application/json' },
       async uri => jsonResource(uri.href, eventHub.getWorkspaceState({
-        jobsList: jobs.list(),
+        jobsList: jobs.activeJobs(), totalJobs: jobs.size,
         activeProfile,
         protocolEra: process.env.ZEE_MCP_PROTOCOL_ERA,
         strictProfile,
@@ -259,6 +259,9 @@ try {
         let response;
 
         const isGenOrRevise = name === 'generate_prototype' || name === 'revise_prototype';
+        const useResident = name === 'generate_prototype' && input.verifyMode === 'fast'
+          && input.spec && typeof input.spec === 'object' && !input.verify && !input.design
+          && !input.variants?.length && !input.program && !input.programs && !input.baseRp && !input.source && !input.sourcePath;
         const supportsAsyncJob = isGenOrRevise && !(name === 'generate_prototype' && (input.includeImage || input.verify));
 
         if (isGenOrRevise && input.async === true) {
@@ -282,7 +285,8 @@ try {
         } else if (supportsAsyncJob && tasksAdapter.canUseTasks(ctx) && taskPromoteMs !== null && input.async !== false) {
           validateInput(listMcpTools({ profile: 'full' }).find(t => t.name === name).inputSchema, input);
           const raced = await tasksAdapter.raceJobOrPromoteToTask(ctx, {
-            startJob: () => (name === 'revise_prototype' ? jobs.startRevision(input) : jobs.startGeneration(input)),
+            startJob: () => (name === 'revise_prototype' ? jobs.startRevision(input) : jobs.startGeneration(input,
+              useResident && JSON.stringify(input.spec).length<=65536 ? compilerContext() : undefined)),
             toolName: name,
             promoteAfterMs: taskPromoteMs,
           });
@@ -292,8 +296,6 @@ try {
         } else {
           const tool = jobTools.find(t => t.name === name);
           if (!tool) {
-            const useResident = name === 'generate_prototype' && input.verifyMode === 'fast'
-              && input.spec && typeof input.spec === 'object' && !input.verify;
             response = await callCommandTool(name, input, useResident ? compilerContext() : undefined);
             if (STUDIO_OP_TOOLS.has(name) && response && !response.isError) {
               const op = response.structuredContent;

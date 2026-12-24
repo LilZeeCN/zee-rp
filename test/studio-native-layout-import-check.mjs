@@ -101,6 +101,19 @@ test('bare .rp opens with ordered native geometry/images and truthful limits; or
     assert.deepEqual([shot.width,shot.height],[800,640]);
     assert.equal(replay.executionLayer,'studio-semantic+real-browser-pointer');
   }
+  const args={url:initial.url,format:'rp',baseRevision:initial.appliedRevision};
+  const limited=await call('studio_export',{...args,outRpPath:join(dir,'partial.rp')});
+  assert.equal(limited.threeZerosPassed,true);
+  assert.equal(limited.validationPassed,false);
+  assert.equal(limited.report.summary.importComplete,false);
+  let op=await call('studio_export',{...args,async:true,requestKey:'partial-native'});
+  for(let i=0;i<300 && ['running','queued'].includes(op.status);i++){
+    await new Promise(resolve=>setTimeout(resolve,100));
+    op=await call('studio_operations',{action:'get',id:op.id,url:initial.url});
+  }
+  assert.equal(op.status,'succeeded',JSON.stringify(op.diagnostic));
+  assert.equal(op.resultSummary.validationPassed,false);
+  assert.equal(op.resultSummary.importLossCount,report.issueCount);
   const blocked=await call('studio_export',{url:initial.url,format:'rp',outRpPath:rp},true);
   assert.equal(blocked.code,'E_EXPORT_IMPORT_ORIGINAL');
   assert.deepEqual(readFileSync(rp),original);

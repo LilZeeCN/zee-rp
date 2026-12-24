@@ -52,7 +52,7 @@ try {
   const negatives = [
     ['font zero', s => s.pages[0].root.children[0].fontSize = 0, 'E_SIZE'],
     ['font too large', s => s.pages[0].root.children[0].fontSize = 100000, 'E_SIZE'],
-    ['negative letterSpacing', s => s.pages[0].root.children[0].letterSpacing = -4, 'E_SIZE'],
+    ['invalid letterSpacing', s => s.pages[0].root.children[0].letterSpacing = 'tight', 'E_TYPE'],
     ['nonstack unknown after', s => { s.pages[0].root.layout = 'column'; s.pages[0].root.children[0].after = 'ghost'; }, 'E_REFERENCE'],
     ['phone-shell unknown after', s => { s.pages[0].root = { type: 'phone-shell', id: 'shell', children: [{ type: 'label', id: 't', text: 'A', after: 'ghost' }] }; }, 'E_REFERENCE'],
     ['bad after', s => s.pages[0].root.children[0].after = 'ghost', 'E_REFERENCE'],

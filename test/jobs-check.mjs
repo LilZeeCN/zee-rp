@@ -1,3 +1,4 @@
+import { createResidentCompiler } from '../scripts/compiler-resident.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -214,4 +215,43 @@ try {
   if (previousRoot === undefined) delete process.env.AXURE_WRITE_ROOT; else process.env.AXURE_WRITE_ROOT = previousRoot;
   rmSync(work, { recursive: true, force: true });
 }
+});
+
+test('Resident jobs gate publication on cancellation and input integrity and bound terminal history',async t=>{
+  const cwd=mkdtempSync(join(tmpdir(),'resident-job-'));
+  const resident=createResidentCompiler(), jobs=new JobManager({historyLimit:2});
+  t.after(async()=>{await jobs.close();resident.close();rmSync(cwd,{recursive:true,force:true});});
+  const spec={language:'rp/1',target:9,pages:[{id:'home',name:'Home',canvas:{w:320,h:220},
+    root:{id:'root',type:'box',layout:'stack',children:[{id:'name',type:'label',w:100,h:40,text:'Quantity'}]}}]};
+  const start=(id,compiler=resident)=>jobs.startGeneration({spec,cwd,output:join(cwd,id+'.rp'),
+    includeImage:false,verifyMode:'fast',noCache:true},{compiler});
+  const wait=job=>new Promise(resolve=>{
+    const unsubscribe=jobs.subscribe(event=>{
+      if (event.type==='terminal' && event.job.id===job.id) { unsubscribe();resolve(event.job); }
+    });
+  });
+  let release,entered;
+  const ready=new Promise(resolve=>{entered=resolve;});
+  const barrier=new Promise(resolve=>{release=resolve;});
+  const cancel=start('cancel',{async compile(...args){entered();await barrier;return resident.compile(...args);}});
+  const cancelled=wait(cancel);
+  await ready;
+  const source=join(cwd,'input.json');
+  writeFileSync(source,JSON.stringify(spec));
+  const stale=jobs.startGeneration({source,cwd,output:join(cwd,'stale.rp'),verifyMode:'fast'},{compiler:resident});
+  const failed=wait(stale);
+  writeFileSync(source,JSON.stringify(spec,null,2));
+  const final=start('last'), finished=wait(final);
+  assert.equal(jobs.activeJobs().length,3);
+  assert(jobs.cancel(cancel.id).cancelled);
+  release();
+  assert.equal((await cancelled).status,'cancelled');
+  assert(!existsSync(cancel.output));
+  assert.equal((await failed).result.diagnostics[0].code,'E_STALE_JOB_INPUT');
+  assert(!existsSync(stale.output));
+  assert.equal((await finished).status,'completed');
+  assert(existsSync(final.output));
+  assert.equal(jobs.size,2);
+  assert.deepEqual(jobs.activeJobs(),[]);
+  assert.deepEqual(jobs.list().map(j=>j.id),[stale.id,final.id]);
 });

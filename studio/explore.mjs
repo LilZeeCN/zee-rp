@@ -379,7 +379,7 @@ function buildAdvice(best, baseline, ranked = [], requested = 0) {
   if (!ranked.length) {
     return '没有生成任何变体：页面缺少可变换的结构（没有并排定宽子项，也没有可调间距）。';
   }
-  if (param.length) parts.push(`还能靠参数调的：${param.map(labelOf).join('、')}`);
+  if (param.length) parts.push(`仍可通过参数级调整改善${param.map(labelOf).join('、')}`);
   if (structural.length) parts.push(`必须改版式或补素材的：${structural.map(labelOf).join('、')}`);
   return parts.join('；') + '。';
 }

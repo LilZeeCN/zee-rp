@@ -92,7 +92,9 @@ try {
     const reply = await call('revise_prototype', { ...args, ...extra });
     const res = extra.async ? (await waitJob(reply.id)).result : reply;
     assert.equal(res.status, 'completed', modeLabel);
-    assert(existsSync(res.output) && existsSync(`${res.output}.assets/revision-report.json`), modeLabel);
+    assert.equal(res.report, join(res.output.replace(/\.rp$/i, '.assets'), 'revision-report.json'), modeLabel);
+    assert(existsSync(res.output) && existsSync(res.report), modeLabel);
+    assert.equal(JSON.parse(readFileSync(res.report, 'utf8')).output, res.output, modeLabel);
     assert.equal((await call('rp_inspect', { view: 'verify', path: res.output })).syncStatus.state, 'in_sync', modeLabel);
   }
   record('revise_prototype all four modes (sync/async x auto/explicit) publish .rp and .assets cleanly');
@@ -118,7 +120,7 @@ try {
     await call('rp_patch', { target, color: '#123456' });
     record(`target ${typeof target}: rp_inspect(widget) + rp_patch(text/rename/geometry/style)`);
   }
-  const nested = (await call('rp_inspect', { view: 'locate', query: 'txt-rt-' })).candidates.find(c => c.container.length && c.type !== 'Layer');
+  const nested = (await call('rp_inspect', { view: 'locate', query: 'p/rep/item/rt' })).candidates.find(c => c.container.length && c.type !== 'Layer');
   assert(nested);
   for (const encode of [v => v, JSON.stringify]) {
     const target = encode({ record: nested.record, id: nested.id, container: nested.container });
@@ -166,6 +168,8 @@ try {
   assert(!JSON.stringify(master.audit).includes('WARN_UNKNOWN_PROP'));
   const records = readRecords(readFileSync(master.output));
   assert.equal(records.filter(r => r.className === 'Axure:Master').length, 1);
+  const { sourceMap } = JSON.parse(readFileSync(master.baseline, 'utf8'));
+  const bodyLabels = ['list/sum', 'detail/det_t'].map(id => sourceMap.find(s => s.id === id).native[0]);
   let adaptive = false;
   for (const rec of records.filter(r => r.className === 'Axure:Page')) {
     const g = parsePayload(rec), objects = [...g.objects.values()];
@@ -175,17 +179,18 @@ try {
     const reference = objects.find(o => o.className === 'Axure:DiagramObject:ReferenceDiagramObject');
     assert(reference);
     const name = o => field(field(o.body ?? {}, 'name-block') ?? {}, 'text')?.text ?? '';
-    assert(order.findIndex(o => name(o).endsWith('-img-device-screen-base')) < order.indexOf(reference));
-    assert(order.indexOf(reference) < order.findIndex(o => /txt-(sum|det_t)-/.test(name(o))));
+    const screen = order.findIndex(o => name(o).endsWith('-img-device-screen-base'));
+    const body = bodyLabels.find(label => label.record === rec.index);
+    assert(body && screen >= 0);
+    assert(screen < order.indexOf(reference));
+    assert(order.indexOf(reference) < order.findIndex(o => o.id === body.id));
     assert(objects.some(o => o.className === 'Axure:DiagramObject:Layer'
       && field(o.body, 'DiagramObjects')?.items.some(i => i.value === reference.id)), 'master must share the page scene group');
     const props = field(g.objects.get(field(reference.body, 'MyStyle').value).body, 'PropList').items;
     const loc = props.find(p => field(p, 'DOAName').value === 3221225573);
     assert.equal(field(field(loc, 'Value'), 'X').value, 20);
     assert.equal(field(field(loc, 'Value'), 'Y').value, 20);
-    for (const o of objects.filter(o => name(o).startsWith('txt-det_t-'))) {
-      adaptive = field(o.body, 'AdaptiveStyles').items.length > 0;
-    }
+    if (body === bodyLabels[1]) adaptive = field(g.objects.get(body.id).body, 'AdaptiveStyles').items.length > 0;
   }
   assert(adaptive);
   const masterEvents = await call('rp_inspect', { view: 'interactions', path: master.output, widget: 'home' });

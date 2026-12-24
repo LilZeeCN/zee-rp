@@ -469,12 +469,15 @@ export function callCommandTool(name, input, context) {
     if (name === 'generate_from_image' || name === 'sync_prototype') return toolResult({ status: 'failed', stage: 'validation', message: error.message,
       diagnostics: [{ code: name === 'generate_from_image' ? 'E_IMAGE_ARGUMENT' : 'E_SYNC_ARGUMENT', pointer: '/arguments', message: error.message }],
     }, true);
+    const requested = name === 'rp_command' && typeof input?.command === 'string'
+      ? resolveRegistryCommand(input.command) : null;
     const nextAction = legacyHint
       || (command ? `改用 rp_command({ action: "describe", command: "${command.command}" }) 查看参数契约后通过 rp_command 执行。` : '检查参数或读取最新原型状态；保留原文件后重试。');
     const diagnostic = localizeDiagnostic({ code: error.code ?? 'E_TOOL_INPUT', message: error.message });
     return toolResult({ status: 'error', ...diagnostic,
       diagnostics: [{ ...diagnostic, pointer: '/arguments', nextAction }],
       ...(!sessionToolIndex.has(name) ? { availableTools: listExposedMcpTools().map(t => t.name) } : {}),
+      ...(requested ? { usage: requested.usage } : {}),
       ...(error.availableCommands ? { availableCommands: error.availableCommands } : {}),
       ...(error.candidates ? { candidates: error.candidates } : {}),
     }, true);
@@ -3884,7 +3887,12 @@ const sessionHandlers = {
       : (params ?? {});
     validateInput(schema, commandInput, 'params');
     if (cmd.command === 'add-interaction' && !Object.hasOwn(commandInput, 'args')) {
-      return runInteractionCommand(commandInput, cwd ?? projectDir, effAction === 'preflight');
+      return runInteractionCommand(commandInput, cwd ?? projectDir, effAction === 'preflight').then(result => {
+        if (result.status !== 'failed') return result;
+        const source = commandInput.source === undefined ? result.chainTail
+          : resolve(resolveWorkDir(cwd ?? projectDir), commandInput.source);
+        return { usage: cmd.usage, candidates: errorCandidates(cmd, commandInput, [], source, result.message), ...result };
+      });
     }
     if (effAction === 'preflight') throw new Error('预检请使用 add-interaction 的结构化 params.interactions 或 params.items。');
     return runCommandPayload(cmd, commandInput, { cwd: cwd ?? projectDir });
@@ -4051,11 +4059,11 @@ export const sessionTools = [
       virtualClock: { type: 'boolean' },
       includeStoryboard: { type: 'boolean' },
     }, required: ['output'], additionalProperties: false },
-    handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler } = {}) => {
+    handler: ({ includeImage, verify, verifyEngine, verifySteps, verifyViewport, virtualClock, includeStoryboard, ...input }, { compiler, beforePublish } = {}) => {
       if(input.design!==undefined&&!isTaskDecisionDesign(input.design))return (async()=>{
         const { generateCreativeDesign }=await import('../studio/mcp-adapter.mjs');
         const preview=includeImage ?? (!verify && input.verifyMode!=='fast');
-        return generateCreativeDesign({...input,verify}, {
+        return generateCreativeDesign({...input,verify}, {beforePublish,
           ...(preview||verify ? {preview:({rp,firstPage})=>verifyOfficialPreview({
             rp,cwd:input.cwd,projectDir:input.projectDir,engine:verifyEngine??'studio-html',
             page:firstPage.id,steps:verify?verifySteps??[]:[],
@@ -4096,9 +4104,9 @@ export const sessionTools = [
         const args = { ...input, verifySteps };
         if (compiler && input.verifyMode === 'fast' && input.spec && typeof input.spec === 'object'
           && !input.variants?.length && !input.program && !input.programs && !input.baseRp) {
-          return generatePrototypeWithCompiler(args, compiler).then(finish);
+          return generatePrototypeWithCompiler(args, compiler, {beforePublish}).then(finish);
         }
-        return finish(generatePrototype(args));
+        return finish(generatePrototype(args,{beforePublish}));
       }
       return (async () => {
         let stageDir = null;
@@ -4130,7 +4138,7 @@ export const sessionTools = [
             genInput = { ...input, source: stagedRp1, sourcePath: undefined };
           }
 
-          const result = generatePrototype({ ...genInput, verifySteps });
+          const result = generatePrototype({ ...genInput, verifySteps },{beforePublish});
           if (result.status !== 'completed') return result;
 
           if (htmlMode) {

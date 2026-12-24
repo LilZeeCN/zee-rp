@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, renameSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -88,7 +88,8 @@ test('MCP exports a native HTML table and Studio edits a single cell without ung
     const widgets=readRp(readFileSync(path),{full:true,includeLayout:true}).pages[0].widgets;
     const tables=widgets.filter(w=>w.type==='Table'),cells=widgets.filter(w=>w.type==='TableCell');
     assert.equal(tables.length,1);
-    assert(widgets.filter(w=>w.type==='Layer').length<=2);
+    assert(widgets.filter(w=>w.type==='Layer').length<=2,'No new wrappers on repeated standalone imports');
+    assert.equal(widgets.length,15,'Unpainted groups must not add transparent background shapes');
     const {rows,columns,cells:refs}=tables[0].raw;
     assert.deepEqual([rows,columns],[3,3]);
     assert.deepEqual(refs.map(c=>c.ref),cells.map(c=>c.className+'#'+c.id));
@@ -96,18 +97,105 @@ test('MCP exports a native HTML table and Studio edits a single cell without ung
     assert.equal(cells[0].nativeLayout.fill,'#DCEAFE');
     assert.equal(cells[3].nativeLayout.fill,'#F1F5F9');
     assert.equal(cells[5].nativeLayout.textAlign,'right');
+    assert.equal(cells[5].nativeLayout.textPaddingX,12);
+    return cells[5].guid;
   }
-  verify(output,'555.00');
+  const amountGuid=verify(output,'555.00');
+  const alternate=join(dir,'alternate.rp');
+  const other=await call('generate_prototype',{output:alternate,design:{html:html.replace('采购订单','另一份原稿'),viewport:desktop}});
+  const alternateDoc=await call('generate_prototype',{output:alternate,includeImage:false,design:{draft:other.draft,mapping:{}}});
+  const bundleDir=join(dir,'bundle');
   const projectDir=join(dir,'edit'),{url}=await call('studio_open_project',{projectDir,sourcePath:built.source,port:0});
   try{
     const ctx=await call('studio_inspect',{url,view:'context'});
     const edit=await call('studio_command',{url,pageId:'page_1',baseRevision:ctx.appliedRevision,
       idempotencyKey:'single-cell',commands:[{type:'setText',nodeId:'amount',text:'628.50'}]});
     const edited=join(dir,'edited.rp');
-    await call('studio_export',{url,baseRevision:edit.appliedRevision,format:'rp',outRpPath:edited});
+    const result=await call('studio_export',{url,baseRevision:edit.appliedRevision,format:'rp',outRpPath:edited});
+    assert(result.validationPassed,JSON.stringify(result.report.geometryAlignment));
+    assert.equal(result.report.geometryAlignment.totalCompared,11);
+    await call('studio_export',{url,format:'bundle',action:'export',bundleDir});
     verify(edited,'628.50');
+    const artifacts=[alternate,alternate+'.baseline.json',alternate+'.source/source.json',alternateDoc.source,
+      alternate+'.source/frozen-design.json',alternate+'.source/native-mapping.json'];
+    const before=artifacts.map(digest);
+    const dest={url,baseRevision:edit.appliedRevision,format:'rp',outRpPath:alternate};
+    for (const overwrite of [undefined,false]) {
+      const conflict=await call('studio_export',{...dest,overwrite},{fail:true});
+      assert.equal(conflict.code,'EEXIST');
+      assert.deepEqual(artifacts.map(digest),before);
+    }
+    const replaced=await call('studio_export',{...dest,overwrite:true});
+    assert(replaced.validationPassed);
+    verify(alternate,'628.50');
+    assert(!JSON.stringify(replaced).includes('.zee-publish-'));
+    assert.equal(JSON.parse(readFileSync(alternate+'.baseline.json')).rpSha256,digest(alternate));
     verify(output,'555.00');
   }finally{await call('studio_open_project',{action:'close',url,projectDir});}
+  renameSync(projectDir,projectDir+'-offline');
+  renameSync(output+'.source',output+'.source-offline');
+  const restore=join(dir,'relocated');
+  const pack={format:'bundle',bundleDir};
+  const valid=await call('studio_export',{...pack,action:'verify'});
+  assert(valid.ok);
+  await call('studio_export',{...pack,action:'import',targetProjectDir:restore,overwrite:false});
+  for (const file of ['native-mapping.json','frozen-design.json','authored-html/page_1.html.txt']) {
+    const path=join(bundleDir,file);
+    renameSync(path,path+'.offline');
+    const invalid=await call('studio_export',{...pack,action:'verify'},{fail:true});
+    assert(invalid.fileMismatches.some(m=>m.path===file));
+    renameSync(path+'.offline',path);
+  }
+  const manifestPath=join(bundleDir,'bundle-manifest.json');
+  const manifest=JSON.parse(readFileSync(manifestPath));
+  manifest.files=manifest.files.filter(f=>f.path!=='native-mapping.json');
+  writeFileSync(manifestPath,JSON.stringify(manifest));
+  const unlisted=await call('studio_export',{...pack,action:'verify'},{fail:true});
+  assert(unlisted.fileMismatches.some(m=>m.reason==='unlisted'));
+  const restored=await call('studio_open_project',{projectDir:restore,port:0});
+  try {
+    const args={url:restored.url,baseRevision:restored.appliedRevision,format:'rp'};
+    const moved=await call('studio_export',{...args,outRpPath:join(dir,'relocated.rp')});
+    verify(moved.outRpPath,'628.50');
+    let op=await call('studio_export',{...args,async:true,requestKey:'move-frozen-table'});
+    for(let i=0;i<300 && ['running','queued'].includes(op.status);i++){
+      await new Promise(resolve=>setTimeout(resolve,100));
+      op=await call('studio_operations',{action:'get',url:args.url,id:op.id});
+    }
+    assert.equal(op.status,'succeeded',JSON.stringify(op.diagnostic));
+    assert.equal(op.resultSummary.validationPassed,true);
+    assert.equal(op.resultSummary.geometryCompared,11);
+    verify(op.resultSummary.output,'628.50');
+  } finally {await call('studio_open_project',{action:'close',url:restored.url,projectDir:restore});}
+
+  const bare=join(dir,'no-companions.rp'), edited=join(dir,'edited-bare.rp');
+  copyFileSync(output,bare);
+  const before=digest(bare);
+  const open=async (path,name,fn)=>{
+    const projectDir=join(dir,name);
+    const {url,appliedRevision,importCompatibility}=await call('studio_open_project',{projectDir,sourcePath:path,port:0});
+    try {
+      assert.equal(importCompatibility.nativeLayout.issueCount,0,JSON.stringify(importCompatibility.nativeLayout.issues));
+      const doc=JSON.parse(readFileSync(join(projectDir,'document.json')));
+      await fn({url,baseRevision:appliedRevision},doc.pages[0]);
+    } finally {await call('studio_open_project',{action:'close',url,projectDir});}
+  };
+  await open(bare,'bare-studio',async (args,page)=>{
+    const edit=await call('studio_command',{...args,pageId:page.id,idempotencyKey:'single-bare-cell',
+      commands:[{type:'setText',nodeId:'rp_'+amountGuid,text:'628.50'}]});
+    const exported=await call('studio_export',{...args,baseRevision:edit.appliedRevision,format:'rp',outRpPath:edited});
+    assert(exported.validationPassed,JSON.stringify(exported.report.geometryAlignment));
+    assert.equal(exported.report.geometryAlignment.coverage,1);
+    verify(edited,'628.50');
+  });
+  const reopened=join(dir,'reopened.rp');
+  copyFileSync(edited,reopened);
+  await open(reopened,'reopened-studio',async (args,page)=>{
+    assert.match(JSON.stringify(page),/628\.50/);
+    const again=await call('studio_export',{...args,format:'rp',outRpPath:join(dir,'again.rp')});
+    verify(again.outRpPath,'628.50');
+  });
+  assert.equal(digest(bare),before);
 });
 
 test('HTML table defaults keep blank cells and distinguish action targets from unrelated copy', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{

@@ -1224,6 +1224,7 @@ export class StudioServer {
         const expRes = await this.exportRp({
           outRpPath: body.outRpPath,
           outReportPath: body.outReportPath,
+          overwrite: body.overwrite,
         });
         sendJson(res, 200, expRes);
         return;
@@ -1601,7 +1602,7 @@ export class StudioServer {
     return record;
   }
 
-  async exportRp({ outRpPath = null, outReportPath = null } = {}) {
+  async exportRp({ outRpPath = null, outReportPath = null, overwrite } = {}) {
     const resolvedOutRp =
       outRpPath ||
       join(this.projectDir, 'exports', `${this.store.doc.documentId}-rev-${this.store.appliedRevision}.rp`);
@@ -1612,6 +1613,7 @@ export class StudioServer {
       projectDir: this.projectDir,
       outRpPath: resolvedOutRp,
       outReportPath: resolvedOutReport,
+      overwrite,
     });
   }
 
@@ -1700,6 +1702,7 @@ export class StudioServer {
       return importProjectBundle({
         bundleDir: options.bundleDir,
         targetProjectDir: options.targetProjectDir || this.projectDir,
+        overwrite: options.overwrite === true,
         allowNewerSchema: options.allowNewerSchema !== false,
       });
     }

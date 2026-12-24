@@ -75,7 +75,7 @@ function pathParts(input) {
 // 每个已消解前缀先与受保护成品折叠比对，命中即刻抛错——因此对受保护成品本体不会发起任何
 // lstat/stat（消解永远在触碰它之前停下），readlink 也只读链接文件自身。
 // 组件不存在的尾段按词法路径收尾（输出文件通常尚未创建）；链接跳数超限视为环，报错停机（fail-closed）。
-function physResolve(input, guard = true) {
+export function physResolve(input, guard = true) {
   const start = pathParts(input);
   // Resolve only the anchor, including Windows drive-relative and current-drive paths.
   let { root, parts: anchorParts } = pathParts(resolve(start.root || '.'));

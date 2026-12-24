@@ -1,3 +1,4 @@
+import { conflict, overlappingOutputs, withPublication } from './publication.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { copyDesignProvenance } from '../scripts/html-native-design.mjs';
 import { spawn } from 'node:child_process';
@@ -376,6 +377,84 @@ export function findRpWidgetByNodeId(widgets, nodeId) {
   return primary || bg || null;
 }
 
+// RP/1 scopes use "item" for the editable repeater row.
+const nativeScope = node => node.repeaterTemplateOwner
+  ? node.scopedId.replace(node.repeaterTemplateOwner+'/template/',node.repeaterTemplateOwner+'/item/') : node.scopedId;
+
+export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set()) {
+  let totalCompared = 0;
+  let within1PxCount = 0;
+  let maxErrorPx = 0;
+  const nodeAlignmentDetails = [];
+
+  const missing = [], scopes = new Map(sourceMap.map(s=>[s.id,s.native || []]));
+  const widgets = new Map();
+  for (const page of rpSummary.pages)
+    for (const widget of page.widgets) widgets.set(page.record+':'+widget.id,widget);
+  for (const widget of rpSummary.containedWidgets || []) widgets.set(widget.record+':'+widget.id,widget);
+  let visible = 0, containers = 0;
+  for (const pgScene of scene.pages) {
+    const nodes = new Map(pgScene.nodes.map(node=>[node.scopedId,node]));
+    for (const resNode of pgScene.nodes) {
+      if (!resNode.visible || resNode.type === 'phone-shell' || resNode.id === `${pgScene.id}_screen`) continue;
+      visible++;
+      if (canvasRoots.has(resNode.scopedId)) { containers++; continue; }
+      const refs = scopes.get(nativeScope(resNode)) || [];
+      const candidates = refs.flatMap(ref=>{
+        const w = widgets.get(ref.record+':'+ref.id);
+        return w && (!ref.guid || w.guid===ref.guid) ? [w] : [];
+      });
+      // A Layer has no native rectangle. Its painted children are checked independently.
+      if (candidates.length && candidates.every(w=>w.type==='Layer')) {
+        containers++;
+        continue;
+      }
+      const measured = candidates.filter(w=>[w.x,w.y,w.w,w.h].every(Number.isFinite));
+      const rpWidget = measured.find(w=>w.name?.startsWith('bg-')) ?? measured[0];
+      if (!rpWidget) {
+        missing.push({pageId:pgScene.id,nodeId:resNode.id,scopedId:resNode.scopedId});
+        continue;
+      }
+      const cell = rpWidget.type==='TableCell';
+      const templateOwner = nodes.get(cell ? resNode.parentScopedId : resNode.repeaterTemplateOwner);
+      const rect = resNode.booleanRect;
+      const expectedX = resNode.pageGlobalX - (templateOwner?.pageGlobalX || 0) + (rect?.x || 0);
+      const expectedY = resNode.pageGlobalY - (templateOwner?.pageGlobalY || 0) + (rect?.y || 0);
+      const expectedW = rect?.w ?? resNode.w, expectedH = rect?.h ?? resNode.h;
+      const dx = Math.abs(rpWidget.x - expectedX);
+      const dy = Math.abs(rpWidget.y - expectedY);
+      const dw = Math.abs(rpWidget.w - expectedW);
+      const dh = Math.abs(rpWidget.h - expectedH);
+      const err = Math.max(dx, dy, dw, dh);
+      totalCompared++;
+      if (err <= 1) within1PxCount++;
+      if (err > maxErrorPx) maxErrorPx = err;
+      if (err > 1) {
+        nodeAlignmentDetails.push({
+          pageId: pgScene.id,
+          nodeId: resNode.id,
+          resolved: { x: expectedX, y: expectedY, w: expectedW, h: expectedH },
+          ...(templateOwner?{coordinateSpace:cell?'table':'repeater-template',ownerId:templateOwner.scopedId}:{}),
+          exported: { x: rpWidget.x, y: rpWidget.y, w: rpWidget.w, h: rpWidget.h },
+          errorPx: err,
+        });
+      }
+    }
+  }
+
+  const eligible = totalCompared + missing.length;
+  const within1PxRatio = totalCompared ? within1PxCount/totalCompared : null;
+  return {
+    visible, containers, eligible, totalCompared, missing,
+    status: !totalCompared ? 'unverified' : missing.length ? 'partial' : 'compared',
+    coverage:eligible ? totalCompared/eligible : null,
+    within1PxCount, within1PxRatio:within1PxRatio===null ? null : Number(within1PxRatio.toFixed(4)),
+    maxErrorPx:totalCompared ? maxErrorPx : null,
+    passed99PercentWithin1Px:totalCompared>0 && !missing.length && within1PxRatio>=0.99 && maxErrorPx<=2,
+    outliers:nodeAlignmentDetails,
+  };
+}
+
 function patchAndVerifyRpTypography(absOutRp, scene, sourceMap, rpInitial) {
   let buf = readFileSync(absOutRp);
   const targetsByRecord = new Map();
@@ -397,7 +476,7 @@ function patchAndVerifyRpTypography(absOutRp, scene, sourceMap, rpInitial) {
     for (const state of node.states || []) {
       if (state.root) collectAlignment(state.root, `${scopedId}/${state.id}`);
     }
-    if (node.template) collectAlignment(node.template, `${scopedId}/template`);
+    if (node.template) collectAlignment(node.template, `${scopedId}/item`);
   };
 
   for (const pgScene of scene.pages) {
@@ -409,12 +488,12 @@ function patchAndVerifyRpTypography(absOutRp, scene, sourceMap, rpInitial) {
 
     for (const resNode of pgScene.nodes) {
       if (!resNode.visible || !['label', 'paragraph', 'button', 'badge'].includes(resNode.type)) continue;
-      const esc = String(resNode.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const primaryRe = new RegExp(`^(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
-      const bgRe = new RegExp(`^bg-(?:[a-z]+-)+${esc}-[0-9a-f]{8,16}$`);
-      const textWidget =
-        (rpPage.widgets || []).find(w => !bgRe.test(w.name) && (w.name === resNode.id || primaryRe.test(w.name) || w.name?.endsWith(`-${resNode.id}`))) ||
-        null;
+      const refs = symbolById.get(nativeScope(resNode))?.native;
+      const textWidget = refs?.length
+        ? refs.filter(ref=>ref.record===rpPage.record).map(ref=>
+            rpPage.widgets.find(w=>w.id===ref.id && (!ref.guid || !w.guid || w.guid===ref.guid)))
+            .find(w=>w && w.type!=='Layer' && !w.name?.startsWith('bg-'))
+        : findRpWidgetByNodeId(rpPage.widgets,resNode.id);
       if (!textWidget) continue;
       addTarget(rpPage.record, textWidget.id, { pgScene, resNode });
     }
@@ -1652,29 +1731,57 @@ sys.stdout.write(spec_to_dsl(spec))
 export const unsupportedNativeDesignEntries=entries=>entries.filter(e=>e.classification==='unsupported' &&
   /^(?:repeater\.|event\b|interaction|on\b|native\b|input\.multiline)/.test(e.feature??''));
 
-export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPath, outReportPath = null } = {}) {
+export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPath, outReportPath = null, overwrite } = {}) {
   if (!outRpPath) {
     throw Object.assign(new Error('outRpPath is required'), { code: 'E_EXPORT_PATH_REQUIRED' });
   }
   const absOutRp = resolve(outRpPath);
   assertNotProtected(absOutRp);
+  const dest = {
+    source:absOutRp+'.source',
+    baseline:absOutRp+'.baseline.json',
+    effects:absOutRp+'.effects',
+    report:outReportPath ? resolve(outReportPath) : join(dirname(absOutRp),basename(absOutRp,'.rp')+'.compatibility-report.json'),
+    rp:absOutRp,
+  };
   const importOrigin = doc.sourceMeta?.nativeImport && doc.sourceMeta.originalSourcePath;
   if (importOrigin) {
     const originalStat = statSync(importOrigin, { throwIfNoEntry:false });
-    for (const output of [absOutRp, ...(outReportPath ? [resolve(outReportPath)] : [])]) {
+    for (const output of Object.values(dest)) {
       const target = statSync(output, { throwIfNoEntry:false });
-      if (output === resolve(importOrigin) || originalStat && target
+      if (overlappingOutputs(output,importOrigin) || originalStat && target
           && originalStat.dev === target.dev && originalStat.ino === target.ino)
         throw Object.assign(new Error('原始 .rp 不可被重建覆盖。请另存新的 .rp，原始文件保留完整原生功能。'),
           { code:'E_EXPORT_IMPORT_ORIGINAL' });
     }
   }
-  mkdirSync(dirname(absOutRp), { recursive: true });
+  const draft = doc.sourceMeta?.designLineage?.draftSha256;
+  if (projectDir && [dest.source,dest.effects].some(dir=>overlappingOutputs(dir,join(projectDir,'document.json'))))
+    throw conflict(projectDir,'导出目录与 Studio 工程重叠');
+  return withPublication(dest, staged => buildStudioExport(doc,projectDir,staged,dest), () => {
+    if (overwrite === false) {
+      const existing = Object.values(dest).find(path => existsSync(path));
+      if (existing) throw conflict(existing);
+    }
+    if (draft && overwrite !== true && existsSync(dest.rp) && !existsSync(dest.source))
+      throw conflict(dest.rp,'无法确认旧文件的设计来源，请另存或明确允许覆盖');
+    if (existsSync(dest.source)) {
+      const previous = join(dest.source,'frozen-design.json');
+      if (!existsSync(join(dest.source,'source.json'))) throw conflict(dest.source,'目标不是原型源码目录');
+      if (overwrite !== true && (draft || existsSync(previous))) {
+        if (!draft || !existsSync(previous) || JSON.parse(readFileSync(previous,'utf8')).draftSha256 !== draft)
+          throw conflict(dest.source,'冻结原稿不同，请另存或明确允许覆盖');
+      }
+    }
+  }, {optional:['effects']});
+}
 
+async function buildStudioExport(doc,projectDir,staged,dest) {
+  const absOutRp = staged.rp;
   // Lock snapshot of document at current revision
   const { snapshotDoc, scene, exportPages, inlineDatasets } = prepareStudioExportPages(doc, { projectDir });
   const lineage=snapshotDoc.sourceMeta?.designLineage;
-  if(lineage?.draftSha256&&projectDir){
+  if(lineage?.draftSha256){
     assertDesignRequirements(lineage,snapshotDoc.pages);
     copyDesignProvenance(projectDir,null,lineage.draftSha256);
   }
@@ -1740,9 +1847,6 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
       );
     }
 
-    rmSync(absOutRp, { force: true });
-    rmSync(`${absOutRp}.baseline.json`, { force: true });
-
     const sourceDir = `${absOutRp}.source`;
     const sourcePath = join(sourceDir, 'source.json');
     const studioSourcePath=join(sourceDir,'studio-document.json');
@@ -1759,11 +1863,25 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     };
     copyDirectory(workAssetsDir, join(sourceDir, 'assets'));
     copyFileSync(specPath, sourcePath);
-    if(lineage?.draftSha256&&projectDir)copyDesignProvenance(projectDir,sourceDir,lineage.draftSha256);
+    if(lineage?.draftSha256)copyDesignProvenance(projectDir,sourceDir,lineage.draftSha256);
     const studioSourceBytes=JSON.stringify(snapshotDoc,null,2)+'\n';
     writeFileSync(studioSourcePath,studioSourceBytes);
+    const compiledPlan = JSON.parse(readFileSync(planPath,'utf8'));
+    const canvasRoots = new Set();
+    if (snapshotDoc.sourceMeta?.nativeImport) {
+      for (const [index,page] of exportSpec.pages.entries()) {
+        const {children,...root} = page.root;
+        const stage = compiledPlan.pages?.[index];
+        if (!stage || root.id!=='native_root' || root.type!=='box' || !children?.length ||
+            root.fill!=='#FFFFFF' || Object.keys(root).some(k=>!['id','type','x','y','w','h','layout','padding','gap','fill'].includes(k))) continue;
+        const symbol = compiledPlan.sourceMap.find(s=>s.id===page.id+'/'+root.id);
+        if (!symbol || JSON.stringify(stage.interactions ?? []).includes(symbol.name)) continue;
+        stage.canvasRoot = symbol.nativeName ?? symbol.name;
+        canvasRoots.add(symbol.id);
+      }
+    }
     let nativeIdentity;
-    const buildRes = buildInteractiveRp(planPath, absOutRp, { sourcePath,
+    const buildRes = buildInteractiveRp(planPath, absOutRp, { sourcePath, compiledPlan,
       captureNativeSummary: value => { nativeIdentity = value; } });
 
     // Patch native AxRun.Family and multi-run RichTextBlock spans.
@@ -1775,6 +1893,9 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     // Typography & rich text patching are part of generation, not a later native user edit.
     const finalBytes = readFileSync(absOutRp), baselinePath = `${absOutRp}.baseline.json`;
     const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+    baseline.outputRp = dest.rp;
+    baseline.sourcePath = join(dest.source,'source.json');
+    Object.assign(buildRes,{outputRp:dest.rp,baselinePath:dest.baseline});
     baseline.rpSha256 = sha256(finalBytes);
     baseline.baseRpBase64 = finalBytes.toString('base64');
     baseline.studioOrigin={documentId:snapshotDoc.documentId,revision:snapshotDoc.revision,contentHash:snapshotDoc.contentHash,sourceFile:`${basename(sourceDir)}/studio-document.json`,sha256:sha256(studioSourceBytes)};
@@ -1785,51 +1906,10 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     const rpSummary = readRp(finalBytes, { path: absOutRp, includeMasterWidgets: true, includeVectors: true });
     const vectorAlignment = verifyRpVectors(scene, rpSummary, buildRes.sourceMap);
 
-    // Compare ResolvedScene visible nodes vs native .rp widget geometries
-    let totalCompared = 0;
-    let within1PxCount = 0;
-    let maxErrorPx = 0;
-    const nodeAlignmentDetails = [];
-
-    for (const pgScene of scene.pages) {
-      const rpPage = (rpSummary.pages || []).find(
-        p => p.name === pgScene.name || p.id === pgScene.id
-      ) || rpSummary.pages[scene.pages.indexOf(pgScene)];
-      if (!rpPage) continue;
-
-      for (const resNode of pgScene.nodes) {
-        if (!resNode.visible || resNode.type === 'phone-shell' || resNode.id === `${pgScene.id}_screen`) continue;
-        const rpWidget = findRpWidgetByNodeId(rpPage.widgets, resNode.id);
-        if (!rpWidget || typeof rpWidget.x !== 'number' || typeof rpWidget.w !== 'number') continue;
-        // Repeater widgets live in the row template's coordinate plane, not at
-        // their first-row preview position on the page.
-        const templateOwner=resNode.repeaterTemplateOwner?pgScene.nodes.find(node=>node.scopedId===resNode.repeaterTemplateOwner):null;
-        const rect = resNode.booleanRect;
-        const expectedX = resNode.pageGlobalX - (templateOwner?.pageGlobalX || 0) + (rect?.x || 0);
-        const expectedY = resNode.pageGlobalY - (templateOwner?.pageGlobalY || 0) + (rect?.y || 0);
-        const expectedW = rect?.w ?? resNode.w, expectedH = rect?.h ?? resNode.h;
-        const dx = Math.abs(rpWidget.x - expectedX);
-        const dy = Math.abs(rpWidget.y - expectedY);
-        const dw = Math.abs(rpWidget.w - expectedW);
-        const dh = Math.abs(rpWidget.h - expectedH);
-        const err = Math.max(dx, dy, dw, dh);
-        totalCompared++;
-        if (err <= 1) within1PxCount++;
-        if (err > maxErrorPx) maxErrorPx = err;
-        if (err > 1) {
-          nodeAlignmentDetails.push({
-            pageId: pgScene.id,
-            nodeId: resNode.id,
-            resolved: { x: expectedX, y: expectedY, w: expectedW, h: expectedH },
-            ...(templateOwner?{coordinateSpace:'repeater-template',ownerId:templateOwner.scopedId}:{}),
-            exported: { x: rpWidget.x, y: rpWidget.y, w: rpWidget.w, h: rpWidget.h },
-            errorPx: err,
-          });
-        }
-      }
-    }
-
-    const within1PxRatio = totalCompared > 0 ? within1PxCount / totalCompared : 1;
+    const geometryAlignment = verifyRpGeometry(scene,rpSummary,buildRes.sourceMap,canvasRoots);
+    const imported = snapshotDoc.sourceMeta?.nativeImport;
+    const importLossCount = imported?.issueCount ?? imported?.issues?.length ?? 0;
+    const importComplete = imported?.status !== 'partial' && !importLossCount && !imported?.proxyWidgets;
     const counts = {
       'native-editable': compatEntries.filter(e => e.classification === 'native-editable').length,
       'rasterized-effect': compatEntries.filter(e => e.classification === 'rasterized-effect').length,
@@ -1842,6 +1922,9 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
     const threeZerosPassed = unparseable === 0 && danglingRefs === 0 && problems === 0;
     const interactionAudit = summarizeInteractionSources(rpSummary, { crossPageTextState, pageWidgetState });
 
+    const validationPassed = threeZerosPassed && importComplete && counts.unsupported===0
+      && geometryAlignment.passed99PercentWithin1Px && typographyAlignment.allFontsPreserved
+      && richTextAlignment.allSpansPreserved && vectorAlignment.allVectorsPreserved;
     const report = {
       schemaVersion: 1,
       documentId: snapshotDoc.documentId,
@@ -1851,7 +1934,7 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
       ...(snapshotDoc.sourceMeta?.nativeImport ? { inputNativeReconstruction:snapshotDoc.sourceMeta.nativeImport } : {}),
       exporterVersion: EXPORTER_VERSION,
       exportedAt: new Date().toISOString(),
-      outRpPath: absOutRp,
+      outRpPath: dest.rp,
       threeZerosPassed,
       summary: {
         pageCount: rpSummary.pages?.length ?? 0,
@@ -1859,16 +1942,9 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
         unparseable,
         danglingRefs,
         problems,
-        threeZerosPassed,
+        threeZerosPassed, validationPassed, importComplete, importLossCount,
       },
-      geometryAlignment: {
-        totalCompared,
-        within1PxCount,
-        within1PxRatio: Number(within1PxRatio.toFixed(4)),
-        maxErrorPx,
-        passed99PercentWithin1Px: within1PxRatio >= 0.99 && maxErrorPx <= 2,
-        outliers: nodeAlignmentDetails,
-      },
+      geometryAlignment,
       typographyAlignment,
       richTextAlignment,
       vectorAlignment,
@@ -1897,24 +1973,22 @@ export async function exportStudioDocumentToRp(doc, { projectDir = null, outRpPa
       assetDiagnostics: scene.assetDiagnostics,
     };
 
-    const finalReportPath = outReportPath
-      ? resolve(outReportPath)
-      : join(dirname(absOutRp), `${basename(absOutRp, '.rp')}.compatibility-report.json`);
+    if (!threeZerosPassed) throw Object.assign(new Error('原生结构校验失败，未发布'), {code:'E_EXPORT_STRUCTURE',report});
     if (effectAssets.length) {
       const effectsDir = `${absOutRp}.effects`;
       mkdirSync(effectsDir, { recursive: true });
       for (const asset of effectAssets) copyFileSync(join(workDir, asset.src), join(effectsDir, basename(asset.src)));
-      report.effectAssetsDirectory = effectsDir;
+      report.effectAssetsDirectory = dest.effects;
     }
-    writeFileSync(finalReportPath, JSON.stringify(report, null, 2), 'utf8');
+    writeFileSync(staged.report, JSON.stringify(report, null, 2), 'utf8');
 
     return {
       ok: true,
-      threeZerosPassed,
-      outRpPath: absOutRp,
-      sourcePath,
-      studioSourcePath,
-      reportPath: finalReportPath,
+      threeZerosPassed, validationPassed,
+      outRpPath: dest.rp,
+      sourcePath:baseline.sourcePath,
+      studioSourcePath:join(dest.source,'studio-document.json'),
+      reportPath:dest.report,
       buildResult: buildRes,
       report,
     };

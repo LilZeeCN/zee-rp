@@ -310,6 +310,7 @@ export function runWorkflow(command, source, extra = {}) {
 }
 
 export function runtimeInfo(toolList, allToolList = null) {
+  const visible = new Set(toolList.map(tool=>tool.name));
   const disk = implementation();
   const hostNative = nativeHostReadiness(9);
   const changedFiles = [...new Set([...Object.keys(loadedFiles), ...Object.keys(disk)])]
@@ -322,15 +323,17 @@ export function runtimeInfo(toolList, allToolList = null) {
       : join(ROOT, 'scripts', 'rplang', 'functions.json'),
     languageFeatureVersion: packageVersion,
     quickstart: {
-      capabilitiesCall: { tool: 'diagnose_prototype', arguments: { mode: 'capabilities', topic: 'summary' } },
-      expressionProbeCall: { tool: 'diagnose_prototype', arguments: { expressions: ["left('hello', 2)", 'round(2.5)'] } },
-      recipeRouter: {
+      ...(visible.has('diagnose_prototype') ? {
+        capabilitiesCall: { tool: 'diagnose_prototype', arguments: { mode: 'capabilities', topic: 'summary' } },
+        expressionProbeCall: { tool: 'diagnose_prototype', arguments: { expressions: ["left('hello', 2)", 'round(2.5)'] } },
+      } : {}),
+      recipeRouter: visible.has('studio_describe') ? {
         studioCanvas: { tool: 'studio_describe', arguments: { topic: 'workflow' } },
-      },
+      } : {},
       hardBoundaries: [
         '中继器行内目标传 rowIndex（如 { target: "pick", rowIndex: 0 }）或内联下标 target: "pick[0]"。',
         '运行期文本与数字混算显式用 number(...) / text(...)；纯 "=" 按钮文案直接按字面量保留，强制字面量用 "\\="。',
-        '单次 diagnose_prototype 返回全文件错误与可执行修法，支持 expressions:[...] 批量求值探针。',
+        ...(visible.has('diagnose_prototype') ? ['单次 diagnose_prototype 返回全文件错误与可执行修法，支持 expressions:[...] 批量求值探针。'] : []),
       ],
     },
     fingerprint: loadedFingerprint, diskFingerprint: digest(JSON.stringify(disk)),

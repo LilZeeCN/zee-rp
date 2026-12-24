@@ -50,7 +50,7 @@ export async function runRegression({ log = () => {} } = {}) {
     const match = /^(PASS|FAIL)\s+(.*)$/.exec(line);
     if (match) check(`parity ${match[2]}`, match[1] === 'PASS');
   }
-  check('parity 进程成功且恰有 23 项断言', parity.status === 0 && lines.filter(l => /^(PASS|FAIL)\s/.test(l)).length === 23,
+  check('parity 进程成功且恰有 24 项断言', parity.status === 0 && lines.filter(l => /^(PASS|FAIL)\s/.test(l)).length === 24,
     parity.error?.message ?? parity.stderr ?? `exit=${parity.status}`);
   const work = lines.find(l => /^工作目录: \/tmp\/axure-parity-[a-z0-9-]+$/.test(l))?.slice('工作目录: '.length);
   if (work && lstatSync(work).isDirectory()) rmSync(work, { recursive: true });

@@ -1,6 +1,9 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { readRp } from '../scripts/rp-read.mjs';
+import { findChromeExecutable } from '../studio/cdp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { realpathSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,7 +97,7 @@ function parseFirstJson(response) {
 }
 
 test('default profile is author (15 tools < 16KB), full exposes 30 tools, compat hints route & throttle, strict rejects, and zee-rp://state serves LOD 0', async () => {
-  const work = mkdtempSync(join(tmpdir(), 'zee-mcp-profile-'));
+  const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'zee-mcp-profile-'));
   try {
     assert.equal(DEFAULT_MCP_PROFILE, 'author');
     assert.equal(resolveMcpProfile(), 'author');
@@ -185,7 +188,7 @@ test('default profile is author (15 tools < 16KB), full exposes 30 tools, compat
 });
 
 test('Legacy 2025-11-25 stdio pushes edge-triggered job & Studio operation notifications with filter, cursor replay, waitMs, and passive <hint>', { timeout: 90000 }, async () => {
-  const work = mkdtempSync(join(tmpdir(), 'zee-mcp-events-legacy-'));
+  const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'zee-mcp-events-legacy-'));
   const projectDir = join(work, 'proj');
   try {
     await withClient({ cwd: work, env: { AXURE_WRITE_ROOT: work } }, async ({ client, logs, resourceUpdates }) => {
@@ -368,7 +371,7 @@ test('Legacy 2025-11-25 stdio pushes edge-triggered job & Studio operation notif
 });
 
 test('Modern 2026-07-28 SEP-3415 EventsExtension delivers filtered push streams and suppresses redundant <hint>', { timeout: 60000 }, async () => {
-  const work = mkdtempSync(join(tmpdir(), 'zee-mcp-v2-events-'));
+  const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'zee-mcp-v2-events-'));
   try {
     const eventsClient = new EventsClientExtension();
     await withClient(
@@ -532,7 +535,7 @@ test('Modern 2026-07-28 SEP-3415 EventsExtension delivers filtered push streams 
 });
 
 test('Modern 2026-07-28 SEP-2663 TasksExtension handles explicit async, server-directed auto-promotion, sync opt-out, and tasks/cancel', { timeout: 60000 }, async () => {
-  const work = mkdtempSync(join(tmpdir(), 'zee-mcp-v2-tasks-'));
+  const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'zee-mcp-v2-tasks-'));
   try {
     const tasksClient = new TasksClientExtension();
     await withClient(
@@ -759,4 +762,69 @@ test('McpEventHub unit tests: dedupe, bounded queue, max-3 hints, modern-era sup
   assert.equal(hub.eventListeners.size, 0);
   assert.equal(hub.opWatchers.size, 0);
   assert.equal(hub.waiters.size, 0);
+});
+
+test('Cursor pages include the earliest failure, filtered continuation and an explicit retention gap',async t=>{
+  const hub=new McpEventHub();
+  t.after(()=>hub.close());
+  const emit=i=>hub.emitEvent({dedupeKey:'test-'+i,name:i===1?'job.failed':'job.completed',
+    source:'jobs',data:{id:i%2?'a':'b'}});
+  for(let i=1;i<=5;i++)emit(i);
+  const first=hub.listEvents({sinceCursor:'0',limit:2});
+  assert.deepEqual(first.events.map(e=>e.name),['job.failed','job.completed']);
+  assert.deepEqual([first.cursor,first.latestCursor,first.hasMore,first.gap],['2','5',true,false]);
+  const filtered=hub.listEvents({sinceCursor:first.cursor,id:'a',limit:1});
+  assert.equal(filtered.cursor,'3');
+  assert.equal(hub.listEvents({sinceCursor:filtered.cursor,id:'a',limit:1}).cursor,'5');
+  assert.deepEqual(hub.listEvents({limit:2}).events.map(e=>e.cursor),['4','5']);
+  for(let i=6;i<=205;i++)emit(i);
+  const gap=await hub.waitForEvents({sinceCursor:'0',limit:2,waitMs:100});
+  assert.deepEqual([gap.gap,gap.oldestCursor,gap.cursor,gap.latestCursor],[true,'6','7','205']);
+  assert.equal(hub.listEvents({sinceCursor:'5'}).gap,false);
+  assert.equal(hub.deduped.size,200);
+});
+
+test('Strict profiles advertise only calls that can be executed in that profile',async t=>{
+  const cwd=mkdtempSync(join(tmpdir(),'zee-strict-tools-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  for(const profile of ['author','core','studio','full']) {
+    await withClient({cwd,args:['--profile='+profile,'--strict-profile']},async ({client})=>{
+      const tools=new Set((await client.listTools()).tools.map(tool=>tool.name));
+      const info=parseFirstJson(await client.callTool({name:'runtime_info',arguments:{}}));
+      assert.equal(info.mcpProfile,profile);
+      const {recipeRouter,capabilitiesCall,expressionProbeCall}=info.quickstart;
+      const calls=[capabilitiesCall,expressionProbeCall,...Object.values(recipeRouter)].filter(Boolean);
+      assert(calls.length>0);
+      for (const item of calls) {
+        assert(tools.has(item.tool),profile+' '+item.tool);
+        const response=await client.callTool({name:item.tool,arguments:item.arguments});
+        assert(!response.isError,response.content[0].text.slice(0,400));
+      }
+    });
+  }
+});
+
+test('Task scheduling preserves local HTML parsing and default RP/1 preview attachments',async t=>{
+  try {if(!existsSync(findChromeExecutable()))return t.skip('Chrome unavailable');}
+  catch {return t.skip('Chrome unavailable');}
+  const cwd=mkdtempSync(join(tmpdir(),'zee-task-inputs-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const tasks=new TasksClientExtension();
+  writeFileSync(join(cwd,'orders.html'),'<table><tr><td>总计</td><td>555.00</td></tr></table>');
+  await withClient({cwd,clientOptions:{versionNegotiation:{mode:{pin:'2026-07-28'}},extensions:[tasks]}},async()=>{
+    const generate=async (name,input)=>{
+      const output=join(cwd,name+'.rp');
+      const started=await tasks.callTool({name:'generate_prototype',arguments:{...input,output}});
+      const result=started.kind==='task'?(await tasks.waitFor(started.task.taskId,{pollIntervalMs:75})).result:started.result;
+      assert.equal(parseFirstJson(result).status,'completed',result.content[0].text.slice(0,500));
+      const widgets=readRp(readFileSync(output)).pages[0].widgets;
+      return {images:result.content.filter(c=>c.type==='image').length,cells:widgets.filter(w=>w.type==='TableCell').map(w=>w.text)};
+    };
+    for(const mode of [undefined,false,true]) {
+      const doc=await generate('html-'+mode,{source:'orders.html',includeImage:false,async:mode});
+      assert.deepEqual(doc,{images:0,cells:['总计','555.00']});
+    }
+    for(const mode of [undefined,false])
+      assert.equal((await generate('spec-'+mode,{spec:MINIMAL_SPEC,async:mode})).images,1);
+  });
 });

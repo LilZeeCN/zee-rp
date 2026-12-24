@@ -1,3 +1,4 @@
+import { runPrototypeJob } from './prototype-job.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync, lstatSync, unlinkSync, realpathSync, writeFileSync } from 'node:fs';
@@ -15,9 +16,12 @@ const GENERATOR = fileURLToPath(new URL('./prototype-worker.mjs', import.meta.ur
 export class JobManager {
   constructor({ runner = (args, { signal } = {}) => spawn('/usr/bin/swift', [HELPER, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL',
-  }), onEvent = null } = {}) {
+  }), onEvent = null, historyLimit = 100 } = {}) {
     this.runner = runner;
     this.jobs = new Map();
+    this.queue = new Set();
+    this.history = new Set();
+    this.historyLimit = Math.max(1,Math.floor(historyLimit) || 100);
     this.active = null;
     this.listeners = new Set();
     if (typeof onEvent === 'function') this.listeners.add(onEvent);
@@ -36,32 +40,57 @@ export class JobManager {
   }
 
   list() { return [...this.jobs.values()].map(job => this.get(job.id)); }
-  get(id) {
+  get size() { return this.jobs.size; }
+
+  activeJobs() {
+    return [this.active,...this.queue].filter(Boolean).map(id=>{
+      const {type,status,phase,createdAt}=this.jobs.get(id);
+      return {id,type,status,phase,createdAt};
+    });
+  }
+
+  retain(job) {
+    delete job.input;
+    delete job.inputHashes;
+    delete job.child;
+    delete job.compiler;
+    delete job.finish;
+    this.history.add(job.id);
+    if (this.history.size > this.historyLimit) {
+      const oldest = this.history.values().next().value;
+      this.jobs.delete(oldest);
+      this.history.delete(oldest);
+    }
+  }
+
+  get(id, {attachments=false}={}) {
     const job = this.jobs.get(id);
     if (!job) throw new Error(`未知 job ${id}`);
-    const { child, done, finish, input, inputHashes, outputCopy, _modalNotified, _terminalEmitted, ...data } = job;
+    const { child, done, finish, compiler, images, input, inputHashes, outputCopy, _modalNotified, _terminalEmitted, ...data } = job;
     if (['generate-prototype', 'revise-prototype'].includes(job.type)) delete data.stdout;
+    if (attachments && images?.length) data.images = images;
     return structuredClone(data);
   }
 
-  startGeneration(input) {
-    return this.startPrototype(input, 'generate-prototype');
+  startGeneration(input, {compiler}={}) {
+    return this.startPrototype(input, 'generate-prototype',compiler);
   }
 
   startRevision(input) {
     return this.startPrototype(input, 'revise-prototype');
   }
 
-  startPrototype(input, type) {
+  startPrototype(input, type, compiler) {
     const workDir = resolveWorkDir(input.cwd ?? input.projectDir);
     const resolveInWork = p => (typeof p === 'string' && p.length > 0 ? (isAbsolute(p) ? p : resolve(workDir, p)) : p);
+    const sourcePath = value => /^(https?|file):\/\//i.test(value) ? value : resolveInWork(value);
     const output = input.output && input.output !== 'auto' ? resolveInWork(input.output) : null;
     if (output) assertWritable(output);
     const args = structuredClone({
       ...input,
       cwd: workDir,
-      ...(input.source ? { source: resolveInWork(input.source) } : {}),
-      ...(input.sourcePath ? { sourcePath: resolveInWork(input.sourcePath) } : {}),
+      ...(input.source ? { source: sourcePath(input.source) } : {}),
+      ...(input.sourcePath ? { sourcePath: sourcePath(input.sourcePath) } : {}),
       ...(typeof input.spec === 'string' && !input.spec.trimStart().startsWith('{') ? { spec: resolveInWork(input.spec) } : {}),
       ...(typeof input.director === 'string' ? { director: resolveInWork(input.director) } : {}),
       ...(input.rp ? { rp: resolveInWork(input.rp) } : {}),
@@ -70,27 +99,50 @@ export class JobManager {
       ...(input.outSource ? { outSource: resolveInWork(input.outSource) } : {}),
       ...(output ? { output } : {}),
     });
+    // Explicit background jobs refer to preview paths. Automatic promotion
+    // preserves the same image policy as the synchronous request.
+    if (args.async===true && type==='generate-prototype') args.includeImage=false;
     delete args.async;
     const inputHashes = {};
     const designSources=Array.isArray(args.design?.pages)?args.design.pages.map(p=>p?.source):[args.design?.source];
-    for (const file of [...designSources.map(resolveInWork),resolveInWork(args.design?.draft?.path),args.source, args.sourcePath, typeof args.director === 'string' ? args.director : null,
+    for (const file of [...designSources.map(sourcePath),resolveInWork(args.design?.draft?.path),args.source, args.sourcePath, typeof args.director === 'string' ? args.director : null,
       typeof args.spec === 'string' && !args.spec.trimStart().startsWith('{') ? args.spec : null,
       args.baseRp, args.template, ...(type === 'revise-prototype' ? [args.rp, `${args.rp}.baseline.json`] : [])].filter(Boolean)) {
-      const path = resolve(file);
+      if (/^https?:\/\//i.test(file)) continue;
+      const path = /^file:\/\//i.test(file) ? fileURLToPath(file) : resolve(file);
       assertNotProtected(path);
       inputHashes[path] = createHash('sha256').update(readFileSync(path)).digest('hex');
     }
     const id = randomUUID();
-    const job = { id, type, input: args, inputHashes, output, status: 'queued', phase: 'queued',
+    const job = { id, type, compiler, input: args, inputHashes, output, status: 'queued', phase: 'queued',
       createdAt: new Date().toISOString(), stdout: '', stderr: '', result: null };
     job.done = new Promise(resolveDone => { job.finish = resolveDone; });
     this.jobs.set(id, job);
+    this.queue.add(id);
     setImmediate(() => this.pump());
     return this.get(id);
   }
 
   pumpGeneration(job) {
     job.phase = job.type === 'revise-prototype' ? 'revise' : 'generate'; job.startedAt = job.startedAt ?? new Date().toISOString();
+    const request = {type:job.type, arguments:job.input, inputHashes:job.inputHashes};
+    const finish = ({result,images},code) => {
+      if (job.finished) return;
+      job.result = result;
+      job.images = images;
+      job.phase = result.stage ?? (code === 0 ? 'completed' : 'failed');
+      job.outputSha256 = result.sha256 ?? null;
+      job.output = result.output ?? job.output;
+      job.validation = result.verification ?? null;
+      job.stdout = '';
+      this.complete(job, code, code===0 && !PROTOTYPE_SUCCESS_STATUSES.includes(result.status) ? '工作进程未返回成功状态' : '');
+    };
+    if (job.compiler) {
+      runPrototypeJob(request,job.compiler,()=>job.status==='cancelled').then(output=>
+        finish(output, PROTOTYPE_SUCCESS_STATUSES.includes(output.result.status) ? 0 : 1)
+      ).catch(error=>finish({result:{status:'failed',diagnostics:[{code:error.code ?? 'E_GENERATION_WORKER',message:error.message}]}},1));
+      return;
+    }
     try {
       const child = job.child = spawn(process.execPath, [GENERATOR], { detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
       child.on('message', message => {
@@ -104,17 +156,10 @@ export class JobManager {
       child.once('error', error => this.complete(job, 1, error.message));
       child.once('close', code => {
         try {
-          job.result = JSON.parse(job.stdout);
-          job.phase = job.result.stage ?? (code === 0 ? 'completed' : 'failed');
-          job.outputSha256 = job.result.sha256 ?? null;
-          job.output = job.result.output ?? job.output;
-          job.validation = job.result.verification ?? null;
-          job.completedAt = new Date().toISOString();
-          job.stdout = '';
-          this.complete(job, code, code === 0 && !PROTOTYPE_SUCCESS_STATUSES.includes(job.result.status) ? '工作进程未返回成功状态' : '');
+          finish(JSON.parse(job.stdout),code);
         } catch { this.complete(job, code ?? 1, '生成子进程未返回完整结果；请查看 stderr 和保留的构建现场。'); }
       });
-      child.stdin.end(JSON.stringify({ type: job.type, arguments: job.input, inputHashes: job.inputHashes }));
+      child.stdin.end(JSON.stringify(request));
     } catch (error) { this.complete(job, 1, error.message); }
   }
 
@@ -154,6 +199,7 @@ export class JobManager {
         sha256: createHash('sha256').update(bytes).digest('hex') } };
     job.done = new Promise(resolveDone => { job.finish = resolveDone; });
     this.jobs.set(id, job);
+    this.queue.add(id);
     setImmediate(() => this.pump());
     if (wait) { await job.done; return this.get(id); }
     return this.get(id);
@@ -161,8 +207,9 @@ export class JobManager {
 
   pump() {
     if (this.active) return;
-    const job = [...this.jobs.values()].find(j => j.status === 'queued');
+    const job = this.jobs.get(this.queue.values().next().value);
     if (!job) return;
+    this.queue.delete(job.id);
     this.active = job.id;
     job.status = 'running';
     job.startedAt = job.startedAt ?? new Date().toISOString();
@@ -256,8 +303,9 @@ export class JobManager {
     job.finish();
     if (!job._terminalEmitted) {
       job._terminalEmitted = true;
-      this.emit({ type: 'terminal', from: prevStatus, to: status, job: this.get(job.id) });
+      this.emit({ type: 'terminal', from: prevStatus, to: status, job: this.get(job.id,{attachments:true}) });
     }
+    this.retain(job);
     setImmediate(() => this.pump());
   }
 
@@ -313,12 +361,8 @@ export class JobManager {
     if (job.finished) return { ...this.get(id), cancelled: false, reason: 'cleanup_pending' };
     const running = job.status === 'running';
     job.status = 'cancelled';
-    if (running) {
-      if (['generate-prototype', 'revise-prototype'].includes(job.type) && process.platform !== 'win32') {
-        try { process.kill(-job.child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
-      } else job.child.kill('SIGTERM');
-    }
-    else {
+    if (!running) {
+      this.queue.delete(id);
       job.completedAt = new Date().toISOString();
       this.cleanupRoundtrip(job);
       job.finished = true;
@@ -327,7 +371,14 @@ export class JobManager {
         job._terminalEmitted = true;
         this.emit({ type: 'terminal', from: 'queued', to: 'cancelled', job: this.get(job.id) });
       }
+      this.retain(job);
+    } else if (job.child) {
+      if (['generate-prototype', 'revise-prototype'].includes(job.type) && process.platform !== 'win32') {
+        try { process.kill(-job.child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      } else job.child.kill('SIGTERM');
     }
+    // Resident jobs observe cancellation at the publication gate and release
+    // their queue slot on completion without closing the shared compiler.
     return { ...this.get(id), cancelled: true, reason: running ? 'termination_requested' : 'cancelled_queued' };
   }
 

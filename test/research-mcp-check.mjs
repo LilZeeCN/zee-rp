@@ -551,22 +551,24 @@ try {
     const opened = await openFixture('var-set-counter-roundtrip.rp', 'batch');
     const original = readFileSync(opened.session.sourceFile), old = readFileSync(opened.session.chainTail);
     const r = valueOf(await call('edit_text', { edits: [{ target: { name: 'VALUE_PREVIEW' }, text: 'BATCH_VALUE' }, { target: { name: 'SET_BUTTON' }, text: 'BATCH_BUTTON' }] }));
-    assert.equal(r.edits.length, 2); assert.equal((await stateOf()).chain.length, 3);
+    assert.equal(r.edits.length, 2);
+    assert.equal(r.previousTail, opened.session.chainTail);
+    assert.deepEqual((await stateOf()).chain, [...opened.session.chain, r.chainTail]);
     const rp = readRp(readFileSync(r.chainTail));
     assert.equal(rp.pages[0].widgets.find(w => w.name === 'VALUE_PREVIEW').text, 'BATCH_VALUE');
     assert.equal(rp.pages[0].widgets.find(w => w.name === 'SET_BUTTON').text, 'BATCH_BUTTON');
     assert.ok(original.equals(readFileSync(opened.session.sourceFile))); assert.ok(old.equals(readFileSync(opened.session.chainTail)));
   });
-  await check('批量第二条失败整批回退，成功中间节点隔离且不复用序号', async () => {
+  await check('批量第二条失败不写中间节点，保留链尾并允许下一次编辑', async () => {
     const before = await stateOf(), bytes = readFileSync(before.chainTail);
-    const files = new Set(readdirSync(work));
+    const files = readdirSync(work).sort();
     const r = await call('edit_text', { edits: [{ target: { name: 'VALUE_PREVIEW' }, text: 'MUST_ROLL_BACK' }, { target: 'NOT_FOUND', text: 'BAD' }] });
-    assert.ok(r.isError); assert.match(r.content[0].text, /整批回退/);
+    assert.ok(r.isError); assert.match(r.content[0].text, /NOT_FOUND/);
     assert.deepEqual((await stateOf()).chain, before.chain); assert.ok(bytes.equals(readFileSync(before.chainTail)));
-    const rejected = readdirSync(work).filter(n => !files.has(n) && n.endsWith('.rejected'));
-    assert.equal(rejected.length, 1);
+    assert.deepEqual(readdirSync(work).sort(), files);
     const recovered = valueOf(await call('edit_text', { target: { name: 'VALUE_PREVIEW' }, text: 'RECOVERED' }));
-    assert.notEqual(join(work, rejected[0].replace(/\.rejected$/, '')), recovered.chainTail);
+    assert.equal(recovered.previousTail, before.chainTail);
+    assert.notEqual(recovered.chainTail, before.chainTail);
     assert.equal(readRp(readFileSync(recovered.chainTail)).pages[0].widgets.find(w => w.name === 'VALUE_PREVIEW').text, 'RECOVERED');
   });
   await check('批量非法项与混用单条参数在写盘前拒绝', async () => {

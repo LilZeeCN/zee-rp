@@ -55,6 +55,64 @@ test('Gate R: add, row update, delete, composite filter, sort, pagination and an
   }
 }));
 
+test('Purchase orders: filtering and paging retain row identity through cancel and confirmation', { timeout: 90_000 }, () => inWorkspace('purchase-orders', async cwd => {
+  const source = join(cwd, 'orders.json'), rp = join(cwd, 'orders.rp');
+  const label = (id, text, x, y, w = 135) => ({ type:'label', id, text, x, y, w, h:38 });
+  const button = (id, text, x, y, onClick) => ({ type:'button', id, text, x, y, w:115, h:38, onClick });
+  const set = (variable, value) => ({ type:'set-variable', variable, value });
+  const hide = { type:'hide', target:'detail' };
+  const rows = ['189.00','227.00','199.00','280.50','628.50','766.90'].map((amount, i) => ({
+    id:'PO-100' + (i + 1), state:i % 3 === 0 ? '已入库' : '待入库', amount,
+  }));
+  const string = value => ({ type:'text', value });
+  save(cwd, 'orders.json', {
+    language:'rp/1', target:9, name:'采购验收', domain:'web', theme:'enterprise-light',
+    models:{ Order:{ id:'text', state:'text', amount:'text' } }, datasets:{ orders:{ model:'Order', rows } },
+    variables:{ chosen:string(''), amount:string(''), receipt:string('尚未确认'), status:string('全部') },
+    pages:[{ id:'home', name:'采购订单', canvas:[680,450], root:{
+      id:'root', type:'box', w:'fill', h:'fill', layout:'stack', fill:'#ffffff', children:[
+        label('title', '采购订单 · 到货核对', 24, 16, 300),
+        { type:'combobox', id:'picker', x:24, y:72, w:180, h:38, options:['全部','待入库','已入库'], selectedIndex:0 },
+        button('filter', '筛选', 232, 72, [set('status','=@picker.value'),
+          { type:'data-filter', target:'list', name:'byStatus', where:'=item.state == var.status || var.status == "全部"' }]),
+        { type:'repeater', id:'list', key:'id', dataset:'orders', x:24, y:130, w:620, h:126, rowHeight:56, pageSize:2,
+          template:{ id:'row', type:'box', layout:'stack', w:620, h:56, children:[
+            label('number', '=item.id', 0, 6), label('state', '=item.state', 155, 6), label('price', '=item.amount', 305, 6),
+            button('open', '订单详情', 465, 6, [set('chosen','=item.id'), set('amount','=item.amount'), {type:'show',target:'detail'}]),
+          ] } },
+        button('first', '首页', 24, 276, [{type:'data-page',target:'list',page:'first'}]),
+        button('next', '下一页', 160, 276, [{type:'data-page',target:'list',page:'next'}]),
+        label('receiptText', '=var.receipt', 24, 344, 340),
+        { type:'box', id:'detail', layout:'stack', visible:false, fill:'#e8eef9', x:130, y:95, w:390, h:220, children:[
+          label('orderTitle', '=concat("订单详情 ", var.chosen)', 24, 20, 320),
+          label('cost', '=concat("应付金额 ", var.amount)', 24, 72, 300),
+          button('cancel', '取消', 24, 146, [hide]),
+          button('accept', '确认核对', 220, 146, [set('receipt','=concat("已确认 ", var.chosen)'), hide]),
+        ] },
+      ],
+    } }],
+  });
+  const built = generatePrototype({ source, output:rp, cwd, compact:false });
+  assert.equal(built.status, 'completed', JSON.stringify(built.diagnostics));
+  // Check hit targets before the click, since both dialog buttons close the dialog.
+  const press = (target, index) => [expect(target, {hitTarget:true}, index), click(target, index)];
+  const hidden = expect('cancel', {visible:false});
+  const steps = [
+    text('number','PO-1001',0), hidden, {action:'fill',target:'picker',value:'待入库'}, text('picker','待入库'),
+    ...press('filter'), text('number','PO-1002',0), text('number','PO-1003',1),
+    ...press('next'), text('number','PO-1005',0), text('number','PO-1006',1),
+    ...press('open',0), text('orderTitle','订单详情 PO-1005'), text('cost','应付金额 628.50'),
+    ...press('cancel'), hidden, text('receiptText','尚未确认'), text('number','PO-1005',0),
+    ...press('open',1), text('orderTitle','订单详情 PO-1006'), text('cost','应付金额 766.90'),
+    ...press('accept'), hidden, text('receiptText','已确认 PO-1006'), ...press('first'), text('number','PO-1002',0),
+  ];
+  save(cwd, 'steps.json', steps);
+  const result = await verifyOfficialPreview({ source, rp, cwd, engine:'official', steps, noCache:true,
+    timeoutMs:6500, proofDirectory:join(cwd, 'official.assets'), proofStoryboard:true }, services);
+  save(cwd, 'official.json', result);
+  assert.equal(result.passed, steps.length, JSON.stringify(result.failedStep ?? result.diagnostics));
+}));
+
 test('F2: manually renamed RP files are rediscovered and relocated with their companions', { timeout: 30_000 }, () => inWorkspace('f2-relocate', async directory => {
   const cwd = mkdtempSync(join(directory, 'run-'));
   const source = join(cwd, 'app.rp1'), rp = join(cwd, 'app.rp'), moved = join(cwd, 'renamed.rp');
@@ -208,7 +266,7 @@ test('B1: only a non-geometric foreground color change reuses the prior browser 
 page #home [440x340] name="主页"
   column #root [fillxfill] padding=16 gap=8
     label #message [160x40] "准备"
-    button #submit [140x40] "提交" color=#102030
+    button #submit [140x40] "提交" fill=#FFFFFF color=#102030
       +on.click:
         set message = "已提交"
 `;

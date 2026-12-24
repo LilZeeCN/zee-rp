@@ -712,8 +712,9 @@ export function saveDesignProvenance(directory,payload){
   writeFileSync(resolve(directory,'native-mapping.json'),map,{flag:'wx'});
 }
 
-export function copyDesignProvenance(from,to,expected){
-  if(!expected)return;
+export function designProvenanceFiles(from,expected){
+  if(!expected)return [];
+  need(from,'Missing design project directory','E_DESIGN_PROVENANCE');
   const bounded=(name,limit)=>{
     const path=resolve(from,name);
     assertNotProtected(path);
@@ -723,11 +724,13 @@ export function copyDesignProvenance(from,to,expected){
   };
   const header=bounded('frozen-design.json',64*1024);
   const manifest=JSON.parse(header.toString('utf8'));
-  need(manifest.version===1&&manifest.draftSha256===expected&&Array.isArray(manifest.pages)&&manifest.pages.length<=6,
+  need(manifest.version===1&&manifest.draftSha256===expected&&Array.isArray(manifest.pages)&&manifest.pages.length>0&&manifest.pages.length<=6,
     'Design companion does not match its source lineage','E_DESIGN_PROVENANCE');
   const map=bounded('native-mapping.json',NATIVE_BYTES*2);
   need(hash(map)===manifest.mappingSha256,'Native mapping companion changed','E_DESIGN_PROVENANCE');
   const files=[['frozen-design.json',header],['native-mapping.json',map]];
+  need(lstatSync(resolve(from,'authored-html'),{throwIfNoEntry:false})?.isDirectory(),
+    'Missing or untrusted design directory: authored-html','E_DESIGN_PROVENANCE');
   const seen=new Set();
   for(const {id,source,sourceSha256} of manifest.pages){
     need(validId(id)&&source==='authored-html/'+id+'.html.txt'&&!seen.has(id),'Invalid design companion path','E_DESIGN_PROVENANCE');
@@ -736,7 +739,12 @@ export function copyDesignProvenance(from,to,expected){
     need(hash(bytes)===sourceSha256,'Frozen HTML companion changed: '+id,'E_DESIGN_PROVENANCE');
     files.push([source,bytes]);
   }
-  if(!to||resolve(from)===resolve(to))return;
+  return files;
+}
+
+export function copyDesignProvenance(from,to,expected){
+  const files=designProvenanceFiles(from,expected);
+  if(!files.length||!to||resolve(from)===resolve(to))return;
   for(const [relative,bytes] of files){
     const path=resolve(to,relative);
     assertWritable(path);

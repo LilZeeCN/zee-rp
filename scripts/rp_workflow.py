@@ -179,8 +179,8 @@ def contextualize(diagnostic, spec, spans=None, source_text=None):
     if code == "E_SIZE" and out.get("field") in {"fontSize", "size", "headerFontSize", "titleFontSize"}:
         out["nextAction"] = f"将字号设为大于 0 且不超过 {MAX_FONT_SIZE} 的数值。"
         out["remedy"] = out["nextAction"]
-    if code == "E_SIZE" and out.get("field") == "letterSpacing":
-        out["nextAction"] = "将 letterSpacing 设为非负数；0 表示默认字距。"
+    if code in {"E_TYPE", "E_SIZE"} and out.get("field") == "letterSpacing":
+        out["nextAction"] = "请用数值设置 letterSpacing。负值收紧字距，0 使用默认字距。"
         out["remedy"] = out["nextAction"]
     if out.get("field") == "right" and node and node.get("type") == "phone-shell":
         out["nextAction"] = "phone-shell.right 是数字几何约束；右侧状态栏用 statusRight，顶栏按钮文案用 rightText，事件用 onRight。"

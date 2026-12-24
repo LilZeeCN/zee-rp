@@ -1,3 +1,5 @@
+import { conflict, overlappingOutputs, withPublication } from './publication.mjs';
+import { copyDesignProvenance, designProvenanceFiles } from '../scripts/html-native-design.mjs';
 import {
   copyFileSync,
   existsSync,
@@ -593,6 +595,7 @@ export function exportProjectBundle({
     ? structuredClone(explicitDoc)
     : JSON.parse(readFileSync(join(absProjectDir, 'document.json'), 'utf8'));
 
+  copyDesignProvenance(absProjectDir,absBundleDir,rawDoc.sourceMeta?.designLineage?.draftSha256);
   const portableDoc = sanitizeDocumentForPortableBundle(rawDoc);
   // 身份口径统一（S3-2）：contentHash 与 get_context / export_code 报告同一实时文档哈希；
   // 可移植净化产物自身的哈希单列 portableContentHash，verify 按其校验完整性。
@@ -742,6 +745,14 @@ export function verifyProjectBundle({ bundleDir } = {}) {
   const doc = JSON.parse(readFileSync(docPath, 'utf8'));
 
   const fileMismatches = [];
+  try {
+    const listed = new Set((manifest.files || []).map(file => file.path));
+    for (const [path] of designProvenanceFiles(absBundleDir,doc.sourceMeta?.designLineage?.draftSha256)) {
+      if (!listed.has(path)) fileMismatches.push({path, reason:'unlisted', code:'E_DESIGN_PROVENANCE'});
+    }
+  } catch (error) {
+    fileMismatches.push({path:'frozen-design.json', reason:error.message, code:'E_DESIGN_PROVENANCE'});
+  }
   for (const fileEntry of manifest.files || []) {
     const safeRel = normalizeRelPath(fileEntry.path);
     const full = join(absBundleDir, safeRel);
@@ -941,6 +952,7 @@ export function migrateAndPreserveSchema(rawDoc, { allowNewerSchema = true } = {
 export function importProjectBundle({
   bundleDir,
   targetProjectDir,
+  overwrite = false,
   allowNewerSchema = true,
 } = {}) {
   if (!bundleDir || !targetProjectDir) {
@@ -956,7 +968,31 @@ export function importProjectBundle({
   }
 
   const absBundleDir = resolve(bundleDir);
-  const absTargetDir = ensureProjectDirs(targetProjectDir);
+  const target = resolve(targetProjectDir);
+  if (overlappingOutputs(target,absBundleDir)) throw conflict(target,'工程与工程包目录不能重叠');
+  return withPublication({project:target}, ({project}) =>
+    restoreBundle(absBundleDir,project,target,allowNewerSchema), () => {
+    if (!existsSync(target)) return;
+    if (!statSync(target).isDirectory()) throw conflict(target);
+    if (!readdirSync(target).length) return;
+    if (overwrite !== true || !['document.json','project.json'].every(name => existsSync(join(target,name))))
+      throw conflict(target,'目标非空，覆盖已关闭的 Studio 工程需要 overwrite=true');
+    const instance = join(target,'.studio-instance.json');
+    if (existsSync(instance)) {
+      try {
+        const {pid} = JSON.parse(readFileSync(instance,'utf8'));
+        if (!Number.isInteger(pid) || pid < 1) throw conflict(target);
+        process.kill(pid,0);
+        throw conflict(target);
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw conflict(target,'请先关闭目标 Studio 工程');
+      }
+    }
+  });
+}
+
+function restoreBundle(absBundleDir,stage,target,allowNewerSchema) {
+  const absTargetDir = ensureProjectDirs(stage);
   mkdirSync(join(absTargetDir, 'fonts'), { recursive: true });
 
   // Copy assets and fonts
@@ -977,6 +1013,7 @@ export function importProjectBundle({
   delete migratedDoc.doc;
   delete migratedDoc.migrated;
   delete migratedDoc.migrationDiagnostics;
+  copyDesignProvenance(absBundleDir,absTargetDir,migratedDoc.sourceMeta?.designLineage?.draftSha256);
   const normalizedDoc = normalizeStudioDocument(migratedDoc, absTargetDir);
   // If no migration changed the schema, keep exact contentHash from bundle
   const projectMeta = {
@@ -1003,7 +1040,7 @@ export function importProjectBundle({
 
   return {
     ok: true,
-    projectDir: absTargetDir,
+    projectDir: target,
     documentId: normalizedDoc.documentId,
     revision: normalizedDoc.revision,
     contentHash: normalizedDoc.contentHash,

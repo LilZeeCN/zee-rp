@@ -71,7 +71,11 @@ for value in [121, 100000]:
 reject("font shorthand oversize", lambda s: child(s, 0).update(font="100000/bold"), "E_SIZE", "/fontSize")
 reject("font size alias oversize", lambda s: child(s, 0).update(size=100000), "E_SIZE", "/fontSize")
 reject("span font oversize", lambda s: child(s, 0).update(spans=[{"text": "A", "fontSize": 100000}]), "E_SIZE", "/spans/0/fontSize")
-reject("negative letterSpacing", lambda s: child(s, 0).update(letterSpacing=-4), "E_SIZE", "/letterSpacing")
+reject("invalid letterSpacing", lambda s: child(s, 0).update(letterSpacing="tight"), "E_TYPE", "/letterSpacing")
+tracked = fixture()
+child(tracked, 0).update(letterSpacing=-4)
+compile_language(tracked)
+passed.append("negative tracking is supported")
 for layout in ["column", "row"]:
     reject("unknown after in " + layout, lambda s, lay=layout: (
         s["pages"][0]["root"].update(layout=lay), child(s, 1).update(after="ghost")), "E_REFERENCE", "/after")
@@ -168,7 +172,7 @@ for layout in ["stack", "column"]:
     passed.append("valid after, maximum font and zero spacing in " + layout)
 
 from rp_workflow import diagnose_spec
-for field, number, hint in [("fontSize", 100000, "字号"), ("letterSpacing", -4, "letterSpacing")]:
+for field, number, hint in [("fontSize", 100000, "字号"), ("letterSpacing", "tight", "letterSpacing")]:
     value = fixture(); child(value, 0)[field] = number
     diagnostic = diagnose_spec(value)["diagnostics"][0]
     assert hint in diagnostic["nextAction"] and "宽高" not in diagnostic["nextAction"], diagnostic

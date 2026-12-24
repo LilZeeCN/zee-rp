@@ -112,11 +112,11 @@ test('downgradeRp rejects non-RP11 files and gates RP11-only constructs unless s
 test('downgradeRp converts real rich RP11 samples to RP9 with native --compile, edit, GUI roundtrip, and Chrome load', async t => {
   const work = mkdtempSync(join(tmpdir(), 'zee-downgrade-check-'));
   try {
-    if (!existsSync(IPHONE_RP11) || !existsSync(TRAINING_RP11)) {
-      return t.skip('Local RP11 corpus files not present on host');
-    }
-
     for (const [tag, srcOrig] of [['iphone', IPHONE_RP11], ['training', TRAINING_RP11]]) {
+      if (!existsSync(srcOrig)) {
+        await t.test(tag,{skip:'Missing RP11 fixture: '+tag},()=>{});
+        continue;
+      }
       const copySrc = join(work, `${tag}-rp11.rp`);
       const outRp9 = join(work, `${tag}-rp9.rp`);
       copyFileSync(srcOrig, copySrc);
@@ -136,7 +136,7 @@ test('downgradeRp converts real rich RP11 samples to RP9 with native --compile, 
         assert.equal(nc.officialCompile?.status, 'accepted');
       }
 
-      if (tag === 'training' && nc.status !== 'unavailable') {
+      if (tag === 'training' && nc.status !== 'unavailable' && process.platform === 'darwin') {
         const info = readRp(file, { includeWidgets: true });
         const pageWithText = info.pages.find(p => p.widgets.some(w => w.name && w.text && w.text.length > 2));
         assert.ok(pageWithText, 'Expected editable widget on Training prototype');
