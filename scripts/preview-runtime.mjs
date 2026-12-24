@@ -18,7 +18,7 @@ import { readComputedWidgetStyle } from '../studio/prototype-runtime.mjs';
 import { previewCandidateNames, resolvePreviewSymbol, selectVerifyEngine } from './preview-contract.mjs';
 export { resolvePreviewSymbol, selectVerifyEngine } from './preview-contract.mjs';
 
-import { bindNativeSymbols, officialIdOf, readNativeWidgetMap } from './native-widget-identity.mjs';
+import { bindNativeSymbols, isVirtualNativeSymbol, officialIdOf, readNativeWidgetMap } from './native-widget-identity.mjs';
 import { decodeAxureData, scanOfficialInteractions, officialWidgetMapFile } from './official-interactions.mjs';
 
 const VIRTUAL_CLOCK_SHIM = `(() => {
@@ -460,6 +460,10 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   visible,
                   enabled: !input?.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.classList.contains('disabled'),
                   ...(input?.type === 'checkbox' || input?.type === 'radio' ? {checked:Boolean(input.checked),...(checkedVisual!==undefined?{checkedVisual}:{})} : {}),
+                  ...(checkGlyph?.width && checkGlyph?.height ? {
+                    renderedGlyph: {width:checkGlyph.width,height:checkGlyph.height},
+                    hitProbe:'glyph-center',
+                  } : {}),
                   ...(input?.tagName === 'SELECT' ? {selectedOptions:Array.from(input.selectedOptions,option=>option.value)} : {}),
                   hitTarget: Boolean(visible && receiver && el.contains(receiver) && outerHit(clientX,clientY)),
                   assetLoaded: Boolean(visible && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0),
@@ -942,7 +946,9 @@ function buildVerificationMap({ source, rp, baseline, html, runWorkflow }) {
     const symbols = native?.widgets && !nativeSymbols.size ? bindNativeSymbols(compiled.symbols, native.widgets) : compiled.symbols;
     for (const s of symbols) {
       const bound = nativeSymbols.get(s.logicalId ?? s.id);
-      nativeSymbols.set(s.logicalId ?? s.id, { ...s, ...(bound?.officialId ? { officialId: bound.officialId, native: bound.native } : {}) });
+      nativeSymbols.set(s.logicalId ?? s.id, { ...s, ...(bound?.officialId ? { officialId: bound.officialId, native: bound.native } : {}),
+        ...(isVirtualNativeSymbol(bound) ? { nativeRole: bound.nativeRole, native: [], display: null } : {}),
+        ...(bound?.nativeBindingMissing ? { nativeBindingMissing: true } : {}) });
     }
   }
   const pages = new Map((compiled?.pages ?? []).map(p => [p.id, p]));
@@ -974,6 +980,7 @@ function explicitPreviewTarget(map, target) {
 }
 
 function findWidgetMatch(observation, symbol, target, { allowHidden = false, rowIndex } = {}) {
+  if (observation.engine !== 'studio-html' && (isVirtualNativeSymbol(symbol) || symbol?.nativeBindingMissing)) return { candidates: [], widget: undefined };
   const pool = observation.widgets ?? [];
   const labelKey = value => String(value ?? '').replace(/[ \t\u00a0\u202f]+/g, ' ').trim();
   const widgetKeys = w => [w.name, w.id, w.scopedId, w.label, w.logicalAlias].filter(Boolean);
@@ -1961,12 +1968,25 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
           Object.entries(current.variables ?? {}).filter(([key, value]) => String(before.variables?.[key]) !== String(value))
         );
         if (finalMatch.widget) {
+          // The editor's native size is a separate measurement. RP9's exporter
+          // may size the repeater clone wrapper to its content, even when both
+          // AutoFit flags are false. Join only on the real native GUID; neither
+          // source dimensions nor the exported DOM's bounds are substitutes.
+          const nativeCheckable = activeEngine === 'official' && finalMatch.widget.renderedGlyph
+            ? map?.widgets?.find(w => w.officialId === finalMatch.widget.officialId && ['Checkbox','RadioButton'].includes(w.type))
+            : null;
           entry.observedWidget = {
             name: finalMatch.widget.name,
             text: finalMatch.widget.text,
             visible: finalMatch.widget.visible,
             panelState: finalMatch.widget.panelState,
             ...('hitTarget' in (step.expect ?? {}) ? {hitTarget:finalMatch.widget.hitTarget ?? null} : {}),
+            ...(nativeCheckable && Number.isFinite(nativeCheckable.w) && Number.isFinite(nativeCheckable.h)
+              ? {nativeGeometry:{width:nativeCheckable.w,height:nativeCheckable.h}} : {}),
+            ...(finalMatch.widget.renderedGlyph ? {
+              renderedGlyph:finalMatch.widget.renderedGlyph,
+              hitProbe:finalMatch.widget.hitProbe,
+            } : {}),
             ...('selectedOptions' in (step.expect ?? {}) ? {selectedOptions:finalMatch.widget.selectedOptions ?? null} : {}),
             ...('checked' in (step.expect ?? {}) && finalMatch.widget.checkedVisual!==undefined ? {checkedVisual:finalMatch.widget.checkedVisual} : {}),
             x: finalMatch.widget.x,
@@ -2159,9 +2179,13 @@ export async function runEgoPreview(input) {
   const task = await taskSpace(input.spaceId);
   const page = task.page(input.pageLabel ?? 'p1');
   const { map, steps } = input;
-  const names = [...new Set(map.symbols.flatMap(s => [s.name, s.display]).filter(Boolean))];
+  const names = [...new Set(map.symbols.filter(s => !isVirtualNativeSymbol(s)).flatMap(s => [s.name, s.display]).filter(Boolean))];
+  const officialIds = [...new Set(map.symbols.map(s => s.officialId).filter(Boolean))];
   const variables = [...new Set([...map.variables, ...steps.flatMap(s => s.expect?.variable ? [s.expect.variable] : [])])];
-  const observe = () => page.evaluate(observeAxure, { names, variables });
+  const observe = () => page.evaluate(observeAxure, { names, variables, officialIds });
+  const matches = (widget, symbol) => !!symbol && !isVirtualNativeSymbol(symbol) && !symbol.nativeBindingMissing &&
+    (symbol.officialId ? widget.officialId === symbol.officialId :
+      !!widget.name && [symbol.name, symbol.display].filter(Boolean).includes(widget.name));
   const timeout = input.timeoutMs ?? 5000;
   const history = [];
   const result = { status: 'completed', evidence: 'axure-browser-runtime', semanticHash: map.semanticHash,
@@ -2170,7 +2194,7 @@ export async function runEgoPreview(input) {
   try {
     if (input.url) await page.goto(input.url);
     const ready = new Function('args', `return (${observeAxure.toString()})(args).ready;`);
-    await page.waitForFunction(ready, { names, variables }, { timeout });
+    await page.waitForFunction(ready, { names, variables, officialIds }, { timeout });
     let before = await observe();
     if (!before.ready) throw Object.assign(new Error(before.reason), { code: 'E_PREVIEW_RUNTIME' });
     result.verification.nativePreviewObserved = true;
@@ -2178,8 +2202,8 @@ export async function runEgoPreview(input) {
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i], symbol = step.target ? resolvePreviewSymbol(map, step.target) : null;
       let current = await observe();
-      let candidates = symbol ? current.widgets.filter(w => [symbol.name, symbol.display].includes(w.name) && w.visible) : [];
-      if (symbol && step.expect?.visible === false) candidates = current.widgets.filter(w => [symbol.name, symbol.display].includes(w.name));
+      let candidates = symbol ? current.widgets.filter(w => matches(w, symbol) && w.visible) : [];
+      if (symbol && step.expect?.visible === false) candidates = current.widgets.filter(w => matches(w, symbol));
       let widget = candidates[step.rowIndex ?? 0];
       const entry = { index: i, action: step.action, target: symbol?.id ?? null, before: current, status: 'running' };
       history.push(entry);
@@ -2210,7 +2234,7 @@ export async function runEgoPreview(input) {
       let failures;
       do {
         current = await observe();
-        candidates = symbol && current.ready ? current.widgets.filter(w => [symbol.name, symbol.display].includes(w.name) && (step.expect?.visible === false || w.visible)) : [];
+        candidates = symbol && current.ready ? current.widgets.filter(w => matches(w, symbol) && (step.expect?.visible === false || w.visible)) : [];
         widget = candidates[step.rowIndex ?? 0];
         failures = current.ready ? previewMismatch(step, current, widget, map) : [{ field: 'runtime', expected: 'ready', actual: false }];
         if (!failures.length) break;
@@ -2234,7 +2258,7 @@ export async function runEgoPreview(input) {
     result.diagnostics = [{ code: error.code ?? 'E_PREVIEW_BROWSER', message: error.message, stepIndex: index ?? null,
       target: symbol?.id ?? step?.target ?? null, ...symbol?.context,
       actual: observed ? { page: observed.page, variables: observed.variables,
-        widgets: observed.widgets?.filter(w => symbol && [symbol.name, symbol.display].includes(w.name)),
+        widgets: observed.widgets?.filter(w => symbol && matches(w, symbol)),
         events: observed.events?.slice(-5), errors: observed.errors } : null,
       expected: step?.expect ?? null,
       nextAction: '对照实际变量变化、可见状态和源码事件；未触发的绑定可用 explain_binding 查看编译刷新关系。' }];

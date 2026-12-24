@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {generateCreativeDesign} from '../studio/creative-delivery.mjs';
-import {generatePrototype} from '../scripts/mcp-tools.mjs';
+import {callCommandTool,generatePrototype} from '../scripts/mcp-tools.mjs';
 import {exportStudioDocumentToRp} from '../studio/export-rp.mjs';
 import {StudioDocumentStore} from '../studio/commands.mjs';
 import {verifyOfficialPreview} from '../scripts/authoring-workflow.mjs';
@@ -12,6 +12,7 @@ import {readRp} from '../scripts/rp-read.mjs';
 import {readRecords,replaceRecord,encodeRecord} from '../scripts/rp-records.mjs';
 import {parsePayload,encodePayload,field} from '../scripts/parse-payload.mjs';
 import {syncNativeRpToStudio} from '../studio/sync-native.mjs';
+import {bindNativeSymbols,isVirtualNativeSymbol,readNativeWidgetMap} from '../scripts/native-widget-identity.mjs';
 
 const read=rp=>readRp(readFileSync(rp),{full:true,includeLayout:true});
 const symbols=rp=>JSON.parse(readFileSync(rp+'.baseline.json','utf8')).sourceMap;
@@ -27,11 +28,33 @@ test('full-canvas aliases, split borders and row-template paint lower to actual 
  const mapping={native:{datasets:{loans:[{id:'a',title:'期刊A',picked:true},{id:'b',title:'期刊B',picked:false}]}},pages:{page_1:{repeaters:{rows:{id:'loans',name:'借阅记录',reason:'每条独立选择与记录',dataset:'loans',key:'id',rows:['ra','rb'],fields:{ta:'title',ca:{column:'picked',property:'checked'}}}}}}};
  const g=await generateCreativeDesign({cwd,output,design:{draft:frozen.draft,mapping}});assert.equal(g.status,'completed',JSON.stringify(g).slice(0,5000));assert.equal(g.editorHandoff.status,'passed');
  const r=read(output),by=id=>symbols(output).find(s=>s.id==='page_1/'+id);
- for(const id of ['outer','inner']){const s=by(id);assert.equal(s.nativeRole,'canvas-paint-alias');assert.equal(s.paintAliasOf,'page_1/root');assert.equal(s.native.length,0);assert(s.nativePage.guid);}
+ assert.equal(by('root').display,null);assert.equal(by('root').nativeRole,'page-canvas');assert(by('root').name&&by('root').nativePage.guid);
+ for(const id of ['outer','inner']){const s=by(id);assert.equal(s.display,null);assert(s.name&&s.label===id);assert.equal(s.nativeRole,'canvas-paint-alias');assert.equal(s.paintAliasOf,'page_1/root');assert.equal(s.native.length,0);assert(s.nativePage.guid);}
  for(const [id,rect,fill] of [['header',[20,22,420,44],'#DDE6EF'],['loans/item/ra',[0,0,420,48],'#FFFFFF']]){
-  const s=by(id),w=findNative(r,s);assert.equal(s.nativeRole,'layout-box');assert.equal(s.native.length,1);assert.equal(w.type,'VectorShape');assert.equal(w.name,'');assert.deepEqual([w.x,w.y,w.w,w.h],rect);assert.equal(w.nativeLayout.fill,fill);bottomOnly(w);
+  const s=by(id),w=findNative(r,s);assert.equal(s.nativeRole,'layout-box');assert.equal(s.native.length,1);assert.equal(s.display,'');assert.equal(w.type,'VectorShape');assert.equal(w.name,'');assert.deepEqual([w.x,w.y,w.w,w.h],rect);assert.equal(w.nativeLayout.fill,fill);bottomOnly(w);
  }
- assert.equal(findNative(r,by('named')).type,'Layer');assert.equal(findNative(r,by('selectall')).type,'Checkbox');
+ assert.equal(by('named').display,'业务信息');assert.equal(findNative(r,by('named')).type,'Layer');
+ const legacy=JSON.parse(readFileSync(output+'.baseline.json','utf8'));
+ for(const s of legacy.sourceMap.filter(s=>s.display===null))s.display=s.nativeRole==='page-canvas'?s.name:'';
+ const oldBaseline=join(cwd,'old.baseline.json');writeFileSync(oldBaseline,JSON.stringify(legacy));
+ const loaded=readNativeWidgetMap(output,oldBaseline).symbols;
+ for(const id of ['root','outer','inner']){const s=loaded.find(s=>s.id==='page_1/'+id);assert.equal(s.display,null);assert(!s.officialId);assert.equal(s.native.length,0);assert.equal(s.name,by(id).name);}
+ const real=loaded.find(s=>s.id==='page_1/header');assert.equal(real.display,'');assert(real.officialId);
+ const [missing]=bindNativeSymbols([real],[]);assert.equal(missing.display,'');assert(missing.nativeBindingMissing);assert(!isVirtualNativeSymbol(missing));assert(!Object.hasOwn(missing,'officialId'));
+ assert.equal(missing.unboundNative[0].guid,real.native[0].guid);assert(!Object.hasOwn(missing.unboundNative[0],'officialId'));
+ const restored=bindNativeSymbols([missing],readNativeWidgetMap(output).widgets)[0];assert.equal(restored.officialId,real.officialId);assert(!restored.nativeBindingMissing);assert(!restored.unboundNative);
+ const inspect=args=>callCommandTool('rp_inspect',{path:output,...args});
+ for(const id of ['page_1/root','page_1/outer','page_1/inner']){
+   assert.equal(inspect({view:'locate',query:id}).structuredContent.total,0);
+   for(const target of [{logicalId:id},{query:id},{name:id}]){
+     const response=inspect({view:'widget',target});assert(response.isError,JSON.stringify(response));assert(!/Cannot read properties|null.*length/.test(JSON.stringify(response)));assert.match(JSON.stringify(response),/匹配 0 个元件|没有匹配元件/);
+   }
+   assert.equal(inspect({view:'interactions',widget:id}).structuredContent.total,0);
+ }
+ const resolved=inspect({view:'widget',target:{logicalId:'page_1/selectall'}});assert(!resolved.isError,JSON.stringify(resolved));assert.equal(resolved.structuredContent.type,'Checkbox');
+
+ assert.equal(JSON.parse(readFileSync(oldBaseline,'utf8')).sourceMap.find(s=>s.id==='page_1/root').display,by('root').name);
+ assert.equal(findNative(r,by('selectall')).type,'Checkbox');
  assert.equal(findNative(r,by('loans/item/ca')).type,'Checkbox');assert.equal(findNative(r,by('loans/item/ta')).type,'VectorShape');
  assert(!r.containedWidgets.some(w=>w.type==='Layer'),'native Repeater owns the row; no extra row group');
  const at=(id,i)=>'page_1/loans/item/'+id+'['+i+']',source=join(output+'.source','source.json');
@@ -45,7 +68,7 @@ test('full-canvas aliases, split borders and row-template paint lower to actual 
  const pageStyle=graph.objects.get(field(pageObject.body,'page-style').value),fill=field(field(pageStyle.body,'PropList').items.find(it=>(field(it,'DOAName').value&0x3fffffff)===7),'Value');
  field(fill,'fill-color').value=0xffced8e5;const edited=join(cwd,'native-edit.rp');writeFileSync(edited,replaceRecord(buf,record,encodeRecord(record,record.strings,encodePayload(graph.roots))));
  const store=new StudioDocumentStore(JSON.parse(readFileSync(join(output+'.source','studio-document.json'),'utf8')));
- const args={store,rpPath:edited,baselinePath:output+'.baseline.json',projectDir:cwd};
+ const args={store,rpPath:edited,baselinePath:oldBaseline,projectDir:cwd};
  const preview=await syncNativeRpToStudio({...args,mode:'preview'});assert(preview.ok);assert.deepEqual(preview.commands.filter(c=>c.properties?.fill==='#CED8E5').map(c=>c.nodeId).sort(),['page_1/inner','page_1/outer','page_1/root']);
  const divergent=new StudioDocumentStore(structuredClone(store.doc));
  assert(divergent.applyTransaction({commands:[{type:'addNode',pageId:'page_1',index:0,node:{type:'box',id:'inserted',x:0,y:0,w:40,h:40,fill:'#123456'}}]}).ok);
@@ -71,5 +94,5 @@ test('later same-color cover and unpainted row bounds remain real; aliases never
  const r=read(rp),by=id=>symbols(rp).find(s=>s.id==='home/'+id);
  const cover=findNative(r,by('cover'));assert.equal(cover.type,'VectorShape');assert.equal(cover.nativeLayout.fill,'#E6EBF2');assert.notEqual(by('cover').nativeRole,'canvas-paint-alias');
  assert.equal(findNative(r,by('list/item/row')).type,'Layer','transparent template extent must be retained');
- assert.equal(findNative(r,by('named')).type,'Layer');
+ assert.equal(by('named').display,'业务分组');assert.equal(findNative(r,by('named')).type,'Layer');
 });

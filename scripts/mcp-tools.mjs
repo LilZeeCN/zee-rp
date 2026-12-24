@@ -26,7 +26,7 @@ import { setWidgetNames } from './name-widget.mjs';
 import { listCustomStyles, renameCustomStyle, rebindWidgets, widgetSelector } from './custom-styles.mjs';
 import { EVENTS, addInteractionsBatch, loadBaselineMap, resolveBaselineTarget } from './ix-actions.mjs';
 import { auditNativeHandoff, lintInteractionSpecs, lintNativeInteractions } from './interaction-lint.mjs';
-import { bindNativeSymbols, nativeWidgetIdentities, officialIdOf, readSourceBaseline, saveIdentityBaseline } from './native-widget-identity.mjs';
+import { bindNativeSymbols, isVirtualNativeSymbol, nativeWidgetIdentities, officialIdOf, readSourceBaseline, saveIdentityBaseline } from './native-widget-identity.mjs';
 import { patchNativeProgram } from './native-program-patch.mjs';
 import { compilePrototype, buildInteractiveRp, reportPrototypeProgress } from './proto.mjs';
 import { expandSpec, pasteAxvg } from './axvg.mjs';
@@ -657,7 +657,7 @@ const candidateList = items => items.map(m =>
 
 function matchByLogicalId(state, pool, logicalId, pageFilter) {
   const cleanId = String(logicalId ?? '').replace(/^@/, '').replace(/\./g, '/').trim();
-  if (!cleanId) return [];
+  if (!cleanId) return { hits: [] };
   if (state.sourceFile && pathExists(`${state.sourceFile}.baseline.json`)) {
     try {
       const baseMeta = JSON.parse(readFileSync(`${state.sourceFile}.baseline.json`, 'utf8'));
@@ -667,10 +667,17 @@ function matchByLogicalId(state, pool, logicalId, pageFilter) {
         return lid === cleanId || shortId === cleanId || lid.endsWith(`/${cleanId}`);
       });
       if (mapEntries.length > 0) {
+        const exact = mapEntries.filter(sym => (sym.logicalId ?? sym.id) === cleanId);
+        const matching = exact.length ? exact : mapEntries;
+        if (matching.every(isVirtualNativeSymbol)) {
+          // An explicit logical ID must not resolve to an unrelated actual
+          // object; ordinary text/name searches can still use direct matches.
+          return { hits: [], noNative: Boolean(exact.length || String(logicalId).startsWith('@')) };
+        }
         const nativeLocs = [];
         const symNames = new Set();
-        for (const sym of mapEntries) {
-          for (const loc of sym.native ?? []) {
+        for (const sym of matching.filter(sym => !isVirtualNativeSymbol(sym))) {
+          for (const loc of [...(sym.native ?? []), ...(sym.unboundNative ?? [])]) {
             if (Number.isInteger(loc?.record) && Number.isInteger(loc?.id)) nativeLocs.push(loc);
           }
           for (const cand of [sym.display, sym.label, sym.name]) {
@@ -681,25 +688,26 @@ function matchByLogicalId(state, pool, logicalId, pageFilter) {
           const byNative = pool.filter(w => nativeLocs.some(loc =>
             loc.guid ? w.guid === loc.guid : w.record === loc.record && w.id === loc.id
           ));
-          if (byNative.length > 0 || nativeLocs.some(loc => loc.guid)) return byNative;
+          if (byNative.length > 0 || nativeLocs.some(loc => loc.guid)) return { hits: byNative,
+            ...(!byNative.length && (exact.length || String(logicalId).startsWith('@')) ? { noNative: true } : {}) };
         }
         const byLineShape = pool.filter(w => w.type !== 'Layer' && [...symNames].some(nm => w.name === `${nm}-l1`));
-        if (byLineShape.length > 0) return byLineShape;
+        if (byLineShape.length > 0) return { hits: byLineShape };
         const byNonLayer = pool.filter(w => w.type !== 'Layer' && symNames.has(w.name));
-        if (byNonLayer.length > 0) return byNonLayer;
+        if (byNonLayer.length > 0) return { hits: byNonLayer };
         const byAnySymName = pool.filter(w => symNames.has(w.name) || [...symNames].some(nm => w.name === `${nm}-l1`));
-        if (byAnySymName.length > 0) return byAnySymName;
+        if (byAnySymName.length > 0) return { hits: byAnySymName };
       }
     } catch {}
   }
   const lineHits = pool.filter(w => w.name === `${cleanId}-l1`);
-  if (lineHits.length > 0) return lineHits;
+  if (lineHits.length > 0) return { hits: lineHits };
   const escaped = cleanId.split('/').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const primaryRe = new RegExp(`^(?:txt|btn|badge|inp|img|panel|rep|line)-${escaped}-[0-9a-f]{12}(?:-l1)?$`, 'i');
   const primaryHits = pool.filter(w => primaryRe.test(w.name));
-  if (primaryHits.length > 0) return primaryHits;
+  if (primaryHits.length > 0) return { hits: primaryHits };
   const anyCompilerRe = new RegExp(`^(?:grp(?:-box)?|bg(?:-box)?|txt|btn|badge|inp|img|panel|rep|line)-${escaped}-[0-9a-f]{12}(?:-l1)?$`, 'i');
-  return pool.filter(w => anyCompilerRe.test(w.name));
+  return { hits: pool.filter(w => anyCompilerRe.test(w.name)) };
 }
 
 function resolvePageFilter(state, requestedPage) {
@@ -726,7 +734,8 @@ function locateCandidates(state, filter) {
   });
   if (filter.query === undefined) return basePool;
   const direct = basePool.filter(item => item.name.includes(filter.query) || item.fullText.includes(filter.query));
-  const logical = matchByLogicalId(state, basePool, filter.query, filter.page);
+  const { hits: logical, noNative } = matchByLogicalId(state, basePool, filter.query, filter.page);
+  if (noNative) return []; // Known logical identity without a native widget.
   if (logical.length === 0) return direct;
   const seen = new Set(direct.map(w => `${w.record}:${w.id}:${w.container.join('/')}`));
   const merged = [...direct];
@@ -755,7 +764,7 @@ function resolveTarget(state, target) {
     return hits[0];
   }
   if (filter.logicalId !== undefined) {
-    const hits = matchByLogicalId(state, widgetIndex(state).filter(w => filter.page === undefined || w.page === filter.page), filter.logicalId, filter.page);
+    const { hits } = matchByLogicalId(state, widgetIndex(state).filter(w => filter.page === undefined || w.page === filter.page), filter.logicalId, filter.page);
     if (hits.length !== 1) throw new Error(`logicalId ${filter.logicalId} 匹配 ${hits.length} 个元件，请指定完整 page/id 或使用 guid。`);
     return hits[0];
   }
@@ -772,7 +781,7 @@ function resolveTarget(state, target) {
   if (filter.name !== undefined) {
     const basePool = widgetIndex(state).filter(w => (filter.page === undefined || w.page === filter.page) && (filter.type === undefined || w.type.toLowerCase() === filter.type.toLowerCase()));
     let matches = basePool.filter(w => w.name === filter.name);
-    if (matches.length === 0) matches = matchByLogicalId(state, basePool, filter.name, filter.page);
+    if (matches.length === 0) matches = matchByLogicalId(state, basePool, filter.name, filter.page).hits;
     if (matches.length === 1) return matches[0];
     const error = new Error(`精确名称「${filter.name}」匹配 ${matches.length} 个元件；请用 locate 的 record+id。`);
     error.candidates = matches.map(candidateView);
@@ -780,7 +789,7 @@ function resolveTarget(state, target) {
   }
   let matches = locateCandidates(state, filter);
   if (matches.length > 1 && filter.query !== undefined) {
-    const logicalHits = matchByLogicalId(state, matches, filter.query, filter.page);
+    const { hits: logicalHits } = matchByLogicalId(state, matches, filter.query, filter.page);
     if (logicalHits.length === 1) matches = logicalHits;
   }
   if (matches.length === 0) throw new Error(`没有匹配元件（过滤条件 ${JSON.stringify(filter)}）；用 locate 查看候选`);
@@ -3758,8 +3767,8 @@ const sessionHandlers = {
         throw new Error(`页面「${page}」不存在；现有页面：${state.rp.pages.map(p => p.name).join('、')}`);
       }
       const index = widgetIndex(state).filter(w => w.interactions?.length && (page === undefined || w.page === page));
-      const matches = widget === undefined ? index : matchByLogicalId(state, index, widget, page);
-      const selectedWidgets = widget === undefined || matches.length ? matches
+      const { hits: matches, noNative } = widget === undefined ? { hits: index } : matchByLogicalId(state, index, widget, page);
+      const selectedWidgets = widget === undefined || matches.length || noNative ? matches
         : index.filter(w => w.name === widget || String(w.id) === widget);
       const owners = pages.flatMap(p => [
         ...(widget === undefined && p.interactions?.length ? [{ kind: 'page', page: p.name, record: p.record, interactions: p.interactions }] : []),

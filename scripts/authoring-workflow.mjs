@@ -47,7 +47,7 @@ import { reviewImageStructure } from './image-structure.mjs';
 import { findChromeExecutable } from '../studio/cdp.mjs';
 import { listImplementationFiles, updateFileHash } from '../studio/source-fingerprint.mjs';
 
-import { readNativeWidgetMap } from './native-widget-identity.mjs';
+import { isVirtualNativeSymbol, readNativeWidgetMap } from './native-widget-identity.mjs';
 import { scanOfficialInteractions, officialWidgetMapFile } from './official-interactions.mjs';
 import { nativeHostReadiness } from '../tools/native-assembly/bridge.mjs';
 
@@ -655,6 +655,8 @@ export async function exportPrototype({ rp, output, cwd, projectDir, baseline, i
       const symbols = widgetMap.symbols.map(s => ({
         id: s.id, logicalId: s.logicalId, label: s.label, name: s.name, display: s.display, pageId: s.pageId, pageName: s.pageName,
         officialId: s.officialId,
+        ...(isVirtualNativeSymbol(s) ? { nativeRole: s.nativeRole, native: [] } : {}),
+        ...(s.nativeBindingMissing ? { nativeBindingMissing: true } : {}),
       }));
       try { writeFileSync(widgetMapPath, JSON.stringify({ version: 1, symbols }) + '\n', { flag: 'wx' }); }
       catch (error) {

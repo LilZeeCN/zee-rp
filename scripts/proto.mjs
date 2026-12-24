@@ -41,6 +41,7 @@ import { readRecords, encodeRecord, replaceRecord, replaceRecords, appendPackage
 import { parsePayload, encodePayload, field } from './parse-payload.mjs';
 import { guidKey } from './duplicate-page.mjs';
 import { assertNotProtected } from './engine.mjs';
+import { normalizeNativeDisplay } from './native-widget-identity.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROTO_PY = join(HERE, 'proto.py');
@@ -935,6 +936,8 @@ export function buildInteractiveRp(
     loc.container = w?.container ?? [];
     if (w?.guid) loc.guid = w.guid;
   }
+  // Final metadata describes actual native objects, not pre-assembly names.
+  for (let i = 0; i < sourceMap.length; i++) sourceMap[i] = normalizeNativeDisplay(sourceMap[i]);
   const layerCount = nativeWidgets.filter(w => w.type === 'Layer').length;
   const dynamicPanelCount = nativeWidgets.filter(w => w.type === 'DynamicPanel').length;
 

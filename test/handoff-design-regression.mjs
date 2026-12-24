@@ -81,9 +81,21 @@ const root=s.pages[0].root, rep=root.children[1];rep.pageSize=1;
 const cb=rep.template.children.find(n=>n.id==='ck');
 cb.on={click:{cases:[{label:'Check current row',when:'=@ck.checked === true',actions:[{type:'set-variable',variable:'rowKey',value:'=item.id'},{type:'data-update',target:'rep',where:'=item.id === $rowKey',set:{ready:true}}]},{label:'Clear current row',else:true,actions:[{type:'set-variable',variable:'rowKey',value:'=item.id'},{type:'data-update',target:'rep',where:'=item.id === $rowKey',set:{ready:false}}]}]}};
 const btn=(id,x,text,onClick)=>({type:'button',id,x,y:430,w:150,h:38,text,onClick});
-root.children.push(btn('next',20,'Next',[{type:'data-page',target:'rep',page:'next'}]),btn('prev',180,'Previous',[{type:'data-page',target:'rep',page:'previous'}]),btn('sort',340,'Descending',[{type:'data-sort',target:'rep',column:'id',direction:'descending'}]),btn('filter',500,'Filter ready',[{type:'data-filter',target:'rep',name:'done',where:'=item.ready'}]),btn('restore',660,'Restore',[{type:'data-clear-filter',target:'rep',name:'done'},{type:'data-clear-sort',target:'rep'}]));
+root.children.push({id:'page_ck',name:'Page check',type:'checkbox',x:1050,y:430,w:22,h:22,text:'',checked:false},btn('next',20,'Next',[{type:'data-page',target:'rep',page:'next'}]),btn('prev',180,'Previous',[{type:'data-page',target:'rep',page:'previous'}]),btn('sort',340,'Descending',[{type:'data-sort',target:'rep',column:'id',direction:'descending'}]),btn('filter',500,'Filter ready',[{type:'data-filter',target:'rep',name:'done',where:'=item.ready'}]),btn('restore',660,'Restore',[{type:'data-clear-filter',target:'rep',name:'done'},{type:'data-clear-sort',target:'rep'}]));
 const source=join(dir,'selection-views.json');writeFileSync(source,JSON.stringify(s));const rp=join(dir,'selection-views.rp');const built=generatePrototype({source,output:rp,cwd:dir,compact:false});assert.equal(built.status,'completed',JSON.stringify(built.diagnostics??built).slice(0,3000));
 const a=id=>'sheet/rep/item/'+id+'[0]';const ck=checked=>({action:'expect',target:a('ck'),expect:{checked}});const lbl=text=>({action:'expect',target:a('rowID'),expect:{text}});const click=target=>({action:'click',target});
-const steps=[lbl('Row 1'),ck(true),click('next'),lbl('Row 2'),ck(false),click(a('ck')),ck(true),click('prev'),lbl('Row 1'),ck(true),click('sort'),lbl('Row 3'),ck(false),click('next'),lbl('Row 2'),ck(true),click('filter'),lbl('Row 2'),ck(true),click(a('ck')),lbl('Row 1'),ck(true),click('restore'),lbl('Row 1'),ck(true),click('next'),lbl('Row 2'),ck(false)];
-for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){const r=await verifyOfficialPreview({source,rp,cwd:dir,engine,page:'Rows',fast:true,noCache:true,proofDirectory:false,timeoutMs:2000,viewport:{width:1280,height:600},steps});assert.equal(r.status,'completed',JSON.stringify((r.steps??[]).filter(s=>s.status!=='passed')));assert.equal(r.passed,steps.length);if(engine==='official')assert(r.steps.some(step=>step.observedWidget?.checkedVisual===true), 'official visual check must be independently observed');}
+const steps=[{action:'expect',target:'page_ck',expect:{checked:false,hitTarget:true}},{action:'click',target:'page_ck'},{action:'expect',target:'page_ck',expect:{checked:true} },lbl('Row 1'),ck(true),click('next'),lbl('Row 2'),ck(false),click(a('ck')),ck(true),click('prev'),lbl('Row 1'),ck(true),click('sort'),lbl('Row 3'),ck(false),click('next'),lbl('Row 2'),ck(true),click('filter'),lbl('Row 2'),ck(true),click(a('ck')),lbl('Row 1'),ck(true),click('restore'),lbl('Row 1'),ck(true),click('next'),lbl('Row 2'),ck(false)];
+for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){const r=await verifyOfficialPreview({source,rp,cwd:dir,engine,page:'Rows',fast:true,noCache:true,proofDirectory:false,timeoutMs:2000,viewport:{width:1280,height:600},steps});assert.equal(r.status,'completed',JSON.stringify((r.steps??[]).filter(s=>s.status!=='passed')));assert.equal(r.passed,steps.length);if(engine==='official'){
+   const pageCheck=r.steps[0].observedWidget;
+   const rowCheck=r.steps[4].observedWidget;
+   assert.equal(pageCheck.hitProbe,'glyph-center');
+   assert.deepEqual(pageCheck.nativeGeometry,{width:22,height:22});
+   assert.deepEqual(pageCheck.renderedGlyph,{width:12,height:12});
+   assert.deepEqual(rowCheck.nativeGeometry,{width:103,height:31});
+   assert.deepEqual(rowCheck.renderedGlyph,{width:12,height:12});
+   assert.equal(rowCheck.hitProbe,'glyph-center');
+   assert(rowCheck.domHeight>0&&rowCheck.domWidth>0);
+   assert.notEqual(rowCheck.domHeight,rowCheck.nativeGeometry.height,'the native authored height must not overwrite the measured official DOM height');
+   assert(r.steps.some(step=>step.observedWidget?.checkedVisual===true), 'official visual check must be independently observed');
+ }}
 });

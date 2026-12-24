@@ -30,7 +30,8 @@ test('measured HTML body is native page paint, static boxes lose only layout lay
  const p=read(output).pages[0],by=id=>map(output).find(s=>s.id==='page_1/'+id);
  assert.equal(p.nativePageStyle.background,'#DCE9F1');assert.deepEqual([p.nativePageStyle.w,p.nativePageStyle.h],[520,360]);assert.equal(p.nativePageStyle.alignment,'left');
  assert.equal(by('root').nativeRole,'page-canvas');assert.equal(by('root').native.length,0);assert(!p.widgets.some(w=>/bg-frame-grp-root|^grp-root$|^bg-grp-root$/.test(w.name)));
- assert.equal(by('flow').nativeRole,'layout-box');assert.equal(by('flow').native.length,0);
+ assert.equal(by('flow').nativeRole,'layout-box');assert.equal(by('flow').native.length,0);assert.equal(by('flow').display,null);assert(by('flow').name);assert(by('root').nativePage.guid);assert.equal(by('root').display,null);
+ assert.equal(by('paint').display,'');assert(by('paint').native[0].guid);assert.equal(by('named').display,'保留业务组');
  const paint=widget(p,by('paint')),ink=widget(p,by('ink')),named=widget(p,by('named')),modal=widget(p,by('modal')),input=widget(p,by('input'));
  assert.equal(paint.type,'VectorShape');assert.equal(paint.nativeLayout.fill,'#F5F8F9');assert.deepEqual([paint.x,paint.y,paint.w,paint.h],[20,49,220,75]);assert.equal(ink.x,33);assert.equal(ink.y,59);
  assert.equal(named.type,'Layer');assert(named.nativeLayout.childIds.includes(widget(p,by('namedText')).id));

@@ -5,6 +5,18 @@ import { readRp } from './rp-read.mjs';
 
 export const officialIdOf = guid => typeof guid === 'string' && /^[0-9a-f]{32}$/i.test(guid) ? guidKey(guid.toLowerCase()) : null;
 
+// A source identity may contribute page paint or layout without owning a native widget.
+// An empty name belongs to an actual anonymous widget; null means no widget to name.
+export const isVirtualNativeSymbol = symbol =>
+  ['page-canvas', 'canvas-paint-alias', 'layout-box'].includes(symbol?.nativeRole) &&
+  Array.isArray(symbol.native) && symbol.native.length === 0 && !symbol.nativeBindingMissing && !symbol.unboundNative?.length;
+
+export function normalizeNativeDisplay(symbol) {
+  if (!isVirtualNativeSymbol(symbol)) return symbol;
+  const { officialId, ...rest } = symbol;
+  return { ...rest, display: null };
+}
+
 export function readSourceBaseline(rp, explicit) {
   const path = explicit ?? (rp ? `${rp}.baseline.json` : null);
   if (!path) return null;
@@ -13,7 +25,11 @@ export function readSourceBaseline(rp, explicit) {
     if (explicit) throw new Error(`找不到基线文件：${path}`);
     return null;
   }
-  return JSON.parse(readFileSync(path, 'utf8'));
+  const baseline = JSON.parse(readFileSync(path, 'utf8'));
+  // Older generated baselines conflated these roles with anonymous/technical names.
+  if (Array.isArray(baseline.sourceMap)) baseline.sourceMap = baseline.sourceMap.map(normalizeNativeDisplay);
+  if (Array.isArray(baseline.rp1SourceMap)) baseline.rp1SourceMap = baseline.rp1SourceMap.map(normalizeNativeDisplay);
+  return baseline;
 }
 
 export function nativeWidgetIdentities(rp) {
@@ -33,17 +49,25 @@ export function bindNativeSymbols(symbols, widgets) {
   const byRecord = new Map(widgets.map(w => [`${w.record}:${w.id}`, w]));
   const byGuid = new Map(widgets.map(w => [w.guid, w]));
   return symbols.map(s => {
-    const native = (s.native ?? []).map(loc => {
+    const unboundNative = [];
+    const native = [...(s.native ?? []), ...(s.unboundNative ?? [])].map(loc => {
       const widget = loc.guid ? byGuid.get(loc.guid) : byRecord.get(`${loc.record}:${loc.id}`);
-      return !widget || (s.pageName && widget.page && s.pageName !== widget.page && !loc.guid) ? null : {
-        ...loc, record: widget.record, id: widget.id, guid: widget.guid, officialId: widget.officialId,
-      };
+      if (!widget || (s.pageName && widget.page && s.pageName !== widget.page && !loc.guid)) {
+        const { officialId, ...formerRef } = loc;
+        unboundNative.push(formerRef);
+        return null;
+      }
+      return { ...loc, record: widget.record, id: widget.id, guid: widget.guid, officialId: widget.officialId };
     }).filter(Boolean);
     // Some RP/1 symbols are drawn by several objects (for example a box and
     // its decoration). Keep the primary object's GUID ahead of its pieces.
     const primary = native.find(loc => byGuid.get(loc.guid)?.name && [s.name, s.nativeName, s.display].includes(byGuid.get(loc.guid).name))
       ?? native.find(loc => byGuid.get(loc.guid)?.type !== 'Layer') ?? native[0];
-    return { ...s, logicalId: s.logicalId ?? s.id, native, ...(primary ? { officialId: primary.officialId } : {}) };
+    const { officialId, unboundNative: formerUnbound, nativeBindingMissing, ...symbol } = normalizeNativeDisplay(s);
+    return { ...symbol, logicalId: s.logicalId ?? s.id, native,
+      ...(unboundNative.length ? { unboundNative } : {}),
+      ...(!native.length && (unboundNative.length || nativeBindingMissing) ? { nativeBindingMissing: true } : {}),
+      ...(primary ? { officialId: primary.officialId } : {}) };
   });
 }
 

@@ -96,6 +96,8 @@ page #details
 
 要验证改动确实有效，可以用 `zee-rp preview-compare 原始.rp 录制.json 改稿.rp --checks 断言.json`。断言是 `expect` 步骤数组；`hitTarget` 检查官方预览中控件的点击位置有没有被挡住。只有同一操作下改前复现、改后通过指定断言，报告才标记为已验证。
 
+官方复选框/单选框的 `nativeGeometry`（匹配 .rp 原生控件的宽高）、`domWidth/domHeight`（导出 DOM 外框，浏览器 CSS 像素）和 `renderedGlyph`（实际图标宽高，CSS 像素）可能不同。`hitProbe: "glyph-center"` 表示 `hitTarget` 检查图标中心，并不保证整个外框都能触发勾选。
+
 旧工程打开正常、按 F5 却报错时，可先运行 `zee-rp repair-rp 旧工程.rp 修复副本.rp --json`。结构完整时，`preview-defaults` 表示只补齐了空的 HTML 预览配置，`unchanged` 表示原样复制。损坏文件走 `salvage` 重建，请检查丢弃清单。MCP 的 `axure_open` 会自动在工作副本补齐空配置，用 `axure_save` 另存到新路径后再用 Axure 预览。原文件保持不变。
 
 ### 一条命令安装（直接来自 GitHub）
