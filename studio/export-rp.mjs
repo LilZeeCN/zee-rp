@@ -388,6 +388,8 @@ export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set
   const nodeAlignmentDetails = [];
 
   const missing = [], scopes = new Map(sourceMap.map(s=>[s.id,s.native || []])), roles=new Map(sourceMap.map(s=>[s.id,s.nativeRole]));
+  const paintAliases=new Map(sourceMap.filter(s=>s.nativeRole==='canvas-paint-alias').map(s=>[s.id,s]));
+  const opaqueColor=color=>typeof color==='string'?color.toUpperCase().replace(/^(#[0-9A-F]{6})FF$/,'$1'):null;
   const widgets = new Map();
   for (const page of rpSummary.pages)
     for (const widget of page.widgets) widgets.set(page.record+':'+widget.id,widget);
@@ -399,6 +401,17 @@ export function verifyRpGeometry(scene,rpSummary,sourceMap,canvasRoots = new Set
       if (!resNode.visible || resNode.type === 'phone-shell' || resNode.id === `${pgScene.id}_screen`) continue;
       visible++;
       if (canvasRoots.has(resNode.scopedId)) { containers++; continue; }
+      const alias=paintAliases.get(nativeScope(resNode));
+      if(alias){
+        const page=rpSummary.pages.find(p=>p.guid===alias.nativePage?.guid),style=page?.nativePageStyle;
+        const noStroke=!resNode.strokeWidth||!resNode.stroke||resNode.stroke==='transparent'||/^#[0-9a-f]{6}00$/i.test(resNode.stroke);
+        if(canvasRoots.has(alias.paintAliasOf)&&alias.paintAliasOf.startsWith(pgScene.id+'/')&&style&&
+          !alias.native?.length&&opaqueColor(resNode.fill)===opaqueColor(style.background)&&
+          noStroke&&!resNode.radius&&(resNode.opacity??1)===1&&
+          resNode.pageGlobalX===0&&resNode.pageGlobalY===0&&resNode.w===style.w&&resNode.h===style.h){
+          containers++;continue;
+        }
+      }
       const refs = scopes.get(nativeScope(resNode)) || [];
       const candidates = refs.flatMap(ref=>{
         const w = widgets.get(ref.record+':'+ref.id);
@@ -1187,7 +1200,7 @@ function resolvedTreeToRp1Node(node, pageId, compatEntries, { omitRootXY = false
 
   const out = {
     id: node.id,
-    ...(typeof node.name==='string'&&node.name!==node.id ? { name:node.name } : {}),
+    ...(typeof node.name==='string'&&(node.name!==node.id||node._explicitName===true) ? { name:node.name } : {}),
     // Studio already expanded these macros. Send their resolved editable tree,
     // otherwise the native compiler would reject/expand it a second time.
     type: ['instance', 'card', 'spacer', 'divider', 'stat-row', 'list-item'].includes(node.type) || STUDIO_SOURCE_ONLY_MACROS.has(node.type) ? 'box' : node.type,
@@ -1583,6 +1596,7 @@ function assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets) {
       ...(pgScene.device ? { device: pgScene.device } : {}),
       ...(isPhoneShell ? {} : { canvas: { w: pgScene.board.screenW, h: pgScene.board.screenH } }),
       ...(authored?.canvasRoot===true ? { canvasRoot:true } : {}),
+      ...(authored?.anonymousStatic===true ? { anonymousStatic:true } : {}),
       ...(pageEvents ? { on: pageEvents } : {}),
       ...(authored?.bindings ? { bindings: structuredClone(authored.bindings) } : {}),
       ...(authored?.views ? { views: structuredClone(authored.views) } : {}),
@@ -1907,7 +1921,8 @@ async function buildStudioExport(doc,projectDir,staged,dest) {
     buildRes.rpSha256 = baseline.rpSha256;
 
     // Read back the generated .rp and run structural & geometry alignment verification
-    const rpSummary = readRp(finalBytes, { path: absOutRp, includeMasterWidgets: true, includeVectors: true });
+    const rpSummary = readRp(finalBytes, { path: absOutRp, includeMasterWidgets: true, includeVectors: true,
+      includeLayout: buildRes.sourceMap.some(s=>s.nativeRole==='canvas-paint-alias') });
     const vectorAlignment = verifyRpVectors(scene, rpSummary, buildRes.sourceMap);
 
     const geometryAlignment = verifyRpGeometry(scene,rpSummary,buildRes.sourceMap,canvasRoots);

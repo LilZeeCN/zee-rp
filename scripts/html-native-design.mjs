@@ -429,6 +429,7 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   result.id=page.id;
   result.name=goodName(page.name??ordinary.summary.title??page.id,page.id);
   result.domain=ordinary.spec.domain;
+  result.anonymousStatic=true;
   // An HTML root is a page layout surface, not a business widget. Keep
   // existing container ownership if measured CSS has unsupported geometry.
   if(!ordinary.summary.warnings?.some(w=>/clip|mask|filter|blend|transform|scroll|overflow/i.test(w.feature??'')))result.canvasRoot=true;
@@ -678,15 +679,6 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
       const bounds=authoredBounds.find(record=>record.id===slot.id);
       if(bounds)slot.expectedBounds={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};
     }
-  }
-  // HTML has no author label for these purely painted, non-semantic leaves.
-  // Only clear measured generated ids when the entire native mapping leaves
-  // them unaddressed (including expression references and repeater fields).
-  const mappingText=JSON.stringify(contract);
-  for(const id of ordinary.decorativeIds??[]){
-    const n=nodes.get(id);
-    if(n&&scopes.get(id)===page.id+'/'+id&&!Object.hasOwn(n,'name')&&!n.on&&!n.children?.length&&
-        ['box','divider'].includes(n.type)&&!n.text&&!n.src&&!mappingText.includes(id))n.name='';
   }
   const declaredEvents=[];
   const checkActionList=(list,depth=0)=>{

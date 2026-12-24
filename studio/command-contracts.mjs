@@ -14,7 +14,7 @@ export const COMMAND_CONTRACTS = {
   }, ['decisionId','scope','subject','outcome','choice','reason']),
   addPage: schema('addPage', { id: idString, name: string, title: string, domain: string, pageDomain: string, device: { anyOf: [string, { type: 'null' }] }, shell: { enum: ['phone-shell', 'web-page', 'blank'] }, layout: { enum: ['stack', 'free', 'row', 'column', 'grid'] }, padding: {}, gap: number, w: number, h: number, x: number, y: number, root: object, autoUniqueId: { type: 'boolean' } }),
   renamePage: schema('renamePage', { name: string }, ['pageId', 'name']),
-  renameNode: schema('renameNode', { nodeId: idString, name: string }, ['nodeId', 'name']),
+  renameNode: schema('renameNode', { nodeId: idString, name: { type:'string' } }, ['nodeId', 'name']),
   deleteNode: schema('deleteNode', { nodeId: idString, cascade: { type: 'boolean' } }, ['nodeId']),
   setToken: schema('setToken', { name: string, value: {}, category: string }, ['name', 'value']),
   setVariable: schema('setVariable', { name: string, variable: string, value: {} }, ['value']),

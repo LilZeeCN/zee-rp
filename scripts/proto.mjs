@@ -764,9 +764,21 @@ export function buildInteractiveRp(
     const owner = masterName ? { master: masterName } : { page: pageName };
     const trig = isPageTrig ? owner
       : { ...(typeof ix.trigger === 'object' ? ix.trigger : { widget: ix.trigger }), ...owner };
+    const sourceSymbol = (plan.sourceMap ?? []).find(s => s.id === ix.sourceId);
+    const nativeCheck = ['checkbox', 'radio'].includes(sourceSymbol?.kind);
     const normEvents = normalizeEvents(ix.events).map(ev => ({
       ...ev,
-      cases: (ev.cases ?? []).map(c => ({ ...c, description: c.literalLabel ? c.description : humanizeCaseDescription(c.description, pageName) })),
+      cases: (ev.cases ?? []).map(c => {
+        const actions = c.actions ?? [];
+        const refresh = nativeCheck && ev.event==='OnClick' && actions.findIndex(a=>a.type.startsWith('data-')||a.type==='set-check'&&a.target===(sourceSymbol.nativeName??sourceSymbol.name));
+        // RP9 dispatches the checkbox's own style-toggle handler *after* its authored
+        // OnClick. Refreshing a repeater (including a page-level selection tally) or
+        // applying another check-state within that turn can rehydrate the
+        // correct state, then the late toggle reverses its picture. Yield before any
+        // authored actions, after the original native case condition is evaluated.
+        const defer = typeof refresh==='number' && refresh>=0 && !actions.slice(0,refresh).some(a=>a.type==='wait');
+        return {...c, ...(defer?{actions:[{type:'wait',ms:0},...actions]}:{}),description:c.literalLabel?c.description:humanizeCaseDescription(c.description,pageName)};
+      }),
     }));
     let res;
     try {
@@ -806,8 +818,10 @@ export function buildInteractiveRp(
   // Resolve stable backend names after all events are bound, then rename by
   // object identity. Duplicate display labels cannot redirect interactions.
   const canvasRoles=new Set(pagesList.flatMap(p=>p.canvasRootId?[p.canvasRootId]:[]));
+  const canvasPaintAliases=new Map(pagesList.flatMap(p=>(p.canvasPaintAliases??[]).map(id=>[id,p.canvasRootId])));
   const sourceMap = (plan.sourceMap ?? []).map(symbol => ({ ...symbol,
-    ...(canvasRoles.has(symbol.id)?{nativeRole:'page-canvas'}:{}),
+    ...(canvasRoles.has(symbol.id)?{nativeRole:'page-canvas'}:
+      canvasPaintAliases.has(symbol.id)?{nativeRole:'canvas-paint-alias',paintAliasOf:canvasPaintAliases.get(symbol.id)}:{}),
     native: (widgetsByName.get(symbol.nativeName ?? symbol.name) ?? [])
       .map(w => ({ record: w.record, id: w.id, container: w.container ?? [] })),
   }));
@@ -864,7 +878,7 @@ export function buildInteractiveRp(
     return false;
   };
   const renameSymbols = [...sourceMap]
-    .filter(symbol => typeof symbol.display === 'string' && symbol.display !== symbol.name)
+    .filter(symbol => symbol.nativeRole!=='canvas-paint-alias' && typeof symbol.display === 'string' && symbol.display !== symbol.name)
     .sort((a, b) => (b.nativeName ?? b.name).length - (a.nativeName ?? a.name).length);
   const renames = new Map();
   for (const symbol of renameSymbols) {
@@ -903,6 +917,14 @@ export function buildInteractiveRp(
     const symbol=sourceMap.find(s=>s.id===stage.canvasRootId);
     if(!symbol||symbol.native.length)throw Object.assign(Error('原生页面仍包含伪造的独立布局根：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
     symbol.nativePage={record:page.record,guid:page.guid};
+    // These independently addressable source containers contribute precisely
+    // the paint already present on this PageStyle; they do not own widgets.
+    for(const id of stage.canvasPaintAliases??[]){
+      const alias=sourceMap.find(s=>s.id===id);
+      if(!alias||alias.native.length||widgetsByName.has('bg-'+alias.name)||alias.paintAliasOf!==symbol.id)
+        throw Object.assign(Error('重复页面底色仍存在独立原生图元：'+id),{code:'E_NATIVE_PAGE_CANVAS'});
+      alias.nativePage={record:page.record,guid:page.guid};
+    }
   }
   const finalWidgets = new Map([
     ...finalSummary.pages.flatMap(p => p.widgets.map(w => [`${p.record}:${w.id}`, w])),

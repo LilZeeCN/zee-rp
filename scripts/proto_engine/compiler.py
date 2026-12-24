@@ -8,7 +8,7 @@ from rp_language import FONT_SIZE_TOKENS, FONT_WEIGHT_TOKENS, LanguageError, RAD
 from rplang.core import NODE_PROPS
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from .fonts import find_unrenderable_glyphs, image_asset_session, load_image_asset, load_font, measure_text, wrap_text
-from .tokens import THEMES, hex_to_rgb_float, resolve_color, snap_token
+from .tokens import THEMES, hex_to_rgb_float, hex_to_rgba_tuple, resolve_color, snap_token
 from .expander import expand_chart_state, expand_kpi_card, expand_modal_new_dish, expand_notice_card, expand_sidebar, expand_table_four_states, expand_topbar, make_box, make_button, make_label
 from .layout import compose_device_shell, emit_tree_to_axvg, make_axvg_vector_shape, is_fill, is_hug, layout_node, measure_node, resolve_size
 from .audit import audit_prototype, ensure_unique_names, render_flat_children_png, render_structure_overlay_png, summarize_scene_audits, text_ink_geometry
@@ -2208,6 +2208,39 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         ensure_unique_names(root_main, scope_prefix=p_slug, skip_legacy_prefix=bool(language_ir))
         measure_node(root_main, base_dir=base_dir, available_w=cw)
         layout_node(root_main, 0, 0, cw, ch)
+        canvas_symbol = None
+        canvas_paint_aliases = []
+        # An explicitly declared layout root can lower to the native PageStyle.
+        # Exclude any visual/property that cannot be represented by the page.
+        if (p_spec.get("canvasRoot") and not dev_shell and not p_spec.get("reflow")
+                and not p_spec.get("scrollReveal") and p_spec.get("alignment") != "center"
+                and set(p_spec["root"]) <= {"type", "name", "x", "y", "w", "h", "layout", "padding", "gap", "fill", "children"}
+                and (root_main["_x"], root_main["_y"], root_main["_w"], root_main["_h"]) == (0, 0, cw, ch)
+                and re.fullmatch(r"#[0-9a-fA-F]{6}", resolve_color(root_main.get("fill", "$bg"), theme_dict) or "")):
+            symbols_by_name = {s["name"]: s for s in source_symbols}
+            canvas_symbol = symbols_by_name.get(root_main["name"])
+            if canvas_symbol:
+                substrate = hex_to_rgba_tuple(resolve_color(root_main.get("fill", "$bg"), theme_dict))
+                parent = root_main
+                # Only the leading full-canvas chain is proven to paint onto
+                # the uniform, already opaque page. Later siblings may cover
+                # earlier artwork; even an identical fill is then meaningful.
+                while parent.get("children"):
+                    child = parent["children"][0]
+                    symbol = symbols_by_name.get(child.get("name"))
+                    if (not child.get("_native_layout_box") or not symbol
+                            or (child["_x"], child["_y"], child["_w"], child["_h"]) != (0, 0, cw, ch)
+                            or child.get("radius")
+                            or (child.get("strokeWidth", 1) > 0 and
+                                hex_to_rgba_tuple(resolve_color(child.get("stroke"), theme_dict))[3] > 0)):
+                        break
+                    paint = hex_to_rgba_tuple(resolve_color(child.get("fill"), theme_dict))
+                    if paint == substrate:
+                        child["_native_redundant_canvas_paint"] = True
+                        canvas_paint_aliases.append(symbol["id"])
+                    elif paint[3] > 0:
+                        break
+                    parent = child
         em_main = emit_tree_to_axvg(root_main, theme_dict, include_dynamic_panel_placeholders=False,
                                   base_dir=base_dir, lock_font_sizes="reflow" in p_spec)
         if dev_shell:
@@ -2297,20 +2330,10 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             rail_marker = make_axvg_vector_shape("scroll-extent", "Scroll extent", 0,
                                                  max(ch, trailing) - 1, 1, 1, fill_hex="#00000000")
             em_main["axvg"]["scene"]["items"][0]["scene"]["items"].insert(0, rail_marker)
-        canvas_symbol = None
-        # An explicitly declared layout root can lower to the native PageStyle,
-        # not an editable group + two identical full-page rectangles. Exclude
-        # any visual/property that cannot be represented by the page itself.
-        if (p_spec.get("canvasRoot") and not dev_shell and not p_spec.get("reflow")
-                and not p_spec.get("scrollReveal") and p_spec.get("alignment") != "center"
-                and set(p_spec["root"]) <= {"type", "name", "x", "y", "w", "h", "layout", "padding", "gap", "fill", "children"}
-                and (root_main["_x"], root_main["_y"], root_main["_w"], root_main["_h"]) == (0, 0, cw, ch)
-                and re.fullmatch(r"#[0-9a-fA-F]{6}", resolve_color(root_main.get("fill", "$bg"), theme_dict) or "")):
-            canvas_symbol = next((s for s in source_symbols if s["name"] == root_main["name"]), None)
-            if canvas_symbol:
-                frame = em_main["axvg"]["scene"]["items"][0]
-                em_main["axvg"]["nativePageCanvas"] = {"rootName": canvas_symbol["name"],
-                    "rootPaint": bool(root_main.get("fill")), "color": frame["backgroundFill"]["color"], "width": cw, "height": ch}
+        if canvas_symbol:
+            frame = em_main["axvg"]["scene"]["items"][0]
+            em_main["axvg"]["nativePageCanvas"] = {"rootName": canvas_symbol["name"],
+                "rootPaint": bool(root_main.get("fill")), "color": frame["backgroundFill"]["color"], "width": cw, "height": ch}
         if p_spec.get("alignment") == "center":
             em_main["axvg"]["pageAlignment"] = "center"
         p_axvg_path = os.path.join(out_dir, f"{p_slug}.axvg.json")
@@ -2473,7 +2496,8 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             "mainAxvgPath": p_axvg_path,
             "mainSpecPath": p_spec_path,
             **({"canvasRoot": canvas_symbol["name"], "canvasRootId": canvas_symbol["id"],
-                "canvasBackground": resolve_color(root_main.get("fill", "$bg"), theme_dict).upper()} if canvas_symbol else {}),
+                "canvasBackground": resolve_color(root_main.get("fill", "$bg"), theme_dict).upper(),
+                "canvasPaintAliases": canvas_paint_aliases} if canvas_symbol else {}),
             "dynamicPanels": dp_plans,
             "repeaters": repeater_plans,
             "nativeInputs": em_main["nativeInputs"], "nativeStyles": em_main["nativeStyles"],

@@ -280,7 +280,7 @@ function matchSymbolWidgetsInModel(sym, model, pageName) {
   }
   // A lowered box owns a paint primitive, not a layer or a movable
   // source container. Empty native refs are intentional for layout-only boxes.
-  if (sym.nativeRole === 'page-canvas' || sym.nativeRole === 'layout-box') {
+  if (['page-canvas','layout-box','canvas-paint-alias'].includes(sym.nativeRole)) {
     return { primary: matches[0] || null, bg: null };
   }
   const symName = sym.name || sym.display || sym.nativeName || '';
@@ -612,9 +612,44 @@ export async function syncNativeRpToStudio({
     };
   };
 
+  // Canvas paint aliases form one semantic write, not individually editable
+  // native objects. A concurrent Studio edit can invalidate the proof (for
+  // example by inserting earlier artwork or adding an interaction). Do not
+  // repaint only the root and silently resurrect the old overlay on re-export.
+  const aliases=symbols.filter(s=>s.nativeRole==='canvas-paint-alias');
+  const aliasGroups=new Map();
+  for(const alias of aliases){
+    if(!aliasGroups.has(alias.paintAliasOf))aliasGroups.set(alias.paintAliasOf,[]);
+    aliasGroups.get(alias.paintAliasOf).push(alias);
+  }
+  const aliasLineage=(index,alias)=>{
+    const chain=[];let entry=index.byScopedId.get(alias.id);
+    while(entry){
+      chain.push([entry.scopedId,Object.fromEntries(Object.entries(entry.node).filter(([key])=>key!=='children'))]);
+      if(entry.scopedId===alias.paintAliasOf)return chain;
+      if(!entry.parent||entry.index!==0)return null;
+      entry=index.byScopedId.get(entry.scope+'/'+entry.parent.id);
+    }
+    return null;
+  };
+  const behaviors=doc=>({
+    verify:doc.verify,
+    pages:(doc.pages??[]).map(p=>[p.id,p.on,p.bindings]),
+    nodes:[...new Set(buildNodeIndex(doc).byScopedId.values())]
+      .filter(e=>e.node.on||e.node.bindings||e.node.when||e.node.relative||e.node.after)
+      .map(e=>[e.scopedId,e.node.on,e.node.bindings,e.node.when,e.node.relative,e.node.after])
+      .sort((a,b)=>a[0].localeCompare(b[0])),
+  });
+  const changedSource=currentDoc.revision!==baseStudioDoc.revision||currentDoc.contentHash!==baseStudioDoc.contentHash;
+  const behaviorChanged=changedSource&&canonicalJson(behaviors(currentDoc))!==canonicalJson(behaviors(baseStudioDoc));
+  const blockedAliasRoots=new Set();
+  if(changedSource)for(const [root,items] of aliasGroups){
+    if(behaviorChanged||items.some(alias=>!aliasLineage(currAuth.index,alias)||
+      canonicalJson(aliasLineage(currAuth.index,alias))!==canonicalJson(aliasLineage(baseAuth.index,alias))))blockedAliasRoots.add(root);
+  }
   // Page paint is bound to a stable Page record, independently of the
   // source root node's lack of a native widget.
-  for (const sym of symbols.filter(s => s.nativeRole === 'page-canvas')) {
+  for (const sym of symbols.filter(s => ['page-canvas','canvas-paint-alias'].includes(s.nativeRole))) {
     const scopedId = normalizeSymbolScopedId(sym, currAuth.index);
     if (!scopedId) continue;
     const pageId = sym.pageId || scopedId.split('/')[0];
@@ -626,7 +661,9 @@ export async function syncNativeRpToStudio({
       continue;
     }
     if (before.background !== after.background || before.backgroundUnsupported !== after.backgroundUnsupported) {
-      if (!after.background || after.backgroundUnsupported) {
+      if(blockedAliasRoots.has(sym.paintAliasOf??sym.id)){
+        if(sym.nativeRole==='page-canvas')unsupportedNativeChanges.push({scopedId,field:'fill',reason:'画布底色别名或行为已在 Studio 发生并行修改，需先重新验证合并后的底色所有权'});
+      } else if (!after.background || after.backgroundUnsupported) {
         unsupportedNativeChanges.push({ scopedId, field: 'fill', reason: '原生页面背景不是可回填的纯色' });
       } else {
         const c = checkConflict({ scopedId, targetNodeId: scopedId, pageId, fieldName: 'fill', nativeValue: after.background, baseValue: before.background });
@@ -637,7 +674,7 @@ export async function syncNativeRpToStudio({
         }
       }
     }
-    for (const key of ['w','h','alignment']) if (before[key] !== after[key]) {
+    for (const key of ['w','h','alignment']) if (sym.nativeRole==='page-canvas'&&before[key] !== after[key]) {
       unsupportedNativeChanges.push({ scopedId, field: key, reason: '页面尺寸或对齐修改可能改变布局，请在源画板修改' });
     }
   }

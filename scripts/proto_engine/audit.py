@@ -981,7 +981,12 @@ def audit_prototype(root_node, emitted_preview, compile_plan, strict_audit=False
     # merely to satisfy an arbitrary 80% ratio. On explicitly lowered pages
     # require every remaining semantic owner, not fabricated layout shells.
     canvas_owner = compile_plan.get("canvasRoot")
-    native_layout = bool(canvas_owner or any(s.get("nativeRole") == "layout-box" for s in compile_plan.get("sourceSymbols", [])))
+    def has_lowered_layout(node):
+        return bool(node.get("_native_layout_box") or any(has_lowered_layout(ch) for ch in node.get("children", [])))
+    # The actual scene determines its obligations. A flattened row template
+    # is audited locally; an unrelated page in a multi-page source must not
+    # acquire altered grouping obligations from another page's symbol list.
+    native_layout = bool(canvas_owner or has_lowered_layout(root_node))
     group_threshold = 80.0
     group_reason = "empty-or-single-primitive-local-scene"
     if native_layout:

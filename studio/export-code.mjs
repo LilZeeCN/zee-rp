@@ -1631,7 +1631,7 @@ function buildAppJs(bundlePayload) {
           text: curText,
           value: curVal,
           visible: Boolean(vis && (!r || (r.width > 0 && r.height > 0))),
-          enabled: !Boolean(this._withDisabled(n).disabled),
+          enabled: el ? el.disabled!==true&&el.getAttribute('aria-disabled')!=='true' : !Boolean(this._withDisabled(n).disabled),
           focused: Boolean(el && document.activeElement===el),
           hitTarget:hitTarget(el,r),
           ...(checked !== null ? { checked } : {}),
@@ -1968,6 +1968,16 @@ function buildAppJs(bundlePayload) {
       boardEl.innerHTML = '';
       this.rowInstances.clear();
 
+      // ItemLoad is a state transaction, not paint. Complete it before any
+      // page widgets are materialized; drawing order cannot decide whether a
+      // page-level enable/disable, text, visibility or selection is stale.
+      const preparedRows = new Map();
+      while (true) {
+        const next=this.getActiveNodesForPage(pg.id).find(n=>n.type==='repeater'&&!n.repeaterTemplateOwner
+          &&this.isNodeVisible(n.scopedId,pg.id)&&!preparedRows.has(n.scopedId));
+        if(!next)break;
+        preparedRows.set(next.scopedId,this._prepareRepeaterRows(pg,next));
+      }
       const activeNodes = this.getActiveNodesForPage(pg.id);
       for (const n of activeNodes) {
         if (n.type === 'phone-shell' || n.repeaterTemplateOwner) continue;
@@ -1975,8 +1985,8 @@ function buildAppJs(bundlePayload) {
         const el = this._createNodeElement(n, vis, null);
         boardEl.appendChild(el);
 
-        if (n.type === 'repeater' && vis) {
-          this._renderRepeaterRows(boardEl, pg, n);
+        if (n.type === 'repeater' && vis && preparedRows.has(n.scopedId)) {
+          this._renderRepeaterRows(boardEl, pg, n, preparedRows.get(n.scopedId));
         }
       }
       this._reflowText(boardEl, activeNodes);
@@ -2051,28 +2061,54 @@ function buildAppJs(bundlePayload) {
       for (const n of children.get(null) || []) { resize(n); position(n); }
     }
 
-    _renderRepeaterRows(boardEl, pg, repNode) {
+    _prepareRepeaterRows(pg, repNode) {
       const dsName = repNode.dataset || repNode.id;
       this.repeaterDatasets.set(repNode.scopedId,dsName);
       const rows = this.getRepeaterRows(repNode,dsName);
       const tplNodes = pg.repeaterTemplates?.[repNode.scopedId] ?? pg.repeaterTemplates?.[repNode.id] ?? [];
+      const cols = Math.max(1, Number(repNode.columns || 1));
+      const gap = Number(repNode.rowGap ?? repNode.gap ?? 8);
+      const rowH = Number(repNode.rowHeight || 56);
+      const cellW = cols > 1 ? Math.floor((repNode.w - gap * (cols - 1)) / cols) : repNode.w;
+
+      const prepared = rows.map((row, idx) => {
+        const colIdx = cols > 1 ? idx % cols : 0;
+        const rowIdx = cols > 1 ? Math.floor(idx / cols) : idx;
+        const offsetX = repNode.x + (repNode.direction === 'row' ? idx * (cellW + gap) : colIdx * (cellW + gap));
+        const offsetY = repNode.y + (repNode.direction === 'row' ? 0 : rowIdx * (rowH + gap));
+
+        if (!tplNodes.length) return {row,idx,offsetX,offsetY};
+        const scope = repeaterRowScope(repNode.scopedId, row._rowId, row[this.rowLineageKey]);
+        const templatePrefix=repNode.scopedId+'/template/';
+        const byTemplate = new Map(tplNodes.map((tn,tplIdx)=>[tn.scopedId,{
+          ...tn,
+          scopedId: scope + '/' + (tn.scopedId.startsWith(templatePrefix) ? tn.scopedId.slice(templatePrefix.length) : tn.id),
+          templateScopedId:tn.scopedId,rowInstanceScope:scope,rowData:row,repeaterOwnerScope:repNode.scopedId,
+          x:offsetX+(tn.relX??0),y:offsetY+(tn.relY??0),
+          renderOrder:1+idx*(tplNodes.length+1)+tplIdx,
+        }]));
+        for(const clone of byTemplate.values()) {
+          clone.parentScopedId = byTemplate.get(clone.parentScopedId)?.scopedId ?? repNode.scopedId;
+          this.rowInstances.set(clone.scopedId,clone);
+        }
+        const itemLoad=repNode.on?.itemload ?? repNode.on?.itemLoad ?? repNode.on?.OnItemLoad;
+        if (!this.loadedRowScopes.has(scope)) {
+          this.loadedRowScopes.add(scope);
+          this.executeWidgetEvent({...repNode,rowInstanceScope:scope,rowData:row},itemLoad,[],row);
+        }
+        return {row,idx,offsetX,offsetY,byTemplate};
+      });
+      return {dsName,tplNodes,prepared,rowH,cellW};
+    }
+
+    _renderRepeaterRows(boardEl, pg, repNode, {dsName,tplNodes,prepared,rowH,cellW}) {
       // A separate stacking context keeps every rendered row in the repeater's
       // slot, irrespective of row count or the number of widgets in a row.
       const layer = document.createElement('div');
       Object.assign(layer.style, {position:'absolute',inset:'0',zIndex:String(repNode.renderOrder || 1),pointerEvents:'none'});
       layer.setAttribute('data-repeater-layer',repNode.scopedId);
       boardEl.appendChild(layer);
-      const cols = Math.max(1, Number(repNode.columns || 1));
-      const gap = Number(repNode.rowGap ?? repNode.gap ?? 8);
-      const rowH = Number(repNode.rowHeight || 56);
-      const cellW = cols > 1 ? Math.floor((repNode.w - gap * (cols - 1)) / cols) : repNode.w;
-
-      rows.forEach((row, idx) => {
-        const colIdx = cols > 1 ? idx % cols : 0;
-        const rowIdx = cols > 1 ? Math.floor(idx / cols) : idx;
-        const offsetX = repNode.x + (repNode.direction === 'row' ? idx * (cellW + gap) : colIdx * (cellW + gap));
-        const offsetY = repNode.y + (repNode.direction === 'row' ? 0 : rowIdx * (rowH + gap));
-
+      prepared.forEach(({row,idx,offsetX,offsetY,byTemplate}) => {
         if (!tplNodes.length) {
           const rowEl = document.createElement('div');
           rowEl.className = 'export-node export-repeater-row is-interactive';
@@ -2106,24 +2142,6 @@ function buildAppJs(bundlePayload) {
           return;
         }
 
-        const scope = repeaterRowScope(repNode.scopedId, row._rowId, row[this.rowLineageKey]);
-        const templatePrefix=repNode.scopedId+'/template/';
-        const byTemplate = new Map(tplNodes.map((tn,tplIdx)=>[tn.scopedId,{
-          ...tn,
-          scopedId: scope + '/' + (tn.scopedId.startsWith(templatePrefix) ? tn.scopedId.slice(templatePrefix.length) : tn.id),
-          templateScopedId:tn.scopedId,rowInstanceScope:scope,rowData:row,repeaterOwnerScope:repNode.scopedId,
-          x:offsetX+(tn.relX??0),y:offsetY+(tn.relY??0),
-          renderOrder:1+idx*(tplNodes.length+1)+tplIdx,
-        }]));
-        for(const clone of byTemplate.values()) {
-          clone.parentScopedId = byTemplate.get(clone.parentScopedId)?.scopedId ?? repNode.scopedId;
-          this.rowInstances.set(clone.scopedId,clone);
-        }
-        const itemLoad=repNode.on?.itemload ?? repNode.on?.itemLoad ?? repNode.on?.OnItemLoad;
-        if (!this.loadedRowScopes.has(scope)) {
-          this.loadedRowScopes.add(scope);
-          this.executeWidgetEvent({...repNode,rowInstanceScope:scope,rowData:row},itemLoad,[],row);
-        }
         tplNodes.forEach((tn, tplIdx) => {
           const clone=byTemplate.get(tn.scopedId);
           const visible = this.isNodeVisible(clone.scopedId, pg.id);

@@ -5270,7 +5270,7 @@ class Frontend:
         lowered["pages"] = []
         for i, page in enumerate(pages):
             pp = ptr("/pages", i)
-            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal", "canvasRoot"}, pp)
+            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal", "canvasRoot", "anonymousStatic"}, pp)
             if "slug" in page:
                 if "id" in page and page["id"] != page["slug"]:
                     fail("E_PAGE", ptr(pp, "slug"), "slug 与 id 冲突；只保留一个")
@@ -5294,6 +5294,10 @@ class Frontend:
                       **({"domain": page["domain"]} if "domain" in page else ({"domain": self.spec["domain"]} if "domain" in self.spec else {})),
                       **({"device": page["device"]} if "device" in page else {}),
                       "root": self.node(page["root"], pid, {}, ptr(pp, "root")), "interactions": []}
+            if "anonymousStatic" in page:
+                self.typecheck(page["anonymousStatic"], "boolean", ptr(pp, "anonymousStatic"))
+                if page["anonymousStatic"]:
+                    result["anonymousStatic"] = True
             if "canvasRoot" in page:
                 self.typecheck(page["canvasRoot"], "boolean", ptr(pp, "canvasRoot"))
             if page.get("canvasRoot") is True and page["root"].get("type") == "box" and not any(
@@ -5660,24 +5664,80 @@ class Frontend:
         def contains_unslotted_package(node):
             return node.get("type") == "dynamic-panel" or node.get("_master_instance") or any(
                 contains_unslotted_package(child) for child in node.get("children", []))
-        def mark_layout_boxes(node, is_root=True):
+        # Geometry and paint do not imply semantic ownership. The four
+        # independently enabled border sides are paint just like borderSides.
+        layout_box_props = {"type", "name", "x", "y", "w", "h", "layout", "padding", "gap",
+                            "fill", "stroke", "strokeWidth", "radius", "borderSides",
+                            "borderTop", "borderRight", "borderBottom", "borderLeft", "children"}
+        owned_events = {ix.get("sourceId") for p in lowered["pages"] for ix in p["interactions"]}
+        event_names = {ix.get("trigger") for p in lowered["pages"] for ix in p["interactions"]}
+        def visible_solid_paint(value):
+            # Palette and built-in color tokens resolve to opaque RGB. A
+            # literal alpha of zero (or "transparent") has no extent paint.
+            return isinstance(value, str) and (value.startswith("$") or
+                re.fullmatch(r"#[0-9a-fA-F]{6}", value) or
+                (re.fullmatch(r"#[0-9a-fA-F]{8}", value) and value[-2:] != "00"))
+        def row_extent_paint(node):
+            sides = ("borderTop", "borderRight", "borderBottom", "borderLeft")
+            stroke_sides = (any(node.get(key) for key in sides) if any(key in node for key in sides)
+                            else node.get("borderSides", 15) != 0)
+            return visible_solid_paint(node.get("fill")) or (
+                visible_solid_paint(node.get("stroke")) and node.get("strokeWidth", 1) > 0 and stroke_sides)
+        def mark_layout_boxes(node, is_root=True, row_root=False):
             symbol = symbols_by_name.get(node.get("name"))
-            if node.get("type") in {"dynamic-panel", "repeater"} or node.get("_master_instance"):
+            if node.get("type") == "repeater":
+                template = node.get("template")
+                if isinstance(template, dict):
+                    # The Repeater itself owns row identity. Its plain painted
+                    # template root can become one independent extent shape
+                    # and sibling widgets, without losing the native row size.
+                    mark_layout_boxes(template, is_root=False, row_root=True)
+                return
+            if node.get("type") == "dynamic-panel" or node.get("_master_instance"):
                 return
             children = node.get("children", [])
             if (not is_root and symbol and symbol["kind"] == "box" and node.get("type") == "box" and children
-                and symbol["id"] not in self.referenced_symbols and symbol["id"] not in self.explicitly_named_symbols
-                and symbol["id"] not in owned_events and not externally_observed(symbol)
-                and not contains_unslotted_package(node)
-                and set(node) <= {"type", "name", "x", "y", "w", "h", "layout", "padding", "gap", "fill", "stroke", "strokeWidth", "radius", "borderSides", "children"}):
+                and symbol["id"] not in self.referenced_symbols
+                and (symbol["id"] not in self.explicitly_named_symbols or symbol["display"] == "")
+                and symbol["id"] not in owned_events and symbol["name"] not in event_names and not externally_observed(symbol)
+                and not contains_unslotted_package(node) and set(node) <= layout_box_props
+                and (not row_root or row_extent_paint(node))):
                 node["_native_layout_box"] = True
                 symbol["nativeRole"] = "layout-box"
             for child in children:
                 mark_layout_boxes(child, False)
-        owned_events = {ix.get("sourceId") for p in lowered["pages"] for ix in p["interactions"]}
         for page in lowered["pages"]:
             if self.pages[page["slug"]].get("canvasRoot") is True and not page.get("reflow") and not page.get("device"):
                 mark_layout_boxes(page["root"])
+        # HTML-first source declares a naming policy, not individual empty names.
+        # Reevaluate it after typed reference/event resolution on every build;
+        # a formerly static node gaining a behavior or a reference gets its
+        # original readable generated name back automatically.
+        bound_values = {binding[0] for binding in self.value_bindings}
+        static_kinds = {"box", "card", "label", "paragraph", "image", "path", "icon", "divider", "sparkline", "badge"}
+        stateful_keys = {"styles", "selected", "disabled", "checked", "visible", "hidden", "when", "_when_meta", "adaptive", "tableColumns", "_master_instance"}
+        def name_static(node, page, is_root=False):
+            symbol = symbols_by_name.get(node.get("name"))
+            children = node.get("children", [])
+            if (symbol and (not is_root or symbol.get("nativeRole") == "layout-box")
+                and not symbol.get("master") and symbol["kind"] in static_kinds
+                and symbol["id"] not in self.explicitly_named_symbols and symbol["id"] not in self.referenced_symbols
+                and symbol["id"] not in bound_values and not externally_observed(symbol) and not owns_event(symbol,page)
+                and not stateful_keys.intersection(node)
+                and (not children or symbol.get("nativeRole") == "layout-box")):
+                symbol["display"] = ""
+            for child in children:
+                name_static(child, page)
+            # Unlowered native state/template roots are semantic boundaries;
+            # a proven layout-box row paint is not the Repeater itself.
+            for state in node.get("states", []):
+                if state.get("root"):
+                    name_static(state["root"], page, True)
+            if isinstance(node.get("template"), dict):
+                name_static(node["template"], page, True)
+        for page in lowered["pages"]:
+            if self.pages[page["slug"]].get("anonymousStatic") is True:
+                name_static(page["root"],page,True)
         for symbol in self.symbols.values():
             if symbol["display"] == "" and (symbol["kind"] not in {"box", "card", "label", "paragraph", "image", "path", "icon", "divider", "sparkline", "badge"}
                 or symbol["id"] in self.referenced_symbols

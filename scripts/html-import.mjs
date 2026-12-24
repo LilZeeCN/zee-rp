@@ -700,9 +700,6 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
       throw Object.assign(Error('Rendered copy changed at '+id), {code:'E_DESIGN_TEXT_LOSS'});
     for (const run of runs) run.nodeId = cur === state.rootRef ? 'root' : id;
   }
-  if (state.editableDesign && cur !== state.rootRef && !cur.domId && !cur.name &&
-      ['box','divider'].includes(out.type) && !out.children?.length && !out.text && !out.src)
-    state.decorativeIds.add(id);
   state.nodeCount++;
   return out;
 }
@@ -943,7 +940,6 @@ export function normalizeHtmlSnapshot(extracted, {
       imageCount: 0,
       svgCount: 0,
       nodesByDomId: new Map(),
-      decorativeIds: new Set(),
       tableParts: new Map(),
       bgHistogram: new Map(),
       textHistogram: new Map(),
@@ -1025,7 +1021,7 @@ export function normalizeHtmlSnapshot(extracted, {
       formControlCount: state.formControlCount, imageCount: state.imageCount, svgCount: state.svgCount,
       ...(editableDesign ? { warnings: extracted.warnings } : {}),
     };
-    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns, tableParts: state.tableParts, decorativeIds: state.decorativeIds };
+    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns, tableParts: state.tableParts };
     promoteHtmlTables(rootNode, state.tableParts, [...state.nodesByDomId.values()].map(n=>n.on).filter(Boolean));
     const dslProc = spawnPythonSync(['-B', '-c', `
 import json, sys

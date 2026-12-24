@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {generateCreativeDesign} from '../studio/creative-delivery.mjs';
 import {authoringTools,verifyOfficialPreview} from '../scripts/authoring-workflow.mjs';
+import {generatePrototype} from '../scripts/mcp-tools.mjs';
 import {readRp} from '../scripts/rp-read.mjs';
 const html=`<meta charset="utf-8"><title>仓位复核</title><style>*{box-sizing:border-box}body{margin:0;font:16px Arial}#shelf{position:absolute;left:20px;top:100px;width:350px;height:140px}.row{position:absolute;left:0;width:320px;height:50px;background:#eee}.row input{position:absolute;left:20px;top:8px;width:16px;height:16px;margin:0}.row select{position:absolute;left:160px;top:5px;width:110px;height:35px}.row span{position:absolute;left:70px;top:5px;width:80px;height:35px}#stock,#check,#lock,#unlock,#message{position:absolute;top:20px;height:35px}#stock{left:10px;width:100px}#check{left:122px;width:72px}#lock{left:198px;width:72px}#unlock{left:274px;width:72px}#message{top:63px;left:20px;width:270px;background:white} </style>
 <input id="stock" placeholder="库存"><button id="check">读取</button><button id="lock">锁定</button><button id="unlock">解锁</button><div id="message"> </div><div id="shelf"><div class="row" id="ra" style="top:0"><input id="ca" type="checkbox" checked><span id="qa">35</span><select id="sa"><option selected>入库</option><option>待验</option></select></div><div class="row" id="rb" style="top:66px"><input type="checkbox" id="cb"><span id="qb">0</span><select id="sb"><option>入库</option><option selected>待验</option></select></div></div>`;
@@ -13,10 +14,10 @@ test('native HTML handoff composes measured rows, blank message, real numeric er
  const output=join(dir,'holdout.rp'); const gen=opts=>generateCreativeDesign({cwd:dir,output,...opts});
  const frozen=await gen({design:{html,viewport:{width:640,height:360},requiredNative:[{type:'repeater',target:'inventory'},{type:'checkbox',target:'ca'},{type:'input',target:'stock'}]}});
  assert.equal(frozen.status,'awaiting-mapping',JSON.stringify(frozen).slice(0,300));
- const mapping={native:{datasets:{bins:[{id:'a',qty:35,done:true,stage:'入库'},{id:'b',qty:0,done:false,stage:'待验'}]},variables:{visits:{type:'number',value:0}}},pages:{page_1:{
+ const mapping={native:{datasets:{bins:[{id:'a',qty:35,done:true,stage:'入库'},{id:'b',qty:0,done:false,stage:'待验'}]},variables:{visits:{type:'number',value:0},rowKey:{type:'text',value:''}}},pages:{page_1:{
  repeaters:{shelf:{id:'inventory',name:'实物库存',reason:'逐条核对库存',dataset:'bins',key:'id',rows:['ra','rb'],fields:{qa:'qty',ca:{column:'done',property:'checked'},sa:{column:'stage',property:'selected'}}}},
  initial:{check:{disabled:true}},
- on:{inventory:{itemload:{cases:[{label:'计入本次仓位复核',actions:[{type:'set-variable',variable:'visits',value:'=$visits+1'}]}]}}},
+ on:{ca:{click:{cases:[{label:'选中本行',when:'=@ca.checked === true',actions:[{type:'set-variable',variable:'rowKey',value:'=item.id'},{type:'data-update',target:'inventory',where:'=item.id === $rowKey',set:{done:true}}]},{label:'取消本行',else:true,actions:[{type:'set-variable',variable:'rowKey',value:'=item.id'},{type:'data-update',target:'inventory',where:'=item.id === $rowKey',set:{done:false}}]}]}},inventory:{itemload:{cases:[{label:'计入本次仓位复核',actions:[{type:'set-variable',variable:'visits',value:'=$visits+1'}]}]}}},
  click:{lock:[{type:'disable',target:'stock'}],unlock:[{type:'enable',target:'check'},{type:'enable',target:'stock'},{type:'focus',target:'stock'}],check:[{type:'set-text',target:'message',text:'=text(number(trim(@stock)))'}]}
  }}};
  const design={draft:frozen.draft,mapping};const run=await gen({design});assert.equal(run.status,'completed',JSON.stringify(run).slice(0,2400));
@@ -29,7 +30,7 @@ test('native HTML handoff composes measured rows, blank message, real numeric er
  const opts={rp:output,cwd:dir,engine:'official',page:'仓位复核',noCache:true,fast:true,proofDirectory:false,source:JSON.parse(readFileSync(run.baseline)).sourcePath};
  const at=(id,i)=>'page_1/inventory/item/'+id+'['+i+']';
  const rowSteps=[{action:'expect',target:at('qa',0),expect:{text:'35'}},{action:'expect',target:at('qa',1),expect:{text:'0'}},{action:'expect',target:at('ca',0),expect:{checked:true}},{action:'expect',target:at('ca',1),expect:{checked:false}},{action:'expect',target:at('sa',0),expect:{text:'入库'}},{action:'expect',target:at('sa',1),expect:{text:'待验'}},{action:'expect',expect:{variable:'visits',equals:2}}];
- const steps=[...rowSteps,{action:'expect',target:'check',expect:{enabled:false}},{action:'click',target:'lock'},{action:'expect',target:'stock',expect:{enabled:false}},{action:'click',target:'unlock'},{action:'expect',target:'check',expect:{enabled:true}},{action:'expect',target:'stock',expect:{enabled:true,focused:true}}];
+ const steps=[...rowSteps,{action:'click',target:at('ca',1)},{action:'expect',target:at('ca',1),expect:{checked:true}},{action:'expect',target:at('ca',0),expect:{checked:true}},{action:'click',target:at('ca',0)},{action:'expect',target:at('ca',0),expect:{checked:false}},{action:'expect',target:at('ca',1),expect:{checked:true}},{action:'expect',target:'check',expect:{enabled:false}},{action:'click',target:'lock'},{action:'expect',target:'stock',expect:{enabled:false}},{action:'click',target:'unlock'},{action:'expect',target:'check',expect:{enabled:true}},{action:'expect',target:'stock',expect:{enabled:true,focused:true}}];
  for(const [str,result] of [['abc','NaN'],['0','0'],[' 35 ','35'],['-1','-1'],['1.5','1.5']])steps.push({action:'fill',target:'stock',value:str},{action:'click',target:'check'},{action:'expect',target:'message',expect:{text:result}});
  for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){
    const played=await verifyOfficialPreview({...opts,engine,steps});assert.equal(played.status,'completed',JSON.stringify(played).slice(-4200));assert.equal(played.passed,steps.length);
@@ -70,4 +71,19 @@ test('native HTML handoff composes measured rows, blank message, real numeric er
  assert.equal(readFileSync(join(rerun.previousBundle,'holdout.rp.source','my-notes.txt'),'utf8'),'保留我的编辑');
  writeFileSync(output,Buffer.concat([readFileSync(output),Buffer.from('modified')]));
  assert.equal((await gen({design,overwrite:true})).code,'E_DESIGN_REPLACE');
+});
+
+test("native row selection retains its visual state across sort, filter and page rebuilds",async t=>{
+const dir=mkdtempSync(join(tmpdir(),'zee-checkable-views-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+const s=JSON.parse(readFileSync(new URL('./fixtures/rp-row-forms.json',import.meta.url)));
+s.variables={rowKey:{type:'text',value:''}};s.datasets.records.rows.push({id:'Row 3',note:'Third',ready:false,category:'Hot'});
+const root=s.pages[0].root, rep=root.children[1];rep.pageSize=1;
+const cb=rep.template.children.find(n=>n.id==='ck');
+cb.on={click:{cases:[{label:'Check current row',when:'=@ck.checked === true',actions:[{type:'set-variable',variable:'rowKey',value:'=item.id'},{type:'data-update',target:'rep',where:'=item.id === $rowKey',set:{ready:true}}]},{label:'Clear current row',else:true,actions:[{type:'set-variable',variable:'rowKey',value:'=item.id'},{type:'data-update',target:'rep',where:'=item.id === $rowKey',set:{ready:false}}]}]}};
+const btn=(id,x,text,onClick)=>({type:'button',id,x,y:430,w:150,h:38,text,onClick});
+root.children.push(btn('next',20,'Next',[{type:'data-page',target:'rep',page:'next'}]),btn('prev',180,'Previous',[{type:'data-page',target:'rep',page:'previous'}]),btn('sort',340,'Descending',[{type:'data-sort',target:'rep',column:'id',direction:'descending'}]),btn('filter',500,'Filter ready',[{type:'data-filter',target:'rep',name:'done',where:'=item.ready'}]),btn('restore',660,'Restore',[{type:'data-clear-filter',target:'rep',name:'done'},{type:'data-clear-sort',target:'rep'}]));
+const source=join(dir,'selection-views.json');writeFileSync(source,JSON.stringify(s));const rp=join(dir,'selection-views.rp');const built=generatePrototype({source,output:rp,cwd:dir,compact:false});assert.equal(built.status,'completed',JSON.stringify(built.diagnostics??built).slice(0,3000));
+const a=id=>'sheet/rep/item/'+id+'[0]';const ck=checked=>({action:'expect',target:a('ck'),expect:{checked}});const lbl=text=>({action:'expect',target:a('rowID'),expect:{text}});const click=target=>({action:'click',target});
+const steps=[lbl('Row 1'),ck(true),click('next'),lbl('Row 2'),ck(false),click(a('ck')),ck(true),click('prev'),lbl('Row 1'),ck(true),click('sort'),lbl('Row 3'),ck(false),click('next'),lbl('Row 2'),ck(true),click('filter'),lbl('Row 2'),ck(true),click(a('ck')),lbl('Row 1'),ck(true),click('restore'),lbl('Row 1'),ck(true),click('next'),lbl('Row 2'),ck(false)];
+for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){const r=await verifyOfficialPreview({source,rp,cwd:dir,engine,page:'Rows',fast:true,noCache:true,proofDirectory:false,timeoutMs:2000,viewport:{width:1280,height:600},steps});assert.equal(r.status,'completed',JSON.stringify((r.steps??[]).filter(s=>s.status!=='passed')));assert.equal(r.passed,steps.length);if(engine==='official')assert(r.steps.some(step=>step.observedWidget?.checkedVisual===true), 'official visual check must be independently observed');}
 });

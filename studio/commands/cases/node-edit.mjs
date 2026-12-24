@@ -62,6 +62,7 @@ function setProperties({ doc, cmd, cmdIdx, index, pageScope, checkInteraction, a
           Object.assign(node, structuredClone(propsPayload));
           if (typeof node.w === 'number' && propsPayload.w !== undefined) markExplicitWidth(node);
         }
+        if (Object.hasOwn(propsPayload,'name') && typeof propsPayload.name==='string') node._explicitName=true;
         affectedIds.push(scopedId);
       }
 }
@@ -139,8 +140,8 @@ function setText({ doc, cmd, cmdIdx, index, pageScope, affectedIds }) {
 
 function renameNode({ doc, cmd, cmdIdx, index, pageScope, affectedIds }) {
       const targetInfo = resolveTargetOrSubnode(doc, index, cmd.nodeId, pageScope, cmdIdx);
-      if (!cmd.name || typeof cmd.name !== 'string') {
-        throw cmdError('E_INVALID_VALUE', `renameNode 需要非空字符串 name`, { commandIndex: cmdIdx, nodeId: cmd.nodeId, field: 'name' });
+      if (typeof cmd.name !== 'string') {
+        throw cmdError('E_INVALID_VALUE', `renameNode 需要字符串 name`, { commandIndex: cmdIdx, nodeId: cmd.nodeId, field: 'name' });
       }
       if (targetInfo.isInstanceSubnode) {
         const inst = targetInfo.instanceEntry.node;
@@ -157,6 +158,7 @@ function renameNode({ doc, cmd, cmdIdx, index, pageScope, affectedIds }) {
           throw cmdError('E_NODE_LOCKED', `节点 "${node.id}" 已锁定，无法重命名`, { commandIndex: cmdIdx, nodeId: cmd.nodeId });
         }
         node.name = cmd.name;
+        node._explicitName=true;
         affectedIds.push(scopedId);
       }
 }

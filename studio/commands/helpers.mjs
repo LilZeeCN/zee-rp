@@ -537,7 +537,7 @@ export function validateAuthoredTree(node, cmdIdx, {historical=false}={}) {
   else if (node.type === 'select' || node.type === 'droplist') node.type = 'combobox';
   else if (node.type === 'textarea') { node.type = 'input'; if (node.multiline === undefined) node.multiline = true; }
   if (node.type !== undefined && !VALID_NODE_TYPES.has(node.type)) throw cmdError('E_NODE_TYPE', `未知节点类型 ${node.type}；可用类型：${[...VALID_NODE_TYPES].join(', ')}`, {commandIndex:cmdIdx,nodeId:node.id,extra:{candidates:[...VALID_NODE_TYPES].sort()}});
-  validatePropertiesObject(Object.fromEntries(Object.entries(node).filter(([key]) => !['type','id','sourcePointer'].includes(key))),node.id,cmdIdx,{creation:true,historical});
+  validatePropertiesObject(Object.fromEntries(Object.entries(node).filter(([key]) => !['type','id','sourcePointer','_explicitName'].includes(key))),node.id,cmdIdx,{creation:true,historical});
   if (node.type === 'path' && (node.content !== undefined || node.points !== undefined)) {
     try {
       normalizeVectorNodeSpec(node);

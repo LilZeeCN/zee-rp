@@ -650,7 +650,7 @@ def language_schema():
                 "canvas": either(obj({"w": {"type": "number", "exclusiveMinimum": 0}, "h": {"type": "number", "exclusiveMinimum": 0}}, ["w", "h"]), {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2}),
                 "root": ref("node"), "composition": ref("composition"), "on": ref("events"), "onLoad": event_value,
                 "alignment": {"enum": ["left", "center"]}, "reveal": array(reveal),
-                "canvasRoot": {"type": "boolean"},
+                "canvasRoot": {"type": "boolean"}, "anonymousStatic": {"type": "boolean"},
                 "reflow": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"enum": ["row", "column"]}}},
                 "layout": either(ref("node"), array(ref("node"))), "slot": special["slots"], "views": selection_views,
                 "master": master_ref, "masters": either(ident, array(master_ref)),

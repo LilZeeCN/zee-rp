@@ -63,6 +63,14 @@ export const handlers = {
         throw cmdError('E_NODE_TYPE', `未知的节点类型 "${newNode.type}"；可用类型：${[...VALID_NODE_TYPES].join(', ')}`, { commandIndex: cmdIdx, field: 'node.type', extra: { candidates: [...VALID_NODE_TYPES].sort() } });
       }
       if (!newNode.id) {const base=`${newNode.type}_r${doc.revision+1}_${cmdIdx}`;newNode.id=base;let n=2;while(index.byScopedId.has(`${parentScope}/${newNode.id}`))newNode.id=`${base}_${n++}`;}
+      const markAuthoredNames = node => {
+        if (!node || typeof node!=='object') return;
+        if (Object.hasOwn(node,'name') && typeof node.name==='string') node._explicitName=true;
+        for (const child of node.children??[]) markAuthoredNames(child);
+        for (const state of node.states??[]) markAuthoredNames(state.root);
+        markAuthoredNames(node.template);
+      };
+      markAuthoredNames(newNode);
       newNode.name = newNode.name ?? newNode.id;
       parentNode.children = parentNode.children || [];
       const idx = typeof cmd.index === 'number'

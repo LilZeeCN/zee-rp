@@ -688,6 +688,7 @@ function normalizeNode(node, pageId, seenIds, pathPtr, assetCollector, interacti
   }
   seenIds.add(nodeId);
   copy.id = nodeId;
+  if (Object.hasOwn(copy,'name') && copy.name===rawId) copy._explicitName=true;
   if (copy.name == null) copy.name = rawId;
   copy.type = copy.type || 'box';
   if (copy.type === 'svg' || copy.type === 'sparkline') {
@@ -715,7 +716,7 @@ function normalizeNode(node, pageId, seenIds, pathPtr, assetCollector, interacti
     copy.macroSource = {
       macroType: copy.type,
       originalProps: Object.fromEntries(
-        Object.entries(copy).filter(([k]) => !['children', 'states', 'template', 'sourcePointer', 'macroSource'].includes(k))
+        Object.entries(copy).filter(([k]) => !['children', 'states', 'template', 'sourcePointer', 'macroSource','_explicitName'].includes(k))
       ),
     };
   }
@@ -899,6 +900,7 @@ export function importToStudioDocument(sourcePathOrObject, { projectDir = null, 
       },
       root: rootNode,
       ...(pg.canvasRoot===true ? { canvasRoot:true } : {}),
+      ...(pg.anonymousStatic===true ? { anonymousStatic:true } : {}),
       ...(on ? { on } : {}),
       ...(pg.views ? { views: structuredClone(pg.views) } : {}),
       ...(pg.bindings ? { bindings: structuredClone(pg.bindings) } : {}),

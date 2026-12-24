@@ -653,9 +653,11 @@ function expandComponentInstance(instanceNode, doc, instanceChain = [], instance
       if (k !== 'id' && k !== 'children') clone[k] = typeof v === 'object' && v !== null ? structuredClone(v) : v;
     }
 
+    if (Object.hasOwn(vOvr,'name') || Object.hasOwn(iOvr,'name')) clone._explicitName=true;
     if (isRoot) {
       clone.id = instanceNode.id;
-      clone.name = instanceNode.name || instanceNode.id;
+      clone.name = instanceNode.name ?? instanceNode.id;
+      clone._explicitName=instanceNode._explicitName===true;
       clone.state = instanceNode.state || 'default';
       for (const geomKey of ['x', 'y', 'w', 'h', 'minW', 'maxW', 'minH', 'maxH', 'flex', 'align', 'justify', 'visible', 'locked']) {
         if (instanceNode[geomKey] !== undefined && iOvr[geomKey] === undefined) {

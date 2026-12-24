@@ -430,6 +430,25 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   return bounds.width > 0 && bounds.height > 0 && w.getComputedStyle(part).visibility !== 'hidden'
                     && (exportedShape || styledShape);
                 });
+                // RP9 native checkbox/radio uses a separate rendered SVG. Its DOM
+                // input may be checked while the visible image still shows the
+                // opposite state after a repeater refresh. Compare the actual
+                // loaded asset against the publisher's own state image map, not
+                // a filename convention or a guessed delay.
+                let checkedVisual;
+                if(input?.type==='checkbox'||input?.type==='radio'){
+                  const image=el.querySelector('label img'), images=ax.getObjectFromElementId?.(el.id)?.images;
+                  if(image&&images){
+                    const mapped=Object.entries(images).filter(([,url])=>typeof url==='string').map(([key,url])=>[/(?:^|~)selected(?:Disabled|Focused)?(?:~|$)/i.test(key),new URL(url,d.baseURI).href]);
+                    const selected=mapped.filter(([yes])=>yes).map(([,url])=>url);
+                    const unselected=mapped.filter(([yes])=>!yes).map(([,url])=>url);
+                    const src=image.currentSrc||image.src;
+                    if(selected.length&&unselected.length){
+                      const yes=selected.includes(src),no=unselected.includes(src);
+                      if(yes!==no) checkedVisual=image.complete&&image.naturalWidth>0?yes:null;
+                    }
+                  }
+                }
                 return [{
                   id: el.id, officialId: officialId ?? null,
                   ...(clone ? { domRowSuffix: Number(clone[2]), rowKey: clone[2], repeaterOwnerScope,
@@ -440,7 +459,7 @@ export function observeAxure({ names = [], officialIds = [], variables = [], wai
                   value: textVal,
                   visible,
                   enabled: !input?.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.classList.contains('disabled'),
-                  ...(input?.type === 'checkbox' || input?.type === 'radio' ? {checked:Boolean(input.checked)} : {}),
+                  ...(input?.type === 'checkbox' || input?.type === 'radio' ? {checked:Boolean(input.checked),...(checkedVisual!==undefined?{checkedVisual}:{})} : {}),
                   ...(input?.tagName === 'SELECT' ? {selectedOptions:Array.from(input.selectedOptions,option=>option.value)} : {}),
                   hitTarget: Boolean(visible && receiver && el.contains(receiver) && outerHit(clientX,clientY)),
                   assetLoaded: Boolean(visible && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0),
@@ -803,6 +822,9 @@ export function previewMismatch(step, observation, widget, map, baselineWidget =
     if (field in expected && value !== expected[field]) {
       failures.push({ field, expected: expected[field], actual: value ?? null });
     }
+  }
+  if ('checked' in expected && widget?.visible && widget.checkedVisual!==undefined && widget.checkedVisual!==expected.checked) {
+    failures.push({field:'checkedVisual',expected:expected.checked,actual:widget.checkedVisual});
   }
   if ('selectedOptions' in expected && (!Array.isArray(widget?.selectedOptions)
       || JSON.stringify(widget.selectedOptions)!==JSON.stringify(expected.selectedOptions))) {
@@ -1946,6 +1968,7 @@ export async function verifyOfficialPreview(input, { runWorkflow, exportHtml }) 
             panelState: finalMatch.widget.panelState,
             ...('hitTarget' in (step.expect ?? {}) ? {hitTarget:finalMatch.widget.hitTarget ?? null} : {}),
             ...('selectedOptions' in (step.expect ?? {}) ? {selectedOptions:finalMatch.widget.selectedOptions ?? null} : {}),
+            ...('checked' in (step.expect ?? {}) && finalMatch.widget.checkedVisual!==undefined ? {checkedVisual:finalMatch.widget.checkedVisual} : {}),
             x: finalMatch.widget.x,
             y: finalMatch.widget.y,
             width: finalMatch.widget.width,
