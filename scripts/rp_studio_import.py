@@ -340,7 +340,7 @@ def import_native_layout(path):
         # The native viewer mode is exact. Missing layout axes are estimated
         # from real contents; an unbounded page has no recoverable artboard height.
         result={"id":pid,"name":page["name"],"domain":native_domain,"nativeViewer":viewer,"alignment":page_style.get("alignment","left"),"canvas":{"w":width,"h":height},"root":root}
-        if not page_style.get("backgroundUnsupported") and result["alignment"]=="left" and re.fullmatch(r"#[0-9a-fA-F]{6}", background) and not (ox or oy):
+        if not page_style.get("backgroundUnsupported") and re.fullmatch(r"#[0-9a-fA-F]{6}", background) and not (ox or oy):
             result["canvasRoot"] = True
         if page.get("folder"):
             result["folder"] = page["folder"][0] if len(page["folder"]) == 1 else page["folder"]

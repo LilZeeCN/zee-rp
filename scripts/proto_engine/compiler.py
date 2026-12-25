@@ -2214,7 +2214,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
         # An explicitly declared layout root can lower to the native PageStyle.
         # Exclude any visual/property that cannot be represented by the page.
         if (p_spec.get("canvasRoot") and not dev_shell and not p_spec.get("reflow")
-                and not p_spec.get("scrollReveal") and p_spec.get("alignment") != "center"
+                and not p_spec.get("scrollReveal")
                 and set(p_spec["root"]) <= {"type", "name", "x", "y", "w", "h", "layout", "padding", "gap", "fill", "children"}
                 and (root_main["_x"], root_main["_y"], root_main["_w"], root_main["_h"]) == (0, 0, cw, ch)
                 and re.fullmatch(r"#[0-9a-fA-F]{6}", resolve_color(root_main.get("fill", "$bg"), theme_dict) or "")):
@@ -2387,8 +2387,16 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             frame = em_main["axvg"]["scene"]["items"][0]
             em_main["axvg"]["nativePageCanvas"] = {"rootName": canvas_symbol["name"],
                 "rootPaint": bool(root_main.get("fill")), "color": frame["backgroundFill"]["color"], "width": cw, "height": ch}
-        if p_spec.get("alignment") == "center":
-            em_main["axvg"]["pageAlignment"] = "center"
+        # Alignment positions the page in the browser, independently of the
+        # widget origin, viewer dimensions and eligibility for native paint.
+        page_alignment = p_spec.get("alignment")
+        if page_alignment is None:
+            if language_ir and p_domain == "mobile":
+                page_alignment = "center"
+            elif canvas_symbol:
+                page_alignment = "left"
+        if page_alignment is not None:
+            em_main["axvg"]["pageAlignment"] = page_alignment
         p_axvg_path = os.path.join(out_dir, f"{p_slug}.axvg.json")
         p_spec_path = os.path.join(out_dir, f"{p_slug}.spec.json")
         with open(p_axvg_path, "w", encoding="utf-8") as f:
@@ -2550,6 +2558,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             "mainSpecPath": p_spec_path,
             **({"folder": p_spec["folder"]} if language_ir and p_spec.get("folder") else {}),
             **({"viewerDimensions": viewer_dimensions} if viewer_dimensions is not None else {}),
+            **({"pageAlignment": page_alignment} if page_alignment is not None else {}),
             **({"canvasRoot": canvas_symbol["name"], "canvasRootId": canvas_symbol["id"],
                 "canvasBackground": resolve_color(root_main.get("fill", "$bg"), theme_dict).upper(),
                 "canvasPaintAliases": canvas_paint_aliases} if canvas_symbol else {}),

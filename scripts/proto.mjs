@@ -529,7 +529,7 @@ export function buildInteractiveRp(
     if (!pageBuf) {
       const starts = [stageReport.length, panelReports.length, inputReports.length];
       pageBuf = assemble(pPlan, targetPageName, pageSlug);
-      if(backend==='gui'&&pPlan.viewerDimensions)pageBuf=writeNativeViewerDimensions(pageBuf,pPlan.viewerDimensions);
+      if(backend==='gui'&&pPlan.viewerDimensions)pageBuf=writeNativeViewerDimensions(pageBuf,pPlan.viewerDimensions,{alignment:pPlan.pageAlignment});
       if (cacheEntry && !existsSync(cacheEntry)) {
         let staging;
         try {
@@ -940,11 +940,13 @@ export function buildInteractiveRp(
     const style=finalPages.get(stage.pageName)?.nativePageStyle;
     if(style?.viewerDimensions?.w!==stage.viewerDimensions.w||style?.viewerDimensions?.h!==stage.viewerDimensions.h)
       throw Object.assign(Error('原生播放器尺寸与编译计划不一致：'+stage.pageName),{code:'E_NATIVE_PAGE_VIEWER'});
+    if(stage.pageAlignment!==undefined&&style.alignment!==stage.pageAlignment)
+      throw Object.assign(Error('原生页面对齐与编译计划不一致：'+stage.pageName),{code:'E_NATIVE_PAGE_ALIGNMENT'});
   }
   for(const stage of pagesList.filter(p=>p.canvasRootId)){
     const page=finalPages.get(stage.pageName),style=page?.nativePageStyle;
-    if(!style||style.background!==stage.canvasBackground||style.alignment!=='left')
-      throw Object.assign(Error('原生页面背景或对齐未从 RP9 PageStyle 正确读回：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
+    if(!style||style.background!==stage.canvasBackground)
+      throw Object.assign(Error('原生页面背景未从 RP9 PageStyle 正确读回：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
     const symbol=sourceMap.find(s=>s.id===stage.canvasRootId);
     if(!symbol||symbol.native.length)throw Object.assign(Error('原生页面仍包含伪造的独立布局根：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
     symbol.nativePage={record:page.record,guid:page.guid,layoutCanvas:{w:stage.canvas.w,h:stage.canvas.h},viewerDimensions:style.viewerDimensions};

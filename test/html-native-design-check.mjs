@@ -766,7 +766,7 @@ test('campus links keep one clickable Group each and eligible monochrome icons s
   assert.equal(paths.length,4);assert(paths.every(p=>p.automatic));
   assert.deepEqual(new Set(paths.map(p=>p.island)),new Set(candidates));
   const page=readRp(readFileSync(output),{includeVectors:true,includeLayout:true}).pages[0];
-  assert.deepEqual(page.folder,['学生端','发现']);assert.equal(page.nativePageStyle.viewerDimensions.h,0);
+  assert.equal(page.nativePageStyle.alignment,'center');assert.deepEqual(page.folder,['学生端','发现']);assert.equal(page.nativePageStyle.viewerDimensions.h,0);
   assert.equal(page.widgets.filter(w=>w.type==='ImageBox').length,3);
   assert.equal(page.widgets.filter(w=>w.shape===300&&w.controlPoints.length).length,4);
   const owners=page.widgets.filter(w=>w.interactions?.length);
@@ -789,11 +789,11 @@ test('campus links keep one clickable Group each and eligible monochrome icons s
     assert.equal(r.passed,steps.length);
   }
   const other=join(dir,'manual.rp');
-  const m={autoVectors:true,pages:{page_1:{autoVectors:false,vectors:['arrow'],nativeViewer:{w:390,h:844}}}};
+  const m={autoVectors:true,pages:{page_1:{alignment:'left',autoVectors:false,vectors:['arrow'],nativeViewer:{w:390,h:844}}}};
   const explicit=await call('generate_prototype',{output:other,design:{draft,mapping:m},includeImage:false});
   assert.equal(explicit.designProjection.pages[0].projected.length,1);
   const manual=readRp(readFileSync(other),{includeLayout:true}).pages[0];
-  assert.equal(manual.nativePageStyle.viewerMode,'device');assert.equal(manual.widgets.filter(w=>w.type==='ImageBox').length,5);
+  assert.equal(manual.nativePageStyle.alignment,'left');assert.equal(manual.nativePageStyle.viewerMode,'device');assert.equal(manual.widgets.filter(w=>w.type==='ImageBox').length,5);
 });
 
 test('automatic SVG budget reserves required paths and falls back per whole icon', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{

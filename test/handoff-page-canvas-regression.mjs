@@ -29,7 +29,7 @@ test('measured HTML body is native page paint, static boxes lose only layout lay
  const mapping={pages:{page_1:{initial:{modal:{visible:false}},click:{go:[{type:'show',target:'modal'}],close:[{type:'hide',target:'modal'}]}}}};
  const built=await generateCreativeDesign({cwd,output,design:{draft:frozen.draft,mapping}});assert.equal(built.status,'completed',JSON.stringify(built).slice(0,3500));
  const p=read(output).pages[0],by=id=>map(output).find(s=>s.id==='page_1/'+id);
- assert.equal(p.nativePageStyle.background,'#DCE9F1');assert.deepEqual(p.nativePageStyle.viewerDimensions,{w:520,h:0});assert.deepEqual(by('root').nativePage.layoutCanvas,{w:520,h:360});assert.equal(p.nativePageStyle.alignment,'left');
+ assert.equal(p.nativePageStyle.background,'#DCE9F1');assert.deepEqual(p.nativePageStyle.viewerDimensions,{w:520,h:0});assert.deepEqual(by('root').nativePage.layoutCanvas,{w:520,h:360});assert.equal(p.nativePageStyle.alignment,'center');
  assert.equal(by('root').nativeRole,'page-canvas');assert.equal(by('root').native.length,0);assert(!p.widgets.some(w=>/bg-frame-grp-root|^grp-root$|^bg-grp-root$/.test(w.name)));
  assert.equal(by('flow').nativeRole,'layout-box');assert.equal(by('flow').native.length,0);assert.equal(by('flow').display,null);assert(by('flow').name);assert(by('root').nativePage.guid);assert.equal(by('root').display,null);
  assert.equal(by('paint').display,'');assert(by('paint').native[0].guid);assert.equal(by('named').display,'保留业务组');
@@ -104,7 +104,7 @@ test('canvas-only and fill-free root preserve distinct native page backgrounds a
   {id:'blank',name:'空白色卡',canvas:{w:510,h:330},canvasRoot:true,root:{type:'box',id:'root',w:510,h:330,fill:'#233347',children:[]}},
   {id:'filled',name:'文字页',canvas:{w:480,h:320},canvasRoot:true,root:{type:'box',id:'root',w:480,h:320,layout:'stack',children:[{id:'label',type:'label',x:14,y:18,w:160,h:32,text:'内容'}]}}
  ];
- writeFileSync(source,JSON.stringify({language:'rp/1',target:9,palette:{bg:'#EEF4F7'},pages}));
+ writeFileSync(source,JSON.stringify({language:'rp/1',target:9,domain:'web',palette:{bg:'#EEF4F7'},pages}));
  const r=generatePrototype({cwd,source,output:rp,compact:false});
  assert.equal(r.status,'completed',JSON.stringify(r).slice(0,2600));const p=read(rp).pages;
  assert.deepEqual(p.map(x=>[x.nativePageStyle.background,x.nativePageStyle.viewerDimensions]),[['#233347',{w:510,h:0}],['#EEF4F7',{w:480,h:0}]]);
@@ -113,12 +113,36 @@ test('canvas-only and fill-free root preserve distinct native page backgrounds a
  assert(map(rp).filter(s=>s.nativeRole==='page-canvas').every(s=>s.native.length===0&&s.nativePage.guid));
 });
 
-test('explicit center alignment keeps its native layout root to preserve official viewer centering',t=>{
+test('mobile centering and explicit alignment keep page paint native without an extra root',async t=>{
  const cwd=mkdtempSync(join(tmpdir(),'zee-center-root-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
- const rp=join(cwd,'center.rp'),source=join(cwd,'center.json'),page={id:'center',name:'居中画板',alignment:'center',canvasRoot:true,canvas:{w:640,h:480},root:{type:'box',id:'root',w:640,h:480,layout:'stack',fill:'#DCE9F1',children:[{type:'button',id:'go',x:32,y:44,w:120,h:36,text:'查看'}]}};
- writeFileSync(source,JSON.stringify({language:'rp/1',target:9,pages:[page]}));
+ const rp=join(cwd,'center.rp'),source=join(cwd,'center.json');
+ const page=(id,options={})=>({id,name:id,canvasRoot:true,canvas:{w:390,h:844},...options,
+   root:{type:'box',id:'root',w:390,h:844,layout:'stack',fill:'#DCE9F1',children:[
+     {type:'button',id:'go',name:'查看活动',x:32,y:44,w:120,h:36,text:'查看'}]}});
+ const pages=[page('mobile'),page('left',{alignment:'left'}),page('web',{domain:'web'}),
+   page('center',{domain:'web',alignment:'center'}),page('legacy',{canvasRoot:false,alignment:'left'})];
+ writeFileSync(source,JSON.stringify({language:'rp/1',target:9,domain:'mobile',pages}));
  const r=generatePrototype({cwd,source,output:rp,compact:false});assert.equal(r.status,'completed',JSON.stringify(r).slice(0,2600));
- const p=read(rp).pages[0],root=map(rp).find(s=>s.id==='center/root');assert.equal(p.nativePageStyle.alignment,'center');assert(root.native.length>0);assert.notEqual(root.nativeRole,'page-canvas');assert(p.widgets.some(w=>w.text==='查看'&&w.x===32));
+ const native=read(rp).pages,symbols=map(rp);
+ assert.deepEqual(native.map(p=>p.nativePageStyle.alignment),['center','left','left','center','left']);
+ for(const p of native.slice(0,4)){
+  const root=symbols.find(s=>s.id===p.name+'/root');
+  assert.equal(root.nativeRole,'page-canvas');assert.equal(root.native.length,0);
+  assert.equal(p.nativePageStyle.background,'#DCE9F1');
+  assert.deepEqual(p.nativePageStyle.viewerDimensions,{w:390,h:0});
+  assert.deepEqual(p.widgets.map(w=>[w.text,w.x,w.y]),[['查看',32,44]]);
+ }
+ assert(widget(native[4],symbols.find(s=>s.id==='legacy/root')));
+ if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){
+  for(const [id,offset] of [['mobile',536],['left',0]]){
+   const result=await verifyOfficialPreview({cwd,rp,source,page:id,engine:'official',
+     viewport:{width:1462,height:900,dpr:1},compact:false,fast:true,proofDirectory:false,noCache:true,
+     steps:[{action:'expect',target:id+'/go',expect:{hitTarget:true}}]});
+   assert.equal(result.status,'completed',JSON.stringify(result.failedSteps));
+   const go=result.initial.widgets.find(w=>w.name==='查看活动');
+   assert.equal(go.centerX,offset+32+60,id+' browser hit position');
+  }
+ }
 });
 
 test('desktop layout canvas and Axure player dimensions are independent; mixed modes survive bare native import',async t=>{
@@ -132,6 +156,8 @@ test('desktop layout canvas and Axure player dimensions are independent; mixed m
  assert.deepEqual(native.map(p=>p.folder),[['运营','工作台'],['学生端'],[],[],[],[],[]]);
  const expected=[{w:1040,h:0},{w:390,h:0},{w:390,h:844},{w:880,h:0},{w:0,h:0},{w:0,h:530},{w:480,h:0}];
  assert.deepEqual(native.map(p=>p.nativePageStyle.viewerDimensions),expected);
+ const alignments=['left','center','center','left','left','left','left'];
+ assert.deepEqual(native.map(p=>p.nativePageStyle.alignment),alignments);
  const modes=['web','web','device','web','auto','device','web'];
  // The raw page-style writer used after GUI assembly leaves widget records
  // and other pages untouched; it shares the exact native generation encoding.
@@ -168,6 +194,8 @@ test('desktop layout canvas and Axure player dimensions are independent; mixed m
  const bare=join(cwd,'bare.rp'),projectDir=join(cwd,'studio');copyFileSync(rp,bare);mkdirSync(projectDir);
  const doc=importToStudioDocument(bare,{projectDir});
  assert.deepEqual(doc.pages.map(p=>p.nativeViewer),expected);
+ assert.deepEqual(doc.pages.map(p=>p.alignment),alignments);
+ assert(doc.pages.every(p=>p.canvasRoot));
  assert.deepEqual(doc.pages.map(p=>p.folder),pages.map(p=>p.folder));
  assert.deepEqual(doc.pages.map(p=>p.domain),['web','web','mobile','web','mobile','mobile','web']); // bare width-only pages carry no mobile domain
  assert.equal(doc.pages[0].canvas.w,1040);assert.equal(doc.pages[0].canvas.h,70); // bare width-only has no finite native height
@@ -176,6 +204,8 @@ test('desktop layout canvas and Axure player dimensions are independent; mixed m
  const rebuilt=await exportStudioDocumentToRp(doc,{projectDir,outRpPath:join(cwd,'roundtrip.rp')});
  assert(rebuilt.ok&&rebuilt.threeZerosPassed,JSON.stringify(rebuilt).slice(-4500));
  assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.nativePageStyle.viewerDimensions),expected);
+ assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.nativePageStyle.alignment),alignments);
+ assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.widgets.length),native.map(p=>p.widgets.length));
  assert(read(rebuilt.outRpPath).pages.every(p=>p.nativePageStyle.background==='#F4F6F8'));
  assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.folder),native.map(p=>p.folder));
 });
@@ -250,7 +280,7 @@ test('shared mobile navigation, folder paths and local panel states retain one n
  for(const page of r.pages){
    const refs=page.widgets.filter(w=>w.type==='ReferenceDiagramObject');
    assert.equal(refs.length,1);assert.equal(refs[0].y,page.name==='发布活动'?720:774);
-   assert.equal(page.nativePageStyle.viewerMode,'web');
+   assert.equal(page.nativePageStyle.viewerMode,'web');assert.equal(page.nativePageStyle.alignment,'center');
  }
  assert.equal(map(rp).filter(s=>s.nativeRole==='page-canvas').length,3);
  assert.equal(r.pages[0].widgets.filter(w=>w.type==='DynamicPanel').length,1);

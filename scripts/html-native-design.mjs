@@ -64,13 +64,13 @@ export function describeNativeHtmlDesign({name,draft,cwd}={}) {
     repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[首屏直接子行ID（数据顺序）],pageSize:可选且等于首屏行数,fields:{第一行ID:列名 或 {column:列名,property:"text"|"value"|"checked"|"selected"}}}。mapping.native.datasets 提供全部数据（最多300行）。省略 pageSize 时必须逐行对应全部数据。同型等节距、数据与原稿初值一致才提升。不需改写 HTML。',
     'dynamic-panel':'mapping.pages[pageId].slots[anchorId] 是同 ID 的原生 dynamic-panel。states 第一项只给 {id,name}：直接保留原稿区域作为初态；其余状态可声明可编辑 root。',
     master:'完整 RP/1 用 masters.nav={name,w,h,root} 定义一次，在 stack 页面用 master:{master:"nav",x:0,y:774} 引用。共同导航放母版，页面内容与动态面板留在页面。',
-    folder:'mapping.pages[pageId].folder="学生端" 或 ["管理后台","审核"]。RP/1 用 page.folder，链接仍指向页面 ID。普通页默认鼠标，显式 nativeViewer:{w:390,h:844} 开启设备预览。',
+    folder:'mapping.pages[pageId].folder="学生端" 或 ["管理后台","审核"]。RP/1 用 page.folder，链接仍指向页面 ID。移动页默认居中，mapping.pages[pageId].alignment 可设 left 或 center。普通页默认鼠标，显式 nativeViewer:{w:390,h:844} 开启设备预览。',
     vectors:'mapping.autoVectors=true 或 mapping.pages[pageId].autoVectors=true。等比 viewBox、最大 48px、单色、无特效，每页 ≤4000 点。vectors:[SVG ID] 优先且要求严格保真，查看 projected 的 automatic 与 points。',
     actions:'mapping.pages[pageId].click={card0:[{type:"link",page:"detail"}]} 可绑定按钮、a 或 role=link 的整组子元素。单分支可不写 label，多分支分别命名。也可 on={节点ID:{click:{cases:[{label,when,actions},…]}}}、pageOn。使用 data-filter/data-clear-filter → {target:{ref:中继器ID}}；用 names={ID:业务名} 只改交接名称。',
   };
   return {stage:'map-native',draft:sealed,capabilities:name?{[name]:NATIVE_CARD[name]}:NATIVE_CARD,
     ...(name?{guidance:details[name]??'Use mapping.pages[pageId].slots[anchorId], with a real RP/1 node, same ID; the measured box owns its geometry.'}:{}),
-    input:'generate_prototype({output,design:{draft,mapping:{autoVectors,native:{datasets,variables},pages:{[pageId]:{folder,nativeViewer,names,repeaters,slots,vectors,autoVectors,initial,styles,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
+    input:'generate_prototype({output,design:{draft,mapping:{autoVectors,native:{datasets,variables},pages:{[pageId]:{folder,alignment,nativeViewer,names,repeaters,slots,vectors,autoVectors,initial,styles,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
     limits:'无法保留用户明确的原生语义就停止，诊断或建议完整 RP/1；不执行网页脚本。选择后发真实点击验证，不把映射当作审美或官方 Axure 证明。'};
 }
 
@@ -701,9 +701,10 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     need(Buffer.byteLength(manifest.contract)<=NATIVE_BYTES,'Native page contract exceeds 128 KiB');
     try {contract=JSON.parse(manifest.contract);}catch {fail('E_DESIGN_CONTRACT','rp-native-contract is not valid JSON');}
   }
-  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors','initial','styles',...(mapping!==null?['autoVectors','folder','nativeViewer']:[])]), 'Unknown native page contract key');
-  for(const [key,table] of Object.entries(contract)) if(!['vectors','folder','autoVectors'].includes(key))need(object(table),'Native contract '+key+' must be an object');
-  for(const key of ['folder','nativeViewer'])if(Object.hasOwn(contract,key))result[key]=contract[key];
+  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors','initial','styles',...(mapping!==null?['autoVectors','folder','alignment','nativeViewer']:[])]), 'Unknown native page contract key');
+  for(const [key,table] of Object.entries(contract)) if(!['vectors','folder','alignment','autoVectors'].includes(key))need(object(table),'Native contract '+key+' must be an object');
+  if(Object.hasOwn(contract,'alignment'))need(['left','center'].includes(contract.alignment),'Page alignment must be left or center');
+  for(const key of ['folder','alignment','nativeViewer'])if(Object.hasOwn(contract,key))result[key]=contract[key];
   const slots=contract.slots??{};
   const hydration=new Map();
   const nativeSlots=[],nativeRowControls=[];

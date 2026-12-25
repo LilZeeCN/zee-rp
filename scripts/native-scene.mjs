@@ -34,20 +34,27 @@ function setPageStyleProperty(style,str,id,value) {
   const entry={tag:1,entries:[[str('DOAName'),{tag:5,value:0xc0000000+id}],[str('Value'),value]]};
   if(found<0)entries.push(entry);else entries[found]=entry;
 }
+function setPageAlignment(style,str,alignment) {
+  if(alignment===undefined)return; // Inherit the document style for legacy scenes.
+  if(alignment!=='left'&&alignment!=='center')throw new Error('Invalid native page alignment');
+  setPageStyleProperty(style,str,26,{tag:5,value:alignment==='center'?1:0});
+}
 function setPageViewerDimensions(style,str,{w,h}) {
   if(![w,h].every(v=>Number.isFinite(v)&&v>=0))throw new Error('Native player dimensions must be finite nonnegative numbers');
   setPageStyleProperty(style,str,105,{tag:1,entries:[[str('Width'),{tag:6,value:w}],[str('Height'),{tag:6,value:h}]]});
 }
 // The GUI paste assembler also produces a genuine RP9 page. Apply only the
-// shared page-style field, without re-emitting or flattening any widgets.
-export function writeNativeViewerDimensions(file,dimensions,{pageRecord}={}) {
+// shared page-style fields, without re-emitting or flattening any widgets.
+export function writeNativeViewerDimensions(file,dimensions,{pageRecord,alignment}={}) {
   if(detectFileVersion(file)!==9)throw new Error('Native player dimension writer requires RP 9');
   const record=readRecords(file).find(r=>r.className==='Axure:Page'&&(pageRecord===undefined||pageRecord===r.index));
   if(!record)throw new Error('Native player page record not found');
   const graph=parsePayload(record),strings=[...record.strings];
   const page=[...graph.objects.values()].find(o=>o.className==='Axure:Page');
   const style=graph.objects.get(field(page.body,'page-style').value);
-  setPageViewerDimensions(style,text=>pageStyleString(strings,text),dimensions);
+  const str=text=>pageStyleString(strings,text);
+  setPageViewerDimensions(style,str,dimensions);
+  setPageAlignment(style,str,alignment);
   return replaceRecord(file,record,encodeRecord(record,strings,encodePayload(graph.roots)));
 }
 
@@ -78,8 +85,7 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
   const map = obj => ({ tag: 1, entries: Object.entries(obj).map(([k, v]) => [str(k), v]) });
   const xy = (x, y) => map({ X: f64(x), Y: f64(y) });
   const pageStyle = graph.objects.get(field(page.body, 'page-style').value);
-  const setPageProp=(id,value)=>setPageStyleProperty(pageStyle,str,id,value);
-  if(scene.pageAlignment==='center')setPageProp(26,int(1));
+  setPageAlignment(pageStyle,str,scene.pageAlignment);
   const newId = () => { guids.push(randomBytes(16).toString('hex')); return guids.length; };
   const created = [];
   const obj = (id, className, body) => {
@@ -114,13 +120,7 @@ export function writeNativeSceneGraph(graph, strings, scene, docGraph, { append 
     return ((channel(c.a ?? 1) << 24) | (channel(c.r) << 16) | (channel(c.g) << 8) | channel(c.b)) >>> 0;
   };
   const paint = c => map({ 'fill-type': str('solid'), 'fill-color': int(c ? color(c) : 0) });
-  if(scene.pageBackground){
-    const {color}=scene.pageBackground;
-    setPageProp(7,paint(color));
-    // The measured HTML origin is left-aligned. Do not inherit the native
-    // template's centered default (RP9 exports fixed page sizes left-aligned).
-    setPageProp(26,int(0));
-  }
+  if(scene.pageBackground)setPageStyleProperty(pageStyle,str,7,paint(scene.pageBackground.color));
   if(scene.viewerDimensions)setPageViewerDimensions(pageStyle,str,scene.viewerDimensions);
   // Match the RP9 serializer's normalized center, axis endpoints, and ARGB stop values.
   const paintGradient = gradient => {
