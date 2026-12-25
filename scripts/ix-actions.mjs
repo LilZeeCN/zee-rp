@@ -1829,6 +1829,15 @@ export function addInteractions(file, target, interactions, { replaceEvent = fal
       nodeTable.entries.push([ref(eventNodeId), ref(eventId)]);
     }
 
+    // The existing single load becomes a second case on the first task
+    // install too, before there are any previous reset slots to replace.
+    if (replaceTarget && prependEvent && pageOnly && eventType === EVENTS.OnLoad) {
+      const prior = field(replaceTarget.node.body, 'children').items;
+      if (prior.length === 1) {
+        const title = field(interactionObject(prior[0].value)?.body ?? {}, 'Description');
+        if (title?.text === '') Object.assign(title, str('页面载入'));
+      }
+    }
     for (const c of cases) {
       const actionSpecs = c.actions ?? [];
       const caseNodeId = newGuid(), caseId = newGuid();

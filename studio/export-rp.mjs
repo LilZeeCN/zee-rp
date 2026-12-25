@@ -1612,6 +1612,7 @@ function assembleStudioRp1Spec(snapshotDoc, exportPages, inlineDatasets) {
       ...(pgScene.device ? { device: pgScene.device } : {}),
       ...(isPhoneShell ? {} : { canvas: { w: pgScene.board.screenW, h: pgScene.board.screenH } }),
       ...(authored?.domain ? {domain:authored.domain} : {}),
+      ...(authored?.folder!==undefined ? {folder:structuredClone(authored.folder)} : {}),
       ...(authored?.nativeViewer ? {nativeViewer:structuredClone(authored.nativeViewer)} : {}),
       ...(authored?.alignment ? {alignment:authored.alignment} : {}),
       ...(authored?.canvasRoot===true ? { canvasRoot:true } : {}),

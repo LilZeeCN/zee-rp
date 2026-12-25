@@ -42,6 +42,51 @@ function stringNode(strings, text) {
   return { tag: 8, value: index + 1, text };
 }
 
+// Reparent existing page nodes only after every package has its final GUID.
+// The tree owns order, the node table owns identity. Never reorder page records.
+export function groupSitemapPages(graph, strings, pages) {
+  const document = graph.objects.get(graph.roots.find(n => n.tag === 0x0f).value);
+  const site = graph.objects.get(field(document.body, 'sitemap').value);
+  const tree = graph.objects.get(field(site.body, 'tree').value);
+  const table = field(site.body, 'node-table').entries;
+  const packageNames = new Map([...graph.objects.values()].filter(o => o.className === 'Axure:PackageInfo')
+    .map(o => [field(o.body, 'package-id').values[1], field(o.body, 'package-name').text]));
+  const names = new Map(table.map(([key, value]) => [key.value, packageNames.get(value.values?.[1])]));
+  const paths = new Map(pages.map(page => [page.pageName, page.folder ?? []]));
+  const children = node => field(node.body, 'children').items;
+  const originals = children(tree).splice(0);
+  const guids = guidTable(graph);
+  const alloc = () => guids.push(randomBytes(16).toString('hex'));
+  const ref = value => ({tag:3, value});
+  const str = name => stringNode(strings, name);
+  const add = (className, props) => {
+    const node = {tag:9, id:alloc(), className, classIndex:str(className).value,
+      body:{tag:1, entries:Object.entries(props).map(([key, value]) => [str(key), value])}};
+    graph.roots.splice(graph.roots.length - 1, 0, node);
+    graph.objects.set(node.id, node);
+    return node;
+  };
+  const folders = new Map();
+  for (const entry of originals) {
+    const name = names.get(entry.value);
+    if (!paths.has(name)) throw new Error('Missing page in sitemap plan: ' + name);
+    let parent = tree;
+    for (const part of paths.get(name)) {
+      const key = parent.id + '/' + part;
+      if (!folders.has(key)) {
+        const folder = add('Axure:MasterTreeFolder', {'folder-id':{tag:17,value:alloc()}, name:str(part)});
+        const node = add('Axure:Node', {children:{tag:2, items:[]}, 'parent-node':ref(parent.id), tree:ref(tree.id)});
+        table.push([ref(node.id), ref(folder.id)]);
+        children(parent).push(ref(node.id));
+        folders.set(key, node);
+      }
+      parent = folders.get(key);
+    }
+    field(graph.objects.get(entry.value).body, 'parent-node').value = parent.id;
+    children(parent).push(entry);
+  }
+}
+
 // Append one sitemap node and its PackageInfo to an already-open document.
 export function registerPagePackage(curDoc, curStrings, baseInfo, extraName, newPackageGuid) {
   const docGuids = guidTable(curDoc);

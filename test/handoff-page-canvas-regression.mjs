@@ -21,7 +21,7 @@ const steps=[{action:'expect',target:'input',expect:{visible:false}},
  {action:'click',target:'go'},{action:'expect',target:'input',expect:{visible:true,hitTarget:true}},
  {action:'fill',target:'input',value:'proof'},{action:'expect',target:'input',expect:{text:'proof'}},
  {action:'click',target:'close'},{action:'expect',target:'input',expect:{visible:false}}];
-test('measured HTML body is native page paint, static boxes lose only layout layers, and fixed-size viewer events stay accurate',async t=>{
+test('measured HTML body is native page paint, static boxes lose only layout layers, and width-only viewer events stay accurate',async t=>{
  const cwd=mkdtempSync(join(tmpdir(),'zee-page-canvas-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
  const output=join(cwd,'canvas.rp');
  const html='<meta charset=utf-8><title>物资登记</title><style>*{box-sizing:border-box}body{margin:0;background:#DCE9F1;font:16px Arial}.flow{position:absolute;left:16px;top:42px;width:300px;height:100px}.paint{position:absolute;left:4px;top:7px;width:220px;height:75px;border:1px solid #48687F;border-radius:5px;background:#F5F8F9}.text{position:absolute;left:12px;top:9px;width:150px;height:32px;font-size:15px;color:#152331}.named{position:absolute;left:20px;top:175px;width:130px;height:50px;background:#C7DDCF}.named span{position:absolute;left:4px;top:4px;width:120px;height:32px}#go{position:absolute;left:386px;top:44px;width:94px;height:36px}#modal{position:absolute;left:260px;top:110px;width:240px;height:110px;background:#FFFFFF;border:1px solid #456}#input{position:absolute;left:12px;top:12px;width:180px;height:32px}#close{position:absolute;left:12px;top:62px;width:100px;height:32px}</style><div id="flow" class="flow"><div id="paint" class="paint"><span id="ink" class="text">登记记录</span></div></div><div id="named" class="named" data-rp-name="保留业务组"><span id="namedText">业务关系</span></div><button id="go">打开</button><div id="modal"><input id="input" placeholder="输入"><button id="close">关闭</button></div>';
@@ -29,7 +29,7 @@ test('measured HTML body is native page paint, static boxes lose only layout lay
  const mapping={pages:{page_1:{initial:{modal:{visible:false}},click:{go:[{type:'show',target:'modal'}],close:[{type:'hide',target:'modal'}]}}}};
  const built=await generateCreativeDesign({cwd,output,design:{draft:frozen.draft,mapping}});assert.equal(built.status,'completed',JSON.stringify(built).slice(0,3500));
  const p=read(output).pages[0],by=id=>map(output).find(s=>s.id==='page_1/'+id);
- assert.equal(p.nativePageStyle.background,'#DCE9F1');assert.deepEqual([p.nativePageStyle.w,p.nativePageStyle.h],[520,360]);assert.equal(p.nativePageStyle.alignment,'left');
+ assert.equal(p.nativePageStyle.background,'#DCE9F1');assert.deepEqual(p.nativePageStyle.viewerDimensions,{w:520,h:0});assert.deepEqual(by('root').nativePage.layoutCanvas,{w:520,h:360});assert.equal(p.nativePageStyle.alignment,'left');
  assert.equal(by('root').nativeRole,'page-canvas');assert.equal(by('root').native.length,0);assert(!p.widgets.some(w=>/bg-frame-grp-root|^grp-root$|^bg-grp-root$/.test(w.name)));
  assert.equal(by('flow').nativeRole,'layout-box');assert.equal(by('flow').native.length,0);assert.equal(by('flow').display,null);assert(by('flow').name);assert(by('root').nativePage.guid);assert.equal(by('root').display,null);
  assert.equal(by('paint').display,'');assert(by('paint').native[0].guid);assert.equal(by('named').display,'保留业务组');
@@ -61,15 +61,15 @@ test('measured HTML body is native page paint, static boxes lose only layout lay
  assert(!sync.commands.some(c=>c.nodeId==='page_1/paint'&&['moveNode','removeNode','resizeNode'].includes(c.type)));
  assert(!sync.commands.some(c=>c.nodeId==='page_1/ink'),JSON.stringify(sync.commands));
 
- // An edited bare RP still has an actual page background and canvas dimensions,
+ // A bare RP retains its background and width, estimates height from content,
  // and re-export does not recreate the three discarded canvas objects.
  const bare=join(cwd,'bare.rp'),studioDir=join(cwd,'studio');copyFileSync(output,bare);mkdirSync(studioDir);
  const original=readFileSync(bare),doc=importToStudioDocument(bare,{projectDir:studioDir});
- assert.equal(doc.pages[0].root.fill,'#DCE9F1');assert.equal(doc.pages[0].canvasRoot,true);assert.deepEqual([doc.pages[0].canvas.w,doc.pages[0].canvas.h],[520,360]);
+ assert.equal(doc.pages[0].root.fill,'#DCE9F1');assert.equal(doc.pages[0].canvasRoot,true);assert.deepEqual([doc.pages[0].canvas.w,doc.pages[0].canvas.h],[520,225]);
  const leaf=doc.pages[0].root.children.find(n=>n.text==='登记记录');assert(leaf);leaf.text='复核记录';
  const out=await exportStudioDocumentToRp(doc,{projectDir:studioDir,outRpPath:join(cwd,'edited.rp')});
  assert(out.threeZerosPassed);const edited=read(out.outRpPath).pages[0];
- assert.equal(edited.nativePageStyle.background,'#DCE9F1');assert.deepEqual([edited.nativePageStyle.w,edited.nativePageStyle.h],[520,360]);assert(edited.widgets.some(w=>w.text==='复核记录'));assert(!edited.widgets.some(w=>/bg-frame-grp-native_root|^grp-native_root$|^bg-grp-native_root$/.test(w.name)));assert.deepEqual(readFileSync(bare),original);
+ assert.equal(edited.nativePageStyle.background,'#DCE9F1');assert.deepEqual(edited.nativePageStyle.viewerDimensions,{w:520,h:0});assert(edited.widgets.some(w=>w.text==='复核记录'));assert(!edited.widgets.some(w=>/bg-frame-grp-native_root|^grp-native_root$|^bg-grp-native_root$/.test(w.name)));assert.deepEqual(readFileSync(bare),original);
 });
 test('ordinary RP/1 root, referenced ownership and native dynamic panel scopes are not blindly flattened',async t=>{
  const cwd=mkdtempSync(join(tmpdir(),'zee-page-role-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
@@ -86,6 +86,7 @@ test('ordinary RP/1 root, referenced ownership and native dynamic panel scopes a
   const rp=join(cwd,id+'.rp'),source=join(cwd,id+'.json');writeFileSync(source,JSON.stringify({language:'rp/1',target:9,pages:[{...page,...(role?{canvasRoot:true}:{})}]}));
   const g=generatePrototype({cwd,rp,source,output:rp,compact:false});assert.equal(g.status,'completed',JSON.stringify(g).slice(0,3000));
   const p=read(rp).pages[0],by=id=>map(rp).find(s=>s.id==='home/'+id);
+  assert.deepEqual(p.nativePageStyle.viewerDimensions,{w:480,h:0});
   if(role){assert.equal(p.nativePageStyle.background,'#E9E1D2');assert.equal(by('root').native.length,0);assert.equal(by('layout').native.length,0);}
   else {assert(widget(p,by('root')));assert(widget(p,by('layout')));}
   assert.equal(widget(p,by('target')).type,'Layer');assert.equal(widget(p,by('panel')).type,'DynamicPanel');
@@ -106,7 +107,8 @@ test('canvas-only and fill-free root preserve distinct native page backgrounds a
  writeFileSync(source,JSON.stringify({language:'rp/1',target:9,palette:{bg:'#EEF4F7'},pages}));
  const r=generatePrototype({cwd,source,output:rp,compact:false});
  assert.equal(r.status,'completed',JSON.stringify(r).slice(0,2600));const p=read(rp).pages;
- assert.deepEqual(p.map(x=>[x.nativePageStyle.background,x.nativePageStyle.w,x.nativePageStyle.h]),[['#233347',510,330],['#EEF4F7',480,320]]);assert(p.every(x=>x.nativePageStyle.alignment==='left'));
+ assert.deepEqual(p.map(x=>[x.nativePageStyle.background,x.nativePageStyle.viewerDimensions]),[['#233347',{w:510,h:0}],['#EEF4F7',{w:480,h:0}]]);
+ assert.deepEqual(map(rp).filter(s=>s.nativeRole==='page-canvas').map(s=>s.nativePage.layoutCanvas),pages.map(p=>p.canvas));assert(p.every(x=>x.nativePageStyle.alignment==='left'));
  assert.equal(p[0].widgets.length,0);assert.equal(p[1].widgets.length,1);
  assert(map(rp).filter(s=>s.nativeRole==='page-canvas').every(s=>s.native.length===0&&s.nativePage.guid));
 });
@@ -121,14 +123,16 @@ test('explicit center alignment keeps its native layout root to preserve officia
 
 test('desktop layout canvas and Axure player dimensions are independent; mixed modes survive bare native import',async t=>{
  const cwd=mkdtempSync(join(tmpdir(),'zee-viewer-size-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
- const specs=[['desktop','web',{w:1040,h:760},undefined],['mobile','mobile',{w:390,h:844},undefined],['auto','web',{w:800,h:620},{w:0,h:0}],['single','web',{w:900,h:700},{w:0,h:530}],['narrow','web',{w:480,h:960},undefined]];
+ const specs=[['desktop','web',{w:1040,h:760},undefined],['mobile','mobile',{w:390,h:844},undefined],['device','mobile',{w:390,h:844},{w:390,h:844}],['doc','doc',{w:880,h:1140},undefined],['auto','web',{w:800,h:620},{w:0,h:0}],['single','web',{w:900,h:700},{w:0,h:530}],['narrow','web',{w:480,h:960},undefined]];
  const pages=specs.map(([id,domain,canvas,nativeViewer])=>({id,name:id,domain,canvas,canvasRoot:true,...(nativeViewer?{nativeViewer}:{}),root:{type:'box',id:'root',w:canvas.w,h:canvas.h,layout:'stack',fill:'#F4F6F8',children:[{type:'label',id:'content',x:20,y:30,w:140,h:40,text:'实际页面内容'}]}}));
+ pages[0].folder=['运营','工作台'];pages[1].folder='学生端';
  const rp=join(cwd,'mix.rp'),source=join(cwd,'source.json');writeFileSync(source,JSON.stringify({language:'rp/1',target:9,domain:'web',pages}));
  const g=generatePrototype({cwd,source,output:rp,compact:false});assert.equal(g.status,'completed',JSON.stringify(g).slice(-5000));
  const native=read(rp).pages;
- const expected=[{w:1040,h:0},{w:390,h:844},{w:0,h:0},{w:0,h:530},{w:480,h:0}];
+ assert.deepEqual(native.map(p=>p.folder),[['运营','工作台'],['学生端'],[],[],[],[],[]]);
+ const expected=[{w:1040,h:0},{w:390,h:0},{w:390,h:844},{w:880,h:0},{w:0,h:0},{w:0,h:530},{w:480,h:0}];
  assert.deepEqual(native.map(p=>p.nativePageStyle.viewerDimensions),expected);
- const modes=['web','device','auto','device','web'];
+ const modes=['web','web','device','web','auto','device','web'];
  // The raw page-style writer used after GUI assembly leaves widget records
  // and other pages untouched; it shares the exact native generation encoding.
  const changed=writeNativeViewerDimensions(readFileSync(rp),{w:1040,h:760},{pageRecord:native[0].record});
@@ -164,13 +168,16 @@ test('desktop layout canvas and Axure player dimensions are independent; mixed m
  const bare=join(cwd,'bare.rp'),projectDir=join(cwd,'studio');copyFileSync(rp,bare);mkdirSync(projectDir);
  const doc=importToStudioDocument(bare,{projectDir});
  assert.deepEqual(doc.pages.map(p=>p.nativeViewer),expected);
- assert.deepEqual(doc.pages.map(p=>p.domain),['web','mobile','mobile','mobile','web']); // inferred content domain, not viewer mode
+ assert.deepEqual(doc.pages.map(p=>p.folder),pages.map(p=>p.folder));
+ assert.deepEqual(doc.pages.map(p=>p.domain),['web','web','mobile','web','mobile','mobile','web']); // bare width-only pages carry no mobile domain
  assert.equal(doc.pages[0].canvas.w,1040);assert.equal(doc.pages[0].canvas.h,70); // bare width-only has no finite native height
- assert.deepEqual([doc.pages[1].canvas.w,doc.pages[1].canvas.h],[390,844]);
+ assert.deepEqual([doc.pages[1].canvas.w,doc.pages[1].canvas.h],[390,70]);
+ assert.deepEqual([doc.pages[2].canvas.w,doc.pages[2].canvas.h],[390,844]);
  const rebuilt=await exportStudioDocumentToRp(doc,{projectDir,outRpPath:join(cwd,'roundtrip.rp')});
  assert(rebuilt.ok&&rebuilt.threeZerosPassed,JSON.stringify(rebuilt).slice(-4500));
  assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.nativePageStyle.viewerDimensions),expected);
  assert(read(rebuilt.outRpPath).pages.every(p=>p.nativePageStyle.background==='#F4F6F8'));
+ assert.deepEqual(read(rebuilt.outRpPath).pages.map(p=>p.folder),native.map(p=>p.folder));
 });
 
 test('a desktop web base retains real native adaptive view switching',async t=>{
@@ -195,5 +202,71 @@ test('a desktop web base retains real native adaptive view switching',async t=>{
   ],fast:true,noCache:true,proofDirectory:false,viewport:{width:760,height:900,dpr:1}});
   assert.equal(proof.status,'completed',JSON.stringify(proof).slice(-4500));assert.equal(proof.passed,5);
   assert.equal(proof.initial.viewer.mode,'web');assert.equal(proof.initial.viewer.touchCursor,false);
+ }
+});
+
+test('explicit device uses the physical shell bounds unless nativeViewer overrides it',async t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-shell-mode-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const source=join(cwd,'shell.json'),rp=join(cwd,'shell.rp');
+ const pages=['shell','mouse'].map(id=>({id,name:id,domain:'mobile',device:'iphone-17',canvasRoot:true,canvas:{w:402,h:874},
+   ...(id==='mouse'?{nativeViewer:{w:442,h:0}}:{}),
+   root:{id:'root',type:'box',layout:'stack',w:402,h:874,children:[{id:'title',type:'label',text:'活动日历',x:32,y:88,w:168,h:32}]}}));
+ writeFileSync(source,JSON.stringify({language:'rp/1',target:9,pages}));
+ const g=generatePrototype({cwd,source,output:rp,compact:false,nativeHandoff:'strict'});
+ assert.equal(g.status,'completed',JSON.stringify(g.diagnostics));
+ assert.deepEqual(read(rp).pages.map(p=>p.nativePageStyle.viewerDimensions),[{w:442,h:914},{w:442,h:0}]);
+ if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1')for(const {id} of pages){
+   const r=await verifyOfficialPreview({cwd,rp,source,page:id,engine:'official',steps:[{action:'expect',target:id+'/title',expect:{text:'活动日历'}}],
+     fast:true,noCache:true,proofDirectory:false});
+   assert.equal(r.status,'completed',JSON.stringify(r.failedSteps));assert.equal(r.initial.viewer.touchCursor,id==='shell');
+ }
+});
+
+test('shared mobile navigation, folder paths and local panel states retain one native owner under strict handoff',async t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-campus-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const source=join(cwd,'campus.json'),rp=join(cwd,'campus.rp');
+ const box=(id,w,h,children,extra={})=>({type:'box',id,w,h,layout:'stack',children,...extra});
+ const label=(id,text)=>({type:'label',id,x:16,y:16,w:240,h:34,text});
+ const button=(id,text,x,y,onClick)=>({type:'button',id,name:text,text,x,y,w:132,h:42,onClick});
+ const panel={type:'dynamic-panel',id:'tab',name:'活动列表',x:20,y:120,w:350,h:190,states:[
+   {id:'all',name:'全部',root:box('allList',350,190,[label('meeting','摄影社见面会')])},
+   {id:'joined',name:'已报名',root:box('joinedList',350,190,[label('show','校园摄影展')])},
+   {id:'blank',name:'空白',root:box('blankList',350,190,[])}]};
+ const masters={navigation:{name:'校园导航',w:390,h:70,root:box('bar',390,70,[
+   button('explore','发现活动',20,10,[{goto:'events'}]),button('mine','个人中心',216,10,[{goto:'profile'}])
+ ],{fill:'#FFFFFF'})}};
+ const pages=[
+   ['events','活动广场','学生端',[button('joinedBtn','我的报名',20,40,[{type:'set-panel-state',target:'tab',state:'joined'}]),panel]],
+   ['org','发布活动',['组织者端','管理后台'],[label('form','活动信息')]],
+   ['profile','我的校聚','学生端',[label('info','我的校园名片')]]
+ ].map(([id,name,folder,children])=>({id,name,folder,canvasRoot:true,anonymousStatic:true,canvas:{w:390,h:844},
+   master:{master:'navigation',x:0,y:id==='org'?720:774},root:box('root',390,844,children,{fill:'#F1F2F3'})}));
+ writeFileSync(source,JSON.stringify({language:'rp/1',target:9,domain:'mobile',masters,pages}));
+ const g=generatePrototype({cwd,source,output:rp,compact:false,nativeHandoff:'strict'});
+ assert.equal(g.status,'completed',JSON.stringify(g.diagnostics));assert.equal(g.editorHandoff.status,'passed');
+ const r=readRp(readFileSync(rp),{includeMasterWidgets:true,full:true,includeLayout:true});
+ assert.equal(r.sitemap.masters.length,1);assert.equal(r.sitemap.folders.length,3);
+ assert.deepEqual(r.sitemap.pages.map(p=>[p.name,...p.folder]),[['活动广场','学生端'],['我的校聚','学生端'],['发布活动','组织者端','管理后台']]);
+ for(const page of r.pages){
+   const refs=page.widgets.filter(w=>w.type==='ReferenceDiagramObject');
+   assert.equal(refs.length,1);assert.equal(refs[0].y,page.name==='发布活动'?720:774);
+   assert.equal(page.nativePageStyle.viewerMode,'web');
+ }
+ assert.equal(map(rp).filter(s=>s.nativeRole==='page-canvas').length,3);
+ assert.equal(r.pages[0].widgets.filter(w=>w.type==='DynamicPanel').length,1);
+ const states=r.pages[0].widgets.find(w=>w.type==='DynamicPanel').panel;
+ assert.deepEqual(states.map(s=>s.name),['all','joined','blank']);
+ assert(states.every(s=>Number.isInteger(s.record)));
+ assert.equal(r.containedWidgets.find(w=>w.text==='校园摄影展').name,'');
+ const links=r.containedWidgets.filter(w=>['发现活动','个人中心'].includes(w.name));
+ assert.equal(links.length,2);
+ for(const w of links){assert.equal(w.y,10);assert.equal(w.interactions[0].cases[0].description,'');}
+ if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){
+   const steps=[{action:'expect',target:'events/tab/all/meeting',expect:{text:'摄影社见面会'}},{action:'click',target:'joinedBtn'},
+    {action:'expect',target:'events/tab/joined/show',expect:{text:'校园摄影展',visible:true}},
+    {action:'expect',target:'events/mine',expect:{y:784}},{action:'click',target:'events/mine'},{action:'expect',expect:{page:'我的校聚'}},
+    {action:'click',target:'profile/explore'},{action:'expect',expect:{page:'活动广场'}}];
+   const proof=await verifyOfficialPreview({cwd,rp,source,engine:'official',steps,noCache:true,fast:true,proofDirectory:false});
+   assert.equal(proof.status,'completed',JSON.stringify(proof.failedSteps));assert.equal(proof.passed,steps.length);
  }
 });

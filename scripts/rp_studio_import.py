@@ -342,6 +342,8 @@ def import_native_layout(path):
         result={"id":pid,"name":page["name"],"domain":native_domain,"nativeViewer":viewer,"alignment":page_style.get("alignment","left"),"canvas":{"w":width,"h":height},"root":root}
         if not page_style.get("backgroundUnsupported") and result["alignment"]=="left" and re.fullmatch(r"#[0-9a-fA-F]{6}", background) and not (ox or oy):
             result["canvasRoot"] = True
+        if page.get("folder"):
+            result["folder"] = page["folder"][0] if len(page["folder"]) == 1 else page["folder"]
         native_events.append((page,result,pid))
         for w,node,scope in native_events:
             events, limited=_lift_widget_events_ex(w,name_to_id,names,owner_sym={"id":node["id"]})

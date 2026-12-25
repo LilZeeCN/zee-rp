@@ -29,7 +29,7 @@ import { createPanel } from './create-panel-clone.mjs';
 import { fillPanelState } from './fill-panel-state.mjs';
 import { synthesizeNativeFormWidget } from './native-widget-synthesizer.mjs';
 import { createInteractionWriter } from './ix-actions.mjs';
-import { mergePages } from './merge-pages.mjs';
+import { groupSitemapPages, mergePages } from './merge-pages.mjs';
 import { openFlatNativeProject, supportsFlatNativeProject, readNativeStage } from './native-project-build.mjs';
 import { placeMaster } from './place-master.mjs';
 import { resolvePageRecord } from './ix-actions.mjs';
@@ -356,7 +356,7 @@ function normalizeEvents(events) {
     cases: (ev.cases ?? []).map((c, idx) => ({
       ...c,
       ...(c.when ? { when: normalizeConditionWhen(c.when) } : {}),
-      description: c.description || c.name || `Case ${idx + 1}`,
+      description: c.description ?? c.name ?? `Case ${idx + 1}`,
       isNewIfGroup: c.isNewIfGroup ?? c.condition === 'if',
       actions: (c.actions ?? []).map(a => ({
         ...a,
@@ -468,14 +468,19 @@ export function buildInteractiveRp(
     } finally { if (tmpWork) rmSync(tmpWork, { recursive: true, force: true }); }
   };
 
-  const assemble = (stage, label, prefix) => {
+  const assemble = (stage, label, prefix, panelState = false) => {
     const start = buildStage(stage.mainAxvgPath ?? stage.axvgPath, prefix, stage.canvasRoot);
     stageReport.push({ page:label, role:'scene', ...stageInfo(start) });
+    // createPanel already owns the empty state and its backdrop. A layout-only
+    // root can disappear entirely, but nested controls still need assembly.
+    if (panelState && start.widgets === 0 && !stage.dynamicPanels?.length && !stage.repeaters?.length &&
+        !stage.nativeInputs?.length && !stage.nativeStyles?.length) return null;
     let buffer = backend === 'native' ? stageBuffer(start) : dedupStagePageNames(stageBuffer(start),prefix);
     for (const dp of stage.dynamicPanels ?? []) {
       buffer = createPanel(buffer, {pageName:'Page 1',name:dp.name,states:dp.states.map(s=>s.name),x:dp.x,y:dp.y,width:dp.w,height:dp.h,fullWidth:dp.fullWidth,fixed:dp.fixed,visible:dp.visible,backdrops:dp.states.map(s=>s.backdrop)}).file;
       for (const state of dp.states) {
-        const source = assemble(state,`${label}/${dp.name}/${state.name}`,state.prefix ?? state.name);
+        const source = assemble(state,`${label}/${dp.name}/${state.name}`,state.prefix ?? state.name, true);
+        if (source === null) continue;
         const filled = fillPanelState(source,buffer,{sourcePage:'Page 1',targetPage:'Page 1',panel:dp.name,state:state.name,version:9});
         buffer = filled.file;
       }
@@ -717,7 +722,11 @@ export function buildInteractiveRp(
       if (!ix) { ix = { trigger: 'page', events: [] }; deferredInteractions.push({ pageName: page.pageName, ix }); }
       for (const event of ['OnLoad', 'OnResize']) {
         const existing = ix.events.find(e => e.event === event);
-        if (existing) existing.cases.push(...structuredClone(cases));
+        if (existing) {
+          if (existing.cases.length===1 && existing.cases[0].description==='')
+            existing.cases[0].description=event==='OnLoad'?'页面载入':'尺寸改变';
+          existing.cases.push(...structuredClone(cases));
+        }
         else ix.events.push({ event, cases: structuredClone(cases) });
       }
     }
@@ -726,6 +735,14 @@ export function buildInteractiveRp(
   if (!flatProject && plan.language === 'rp/1') currentBuf = removeGlobalVariable(currentBuf, 'OnLoadVariable');
   for (const [name, variable] of Object.entries(plan.variables ?? {})) {
     currentBuf = createGlobalVariable(currentBuf, name, { defaultValue: String(variable.value) }).file;
+  }
+
+  const groupedPages = pagesList.some(p => p.folder?.length);
+  if (groupedPages) {
+    const doc = (flatProject?.records ?? readRecords(currentBuf)).find(r => r.className === 'Axure:DesignDocument');
+    const graph = flatProject?.graphs.get(doc.index) ?? parsePayload(doc);
+    groupSitemapPages(graph, doc.strings, pagesList);
+    if (!flatProject) currentBuf = replaceRecord(currentBuf, doc, encodeRecord(doc, doc.strings, encodePayload(graph.roots)));
   }
 
   // Every accepted event must be materialized, including panel-state owners.
@@ -914,13 +931,18 @@ export function buildInteractiveRp(
   const finalSummary = (!assembledSummary || renames.size || includeNativeUsage || canvasRoles.size || pagesList.some(p=>p.viewerDimensions))
     ? readRp(currentBuf, { path: absOut, includeMasterWidgets: true, includeUsage: includeNativeUsage, includeLayout:canvasRoles.size>0||localPaintAliases.size>0||pagesList.some(p=>p.viewerDimensions) })
     : assembledSummary;
+  const finalPages = new Map(finalSummary.pages.map(page => [page.name, page]));
+  if (groupedPages) for (const stage of pagesList) {
+    if (JSON.stringify(finalPages.get(stage.pageName)?.folder) !== JSON.stringify(stage.folder ?? []))
+      throw Object.assign(Error('原生页面文件夹与编译计划不一致：'+stage.pageName),{code:'E_NATIVE_PAGE_FOLDER'});
+  }
   for(const stage of pagesList.filter(p=>p.viewerDimensions)){
-    const style=finalSummary.pages.find(p=>p.name===stage.pageName)?.nativePageStyle;
+    const style=finalPages.get(stage.pageName)?.nativePageStyle;
     if(style?.viewerDimensions?.w!==stage.viewerDimensions.w||style?.viewerDimensions?.h!==stage.viewerDimensions.h)
       throw Object.assign(Error('原生播放器尺寸与编译计划不一致：'+stage.pageName),{code:'E_NATIVE_PAGE_VIEWER'});
   }
   for(const stage of pagesList.filter(p=>p.canvasRootId)){
-    const page=finalSummary.pages.find(p=>p.name===stage.pageName),style=page?.nativePageStyle;
+    const page=finalPages.get(stage.pageName),style=page?.nativePageStyle;
     if(!style||style.background!==stage.canvasBackground||style.alignment!=='left')
       throw Object.assign(Error('原生页面背景或对齐未从 RP9 PageStyle 正确读回：'+stage.pageName),{code:'E_NATIVE_PAGE_CANVAS'});
     const symbol=sourceMap.find(s=>s.id===stage.canvasRootId);

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { findChromeExecutable } from '../studio/cdp.mjs';
+import { decodePng } from '../studio/png-decode.mjs';
 import { parseSvgPathD } from '../studio/vector-paths.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 
@@ -734,4 +735,142 @@ test('frozen text, editable curves and a full paged dataset survive strict RP/1 
     const r=await call('verify_prototype',{rp:output,engine,noCache:true,viewport:{width:1080,height:756},steps});
     assert.equal(r.passed,steps.length);
   }
+});
+
+test('campus links keep one clickable Group each and eligible monochrome icons survive native and RP/1 roundtrips', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'campus-icons');
+  const output=join(dir,'icons.rp');
+  const html=`<meta charset=utf-8><style>body{margin:0;font:16px Arial;color:#243953;background:#e7f0ee}#card,#nav{display:flex;width:340px;height:96px;align-items:center;justify-content:space-around;margin:20px;background:#fff} #nav{background:transparent}svg{width:24px;height:24px}#status{margin:20px;width:260px;height:36px}</style>
+<a id="card"><svg id="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 5L8 12L15 19"/></svg><span id="title">校园摄影展</span><span id="time">周五 18:30</span></a>
+<div role="link" id="nav"><svg viewBox="0 0 24 24" fill="none" stroke="#334455" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><circle cx="10" cy="10" r="6"/><line x1="15" y1="15" x2="21" y2="21"/></svg><span id="tab">搜索活动</span></div>
+<div id="status">等待选择</div>
+<svg id="badge" viewBox="0 0 24 24"><path d="M2 2H20V21H2Z" fill="#a32871"/></svg>
+<svg id="art" viewBox="0 0 24 24"><defs><linearGradient id="g"><stop stop-color="#a28"/><stop offset="1" stop-color="#f0a"/></linearGradient></defs><circle cx="12" cy="12" r="10" fill="url(#g)"/></svg>
+<svg id="multi" viewBox="0 0 24 24"><path d="M1 1H10V20H1Z" fill="red"/><path d="M12 1H23V20H12Z" fill="blue"/></svg>
+<svg id="fx" viewBox="0 0 24 24"><path d="M4 4H20V20H4Z" filter="blur(1px)" fill="green"/></svg>`;
+  const {draft,pages}=await call('generate_prototype',{output,design:{html,viewport:{width:390,height:844}}});
+  const candidates=pages[0].vectorCandidates;
+  assert.equal(candidates.length,3);
+  assert(candidates.includes('arrow')&&candidates.includes('badge'));
+  const contract=await call('studio_describe',{topic:'html-design',draft});
+  assert.match(contract.capabilities.actions,/Group/);assert.match(contract.capabilities.vectors,/autoVectors/);
+  assert.match(contract.capabilities.master,/Master/);assert.match(contract.capabilities.folder,/folder/);
+  assert.match(contract.capabilities['dynamic-panel'],/DynamicPanel/);
+  const mapping={autoVectors:true,pages:{page_1:{folder:['学生端','发现'],names:{card:'活动卡片',nav:'搜索入口',status:'当前状态'},
+    click:{card:[{type:'set-text',target:'status',text:'已查看'}]},
+    on:{nav:{click:[{type:'set-text',target:'status',text:'搜索中'}]}}}}};
+  const built=await call('generate_prototype',{output,design:{draft,mapping},includeImage:false,nativeHandoff:'strict'});
+  assert.equal(built.editorHandoff.status,'passed');
+  assert.equal(built.editorHandoff.events,2);
+  const paths=built.designProjection.pages[0].projected;
+  assert.equal(paths.length,4);assert(paths.every(p=>p.automatic));
+  assert.deepEqual(new Set(paths.map(p=>p.island)),new Set(candidates));
+  const page=readRp(readFileSync(output),{includeVectors:true,includeLayout:true}).pages[0];
+  assert.deepEqual(page.folder,['学生端','发现']);assert.equal(page.nativePageStyle.viewerDimensions.h,0);
+  assert.equal(page.widgets.filter(w=>w.type==='ImageBox').length,3);
+  assert.equal(page.widgets.filter(w=>w.shape===300&&w.controlPoints.length).length,4);
+  const owners=page.widgets.filter(w=>w.interactions?.length);
+  assert.deepEqual(owners.map(w=>w.name),['活动卡片','搜索入口']);
+  for (const w of owners){
+    assert.equal(w.type,'Layer');assert(w.nativeLayout.childIds.length>=3);
+    assert.equal(w.interactions.length,1);assert.equal(w.interactions[0].cases[0].description,'');
+  }
+  const projectDir=join(dir,'roundtrip');
+  const {url}=await call('studio_open_project',{projectDir,sourcePath:built.source,port:0});
+  try{
+    const {appliedRevision}=await call('studio_inspect',{url,view:'context'});
+    const exported=await call('studio_export',{url,baseRevision:appliedRevision,format:'rp1',outRp1Path:join(dir,'icons.rp1')});
+    assert.deepEqual(exported.roundtrip.vectors,{expected:4,preserved:4});
+    assert.match(exported.rp1Text,/folder=.*学生端.*发现/);
+  }finally{await call('studio_open_project',{action:'close',url,projectDir});}
+  const steps=[click('card'),text('status','已查看'),click('nav'),text('status','搜索中')];
+  for(const engine of ['studio-html',...(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'?['official']:[])]){
+    const r=await call('verify_prototype',{rp:output,engine,noCache:true,steps});
+    assert.equal(r.passed,steps.length);
+  }
+  const other=join(dir,'manual.rp');
+  const m={autoVectors:true,pages:{page_1:{autoVectors:false,vectors:['arrow'],nativeViewer:{w:390,h:844}}}};
+  const explicit=await call('generate_prototype',{output:other,design:{draft,mapping:m},includeImage:false});
+  assert.equal(explicit.designProjection.pages[0].projected.length,1);
+  const manual=readRp(readFileSync(other),{includeLayout:true}).pages[0];
+  assert.equal(manual.nativePageStyle.viewerMode,'device');assert.equal(manual.widgets.filter(w=>w.type==='ImageBox').length,5);
+});
+
+test('automatic SVG budget reserves required paths and falls back per whole icon', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'vector-budget');
+  const output=join(dir,'budget.rp');
+  const points=Array.from({length:1000},(_,i)=>[3+i%17,4+i%13].join(' ')).join('L');
+  const icon=id=>`<svg width="24" height="24" viewBox="0 0 24 24" id="${id}"><path d="M${points}Z" fill="black"/></svg>`;
+  const html='<body>'+['a1','a2','a3','a4','required'].map(icon).join('')+'</body>';
+  const {draft}=await call('generate_prototype',{output,design:{html,viewport:{width:390,height:844}}});
+  const mapping={pages:{page_1:{autoVectors:true,vectors:['required']}}};
+  const result=await call('generate_prototype',{output,design:{draft,mapping},includeImage:false});
+  const paths=result.designProjection.pages[0].projected;
+  assert.equal(paths.reduce((sum,p)=>sum+p.points,0),4000);
+  assert.deepEqual(paths.map(p=>p.island),['required','a1','a2','a3']);
+  assert.equal(readRp(readFileSync(output)).pages[0].widgets.filter(w=>w.type==='ImageBox').length,1);
+});
+
+test('raster SVG fallback preserves browser CSS paint and safe local definitions', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'svg-raster-paint');
+  const output=join(dir,'paint.rp');
+  const html=`<style>
+  body {--accent:#FF0000;color:#0000FF;margin:0}
+  svg {display:block}
+  .left {fill:var(--accent)} .right {fill:currentColor}
+  .stop1 {stop-color:#FF0000} .stop2 {stop-color:#0000FF}
+  .stroke {fill:none;stroke:#00FF00;stroke-width:4px;stroke-opacity:0.5}
+  </style>
+  <svg id="split" opacity="0.5" width="80" height="40" viewBox="0 0 80 40">
+    <rect class="left" width="40" height="40"/><rect class="right" x="40" width="40" height="40"/>
+  </svg>
+  <svg id="gradient" width="80" height="40" viewBox="0 0 80 40">
+    <defs><linearGradient id="gradient-def"><stop class="stop1" offset="0"/><stop class="stop2" offset="1"/></linearGradient>
+      <clipPath id="clip-local"><rect width="80" height="20"/></clipPath></defs>
+    <rect width="80" height="40" fill="url(#gradient-def)" clip-path="url(#clip-local)"/>
+  </svg>
+  <svg id="stroke" width="80" height="40" viewBox="0 0 80 40"><path class="stroke" d="M5 20H75"/></svg>
+  <svg id="used" width="80" height="40" viewBox="0 0 80 40"><defs><rect id="stamp" width="40" height="40"/></defs>
+   <use href="#stamp" fill="#FF0000"/><use href="#stamp" x="40" fill="#0000FF"/></svg>
+  <svg id="styled_use" width="80" height="40" viewBox="0 0 80 40">
+    <style>#css-stamp{fill:#00FF00}</style><defs><rect id="css-stamp" width="40" height="40"/></defs>
+    <use href="#css-stamp" fill="#FF0000"/><use href="#css-stamp" x="40" fill="#0000FF"/>
+  </svg>`;
+  const {draft}=await call('generate_prototype',{output,design:{html,viewport:{width:390,height:320}}});
+  const result=await call('generate_prototype',{output,design:{draft,mapping:{pages:{page_1:{autoVectors:true}}}},includeImage:false});
+  assert.equal(result.status,'completed',JSON.stringify(result).slice(0,1200));
+  const spec=JSON.parse(readFileSync(result.source));
+  function find(node,id){return node.id===id?node:(node.children??[]).map(c=>find(c,id)).find(Boolean);}
+  function image(id){const n=find(spec.pages[0].root,id);assert.equal(n.type,'image',id);return decodePng(readFileSync(join(dirname(result.source),n.src)));}
+  function at(im,x,y){const start=(y*im.width+x)*4;return [...im.pixels.slice(start,start+4)];}
+  const split=image('split');assert.equal(find(spec.pages[0].root,'split').opacity,0.5);assert.deepEqual(at(split,10,10),[255,0,0,255]);assert.deepEqual(at(split,65,10),[0,0,255,255]);
+  const gradient=image('gradient');
+  assert(at(gradient,3,10)[0]>235&&at(gradient,3,10)[2]<20);
+  assert(at(gradient,76,10)[2]>235&&at(gradient,76,10)[0]<20);
+  assert.equal(at(gradient,40,30)[3],0);
+  const line=image('stroke'),rgba=at(line,40,20);assert(rgba[1]>245&&rgba[0]<10&&rgba[2]<10&&Math.abs(rgba[3]-128)<=1,JSON.stringify(rgba));
+  const used=image('used');assert.deepEqual(at(used,10,10),[255,0,0,255]);assert.deepEqual(at(used,65,10),[0,0,255,255]);
+  const styled=image('styled_use');assert.deepEqual(at(styled,10,10),[0,255,0,255]);assert.deepEqual(at(styled,65,10),[0,255,0,255]);
+});
+
+test('optional SVG path collisions with generated HTML IDs fall back per complete icon', {skip:!available()&&'Chrome/Chromium not available'}, async t=>{
+  const {dir,call}=await session(t,'auto-vector-generated-id');
+  const output=join(dir,'icons.rp');
+  const html='<style>body{margin:0;font:16px Arial;background:#EEE}#card{position:absolute;left:20px;top:20px;width:320px;height:80px;display:block}#card svg{position:absolute;left:5px;top:20px;width:24px;height:24px}#card span{position:absolute;right:5px;top:20px;width:60px;height:26px}#status{position:absolute;left:20px;top:120px;width:120px;height:30px}#ok{position:absolute;left:20px;top:170px;width:24px;height:24px}</style>'+
+    '<a id="card"><svg id="icon" viewBox="0 0 24 24"><path id="html_label_2" d="M2 2H20V20H2Z"/></svg><span>文字</span></a>'+
+    '<div id="status">结果</div><svg id="ok" viewBox="0 0 24 24"><path id="realpath" d="M2 2H20V20H2Z"/></svg>';
+  const frozen=await call('generate_prototype',{output,design:{html,viewport:{width:390,height:844}}});
+  assert.equal(frozen.status,'awaiting-mapping');
+  assert(frozen.pages[0].measured.some(n=>n.id==='html_label_2'&&n.text==='文字'));
+  assert.deepEqual(frozen.pages[0].vectorCandidates,['ok']);
+  const mapping={autoVectors:true,pages:{page_1:{click:{card:[{type:'set-text',target:'status',text:'成功'}]}}}};
+  const built=await call('generate_prototype',{output,design:{draft:frozen.draft,mapping},includeImage:false,nativeHandoff:'strict'});
+  assert.equal(built.status,'completed');assert.equal(built.editorHandoff.status,'passed');
+  assert.deepEqual(built.designProjection.pages[0].projected,[{id:'realpath',island:'ok',points:4,automatic:true}]);
+  const page=readRp(readFileSync(output),{includeVectors:true,includeLayout:true}).pages[0];
+  assert.equal(page.widgets.filter(w=>w.type==='ImageBox').length,1);
+  assert.equal(page.widgets.filter(w=>w.shape===300&&w.controlPoints.length).length,1);
+  assert(page.widgets.some(w=>w.text==='文字'));
+  const required=await call('generate_prototype',{output:join(dir,'required.rp'),design:{draft:frozen.draft,mapping:{pages:{page_1:{vectors:['icon']}}}},includeImage:false},{fail:true});
+  assert.equal(required.status,'failed');assert.equal(required.code,'E_DESIGN_VECTOR');assert.match(required.message,/html_label_2/);
 });

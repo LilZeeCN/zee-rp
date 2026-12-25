@@ -50,8 +50,18 @@ test('onClick is visible to browser scene and native exporter, aliases cannot si
  const updated=store.applyTransaction({baseRevision:2,idempotencyKey:'alias-edit',commands:[{type:'setProperties',nodeId:'reveal',properties:{onClick:[{type:'show',target:'answer'}]}}]});assert.equal(updated.ok,true);assert.equal(resolveDocumentScene(store.doc).pages[0].nodes.find(n=>n.id==='reveal').on.click[0].type,'show');
  const dir=mkdtempSync(join(tmpdir(),'ceiling-native-'));try{
   const result=await exportStudioDocumentToRp(store.doc,{outRpPath:join(dir,'sample.rp')});assert.equal(result.report.summary.threeZerosPassed,true);
-  const rp=readRp(readFileSync(join(dir,'sample.rp')));assert.ok(rp.pages[0].widgets.find(w=>w.name?.includes('reveal')));
-  assert.equal(rp.counts.interactions,3); // reveal, again and initial hide
+  const rp=readRp(readFileSync(join(dir,'sample.rp')),{includeLayout:true});
+  // Static initial visibility is a native property. No extra load event is needed.
+  assert.equal(rp.counts.interactions,2);
+  const page=rp.pages[0];
+  for(const id of ['decoration','answer'])assert.equal(page.widgets.find(w=>w.name.endsWith(id)).nativeLayout.visible,false);
+  for(const [id,type] of [['reveal','show'],['again','hide']]){
+   const [event]=page.widgets.find(w=>w.name.endsWith(id)).interactions;
+   assert.equal(event.event,'OnClick');assert.equal(event.cases[0].description,'');
+   assert.equal(event.cases[0].actions.length,1);
+   const [action]=event.cases[0].actions;
+   assert.equal(action.type,type);assert.match(action.human,/grp-answer/);
+  }
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 test('real browser preview keeps hidden children absent, click reveals them and again hides them',async()=>{

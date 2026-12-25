@@ -11,6 +11,7 @@ import { decodePng } from '../studio/png-decode.mjs';
 import { normalizeVectorNodeSpec } from '../studio/vector-paths.mjs';
 
 const HTML_BYTES=2*1024*1024;
+const MAX_DESIGN_PAGES=64;
 const NATIVE_BYTES=128*1024;
 const validId=s=>typeof s==='string' && /^[A-Za-z_][A-Za-z0-9_-]{0,55}$/.test(s) && !['__proto__','prototype','constructor','root'].includes(s);
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -38,17 +39,18 @@ export const DESIGN_AUTHORING = {
 const SLOT_TYPES=Object.freeze(['repeater','dynamic-panel','input','checkbox','radio','combobox','listbox','table']);
 const NATIVE_CARD=Object.freeze({
   repeater:'同一行结构承载可操作的真实数据；视觉相似不是证据。',
-  'dynamic-panel':'一个位置切换具名原生状态；不是每个切换按钮都需要面板。',
+  'dynamic-panel':'同页 Tab 或弹层切换用 DynamicPanel 动态面板，给每个业务状态命名。',
   input:'普通 HTML 单行文本输入可投影为原生 TextBox。',
   textarea:'普通 HTML 文本域可投影为原生 TextArea；多行加 maxLength 目前不支持严格原生投影。',
   checkbox:'独立二值选择；确认初值和点击后的状态。',
   radio:'同组互斥选择。',combobox:'有限选项的下拉选择。',
   listbox:'真实 HTML 列表式 select（size 或 multiple）可保留原生列表框；普通下拉不会被误换。',
   table:'普通 HTML <table> 的规则静态文字网格自动生成原生 Table 与 TableCell。合并格、嵌套控件和交互行保留各自结构。分页、筛选用 repeater。',
-  master:'需要真实 Axure 母版时走完整 RP/1；不能用 HTML 复用外观冒充。',
+  master:'跨页重复底栏、侧栏用 RP/1 Master 母版复用，HTML 映射不会自动合并相似区域。',
+  folder:'按角色或业务模块分组页面。用 folder 指定原生页面树文件夹，嵌套路径用名称数组。',
   'adaptive-view':'需要真实自适应视图时使用完整 RP/1；冻结画板按既定视口测量。',
-  vectors:'把支持的 SVG 轮廓保留为可编辑控制点，不把它当成功能控件。',
-  actions:'按事实声明点击、可读条件和状态变化；不翻译任意网页 JS。',
+  vectors:'mapping.autoVectors:true 将简单单色小图标提升为可编辑 path，复杂 SVG 保留独立图片。',
+  actions:'整张卡片、导航项在容器上挂一次 click，保留原生 Group 组合。条件分支写独立业务名。',
 });
 export function describeNativeHtmlDesign({name,draft,cwd}={}) {
   if(draft===undefined){
@@ -61,12 +63,14 @@ export function describeNativeHtmlDesign({name,draft,cwd}={}) {
     table:'静态表用 border-collapse:collapse 或 border-spacing:0，边框放在 th/td 上。mapping:{} 即可。指定 slots[表ID]={type:"table",id:表ID} 可要求精确转换，无法转换会报错。',
     repeater:'mapping.pages[pageId].repeaters[anchorId]={id,name,reason,dataset,key,rows:[首屏直接子行ID（数据顺序）],pageSize:可选且等于首屏行数,fields:{第一行ID:列名 或 {column:列名,property:"text"|"value"|"checked"|"selected"}}}。mapping.native.datasets 提供全部数据（最多300行）。省略 pageSize 时必须逐行对应全部数据。同型等节距、数据与原稿初值一致才提升。不需改写 HTML。',
     'dynamic-panel':'mapping.pages[pageId].slots[anchorId] 是同 ID 的原生 dynamic-panel。states 第一项只给 {id,name}：直接保留原稿区域作为初态；其余状态可声明可编辑 root。',
-    vectors:'mapping.pages[pageId].vectors=[普通 HTML SVG ID]。单层实色 path 和等比 viewBox；未显式提升的 SVG 保留单图；不能保真的标记矢量会拒绝。',
-    actions:'mapping.pages[pageId].click={按钮ID:[动作对象]}；也可 on={节点ID:{click:{cases:[{label,when,actions},…]}}}、pageOn。使用 data-filter/data-clear-filter → {target:{ref:中继器ID}}；用 names={ID:业务名} 只改交接名称。',
+    master:'完整 RP/1 用 masters.nav={name,w,h,root} 定义一次，在 stack 页面用 master:{master:"nav",x:0,y:774} 引用。共同导航放母版，页面内容与动态面板留在页面。',
+    folder:'mapping.pages[pageId].folder="学生端" 或 ["管理后台","审核"]。RP/1 用 page.folder，链接仍指向页面 ID。普通页默认鼠标，显式 nativeViewer:{w:390,h:844} 开启设备预览。',
+    vectors:'mapping.autoVectors=true 或 mapping.pages[pageId].autoVectors=true。等比 viewBox、最大 48px、单色、无特效，每页 ≤4000 点。vectors:[SVG ID] 优先且要求严格保真，查看 projected 的 automatic 与 points。',
+    actions:'mapping.pages[pageId].click={card0:[{type:"link",page:"detail"}]} 可绑定按钮、a 或 role=link 的整组子元素。单分支可不写 label，多分支分别命名。也可 on={节点ID:{click:{cases:[{label,when,actions},…]}}}、pageOn。使用 data-filter/data-clear-filter → {target:{ref:中继器ID}}；用 names={ID:业务名} 只改交接名称。',
   };
   return {stage:'map-native',draft:sealed,capabilities:name?{[name]:NATIVE_CARD[name]}:NATIVE_CARD,
     ...(name?{guidance:details[name]??'Use mapping.pages[pageId].slots[anchorId], with a real RP/1 node, same ID; the measured box owns its geometry.'}:{}),
-    input:'generate_prototype({output,design:{draft,mapping:{native:{datasets,variables},pages:{[pageId]:{names,repeaters,slots,vectors,initial,styles,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
+    input:'generate_prototype({output,design:{draft,mapping:{autoVectors,native:{datasets,variables},pages:{[pageId]:{folder,nativeViewer,names,repeaters,slots,vectors,autoVectors,initial,styles,click,on,pageOn}}}}})；不需要原生提升时 mapping:{}。不要靠长相转换。',
     limits:'无法保留用户明确的原生语义就停止，诊断或建议完整 RP/1；不执行网页脚本。选择后发真实点击验证，不把映射当作审美或官方 Axure 证明。'};
 }
 
@@ -98,8 +102,8 @@ const CSP=[
   "img-src data:","font-src data:","base-uri 'none'","form-action 'none'","frame-ancestors 'none'",
 ].join('; ');
 // Browser rectangles and actual CSS paint are measured, not independently hand-drawn.
-// Capture just an explicitly opted-in SVG island; ordinary CSS stays on the normal DOM path.
-function readIslandManifest(vectors=[],late=false){
+// Explicit islands must succeed. Optional small icons use the same paint and geometry checks.
+function readIslandManifest(vectors=[],late=false,autoVectors=false){
   const states=[];
   const slots=[];
   for (const el of document.querySelectorAll('[data-rp-slot]')) {
@@ -119,12 +123,32 @@ function readIslandManifest(vectors=[],late=false){
     slots.push(el.id);
   }
   const nodeName=el=>el.getAttribute('data-rp-name')||undefined;
-  let totalPaths=0;
-  const symbols=[...document.querySelectorAll('svg')].filter(svg=>svg.hasAttribute('data-rp-native')||vectors.includes(svg.id));
+  if(document.querySelectorAll('*').length>1600)throw Error('HTML exceeds the 1600-element design limit');
+  const svgs=[...document.querySelectorAll('svg')];
+  const symbols=svgs.filter(svg=>svg.hasAttribute('data-rp-native')||vectors.includes(svg.id));
   for(const id of vectors)if(!symbols.some(svg=>svg.id===id))throw Error('Unknown measured SVG: '+id);
   if(symbols.length>12) throw Error('At most 12 deliberate SVG islands');
-  for(const svg of symbols){
+  const pathData=el=>{
+    if(el.localName==='path')return el.getAttribute('d');
+    const r=el.getBBox();
+    if(['circle','ellipse'].includes(el.localName)){
+      const x=r.x,y=r.y+r.height/2,a=r.width/2,b=r.height/2;
+      return `M${x} ${y}a${a} ${b} 0 1 0 ${r.width} 0a${a} ${b} 0 1 0 ${-r.width} 0Z`;
+    }
+    if(el.localName==='line')return `M${el.x1.baseVal.value} ${el.y1.baseVal.value}L${el.x2.baseVal.value} ${el.y2.baseVal.value}`;
+    if(['polygon','polyline'].includes(el.localName))
+      return 'M'+Array.from(el.points,p=>p.x+' '+p.y).join('L')+(el.localName==='polygon'?'Z':'');
+    if(el.localName==='rect'&&!parseFloat(getComputedStyle(el).rx)&&!parseFloat(getComputedStyle(el).ry))
+      return `M${r.x} ${r.y}h${r.width}v${r.height}h${-r.width}Z`;
+    throw Error('Unsupported SVG element: '+el.localName);
+  };
+  const inspect=(svg,autoIndex)=>{
+    const auto=autoIndex!==undefined;
     const b=svg.getBoundingClientRect(), matrix=svg.getScreenCTM(), vb=svg.viewBox.baseVal, css=getComputedStyle(svg);
+    if(auto&&(Math.max(b.width,b.height)>48||Math.min(b.width,b.height)<4||svg.childElementCount>8||
+      css.backgroundImage!=='none'||css.backgroundColor!=='rgba(0, 0, 0, 0)'||css.boxShadow!=='none'||
+      css.transform!=='none'||css.rotate!=='none'||css.translate!=='none'||css.scale!=='none'||svg.ownerSVGElement||
+      ['Top','Right','Bottom','Left'].some(side=>parseFloat(css['border'+side+'Width'])||parseFloat(css['padding'+side]))))throw Error('Not a standalone simple icon');
     if(!matrix||!svg.hasAttribute('viewBox')||(!late&&svg.getAttribute('preserveAspectRatio')!=='none'))
       throw Error('Use an explicit linear viewBox with preserveAspectRatio="none": '+svg.id);
     const fx=b.width/vb.width,fy=b.height/vb.height;
@@ -137,8 +161,9 @@ function readIslandManifest(vectors=[],late=false){
     const marks=[];
     for(const el of svg.children){
       if(['title','desc'].includes(el.localName))continue;
-      if(el.localName!=='path')throw Error('Island supports direct path children only: '+el.localName);
-      if(++totalPaths>220 || (el.getAttribute('d')?.length||0)>6400)
+      if(!auto&&el.localName!=='path')throw Error('Island supports direct path children only: '+el.localName);
+      const d=pathData(el);
+      if(marks.length>=220 || !d || d.length>6400)
         throw Error('Native SVG exceeds the path budget');
       const a=getComputedStyle(el), r=el.getBBox(), sw=parseFloat(a.strokeWidth);
       const color=s=>{
@@ -147,20 +172,33 @@ function readIslandManifest(vectors=[],late=false){
         if(!m||m.slice(1).some(x=>Number(x)>255))throw Error('Not a solid sRGB paint: '+s);
         return '#'+m.slice(1).map(x=>Number(x).toString(16).padStart(2,'0')).join('').toUpperCase();
       };
-      const fill=color(a.fill), stroke=color(a.stroke);
+      const fill=el.localName==='line'?null:color(a.fill), stroke=color(a.stroke);
+      if(auto&&(a.visibility!=='visible'||!fill&&!stroke||el.childElementCount||
+          a.rotate!=='none'||a.translate!=='none'||a.scale!=='none'||a.transitionDuration!=='0s'||a.animationName!=='none'))
+        throw Error('Unsupported icon paint');
       if(a.display==='none'||a.transform!=='none'||a.vectorEffect!=='none'||a.filter!=='none'||a.clipPath!=='none'||a.maskImage!=='none'||
          a.strokeDasharray!=='none'||a.opacity!=='1'||a.strokeOpacity!=='1'||a.fillOpacity!=='1'||a.mixBlendMode!=='normal'||
          ['markerStart','markerMid','markerEnd'].some(name=>a[name]!=='none') ||
          (stroke && (!['round'].includes(a.strokeLinecap)||a.strokeLinejoin!=='round'||!Number.isFinite(sw)||sw<=0)))
         throw Error('Native island lacks exact projection for this effect: '+el.id);
-      const pp=stroke?sw/2+1/fx:1/fx;
+      const pp=(stroke?sw/2:0)+(auto?0:1/fx);
       if(r.x-pp<vb.x || r.y-pp<vb.y || r.x+r.width+pp>vb.x+vb.width || r.y+r.height+pp>vb.y+vb.height)
         throw Error('Artwork could be clipped; respect the island boundary: '+el.id);
-      marks.push({ id:el.id||(late?svg.id+'_p'+(marks.length+1):''),name:nodeName(el),d:el.getAttribute('d'),fill,stroke,strokeWidth:stroke?sw*fx:0,
+      const stem=svg.id||'svg_icon_'+autoIndex;
+      if(auto&&!el.id&&document.getElementById(stem+'_p'+(marks.length+1)))throw Error('Icon path ID collision');
+      marks.push({ id:el.id||(late?stem+'_p'+(marks.length+1):''),name:nodeName(el),d,fill,stroke,strokeWidth:stroke?sw*fx:0,
+        ...(auto?{iconBox:{x:vb.x,y:vb.y,w:vb.width,h:vb.height,width:b.width,height:b.height}}:{}),
         fillRule:a.fillRule,visible:a.visibility==='visible',viewBox:{x:r.x-pp,y:r.y-pp,w:r.width+pp*2,h:r.height+pp*2},
         x:(r.x-pp-vb.x)*fx,y:(r.y-pp-vb.y)*fy,w:(r.width+pp*2)*fx,h:(r.height+pp*2)*fy });
     }
-    states.push({id:svg.id,marks});
+    if(auto&&new Set(marks.flatMap(m=>[m.fill,m.stroke]).filter(Boolean)).size!==1)
+      throw Error('Expected a monochrome icon');
+    return {id:svg.id,marks,...(auto?{autoIndex}:{})};
+  };
+  for(const svg of symbols)states.push(inspect(svg));
+  if(autoVectors)for(const [i,svg] of svgs.entries()){
+    if(symbols.includes(svg))continue;
+    try{states.push(inspect(svg,i));}catch{ /* Keep unsupported artwork on the ordinary image path. */ }
   }
   const copy=[];
   for(const el of document.querySelectorAll('[data-rp-native-copy]')){
@@ -295,7 +333,58 @@ async function proveClippedPaint(page) {
   return {evidence:result,eligible:candidates.length,measured:Math.min(candidates.length,6)};
 }
 
-async function captureDesign(html,vp,{late=false,vectors=[],paintProof=false}={}) {
+function vectorPath(mark){
+  const {id,d,fill,stroke,strokeWidth,fillRule,visible,iconBox}=mark;
+  // Keep a small icon on its measured pixel grid, including its padding.
+  const {x,y,w,h,viewBox}=iconBox?{x:0,y:0,w:iconBox.width,h:iconBox.height,
+    viewBox:{x:iconBox.x,y:iconBox.y,w:iconBox.w,h:iconBox.h}}:mark;
+  const child={id,type:'path',d,viewBox,fill:fill||'#00000000',stroke:stroke||'#00000000',strokeWidth:round(strokeWidth),
+    ...(mark.name!==undefined?{name:goodWidgetName(mark.name,id)}:{}),
+    fillRule,strokeLinecap:'round',strokeLinejoin:'round',visible};
+  const shape=normalizeVectorNodeSpec(child);
+  const points=shape.subpaths.reduce((n,p)=>n+p.points.length,0);
+  // Browser getBBox bounds the painted curve, not its Bézier handles.
+  // Native controls are confined to their widget: include the invisible
+  // handle hull without changing the authored SVG screen coordinates.
+  const sx=w/viewBox.w,sy=h/viewBox.h;
+  let left=viewBox.x,top=viewBox.y,right=left+viewBox.w,bottom=top+viewBox.h;
+  for(const ring of shape.subpaths)for(const point of ring.points)
+    for(const anchor of [point,point.in,point.out].filter(Boolean)){
+      need(Number.isFinite(anchor.x)&&Number.isFinite(anchor.y),'Non-finite vector coordinate: '+id,'E_DESIGN_VECTOR');
+      left=Math.min(left,anchor.x);right=Math.max(right,anchor.x);
+      top=Math.min(top,anchor.y);bottom=Math.max(bottom,anchor.y);
+    }
+  const boxW=Math.max(4,(right-left)*sx),boxH=Math.max(4,(bottom-top)*sy);
+  need(boxW<=3840&&boxH<=4800,'Vector control hull is too large for an editable widget: '+id,'E_DESIGN_VECTOR');
+  Object.assign(child,{x:round(x+(left-viewBox.x)*sx),y:round(y+(top-viewBox.y)*sy),w:round(boxW),h:round(boxH),
+    viewBox:{x:left,y:top,w:boxW/sx,h:boxH/sy}});
+  need(shape.subpaths.length&&shape.subpaths.every(p=>p.points.length>1)&&!shape.nativeCompatibility.fallbackReasons.length,
+    'This path cannot be projected exactly: '+id,'E_DESIGN_VECTOR');
+  return {child,points};
+}
+
+// Reserve explicit selections first. An optional icon is atomic: all paths fit
+// and are editable, or the DOM extractor rasterizes the original SVG once.
+function planIslands(islands){
+  const selected=[],ids=new Set();
+  let paths=0,points=0;
+  for(const {id,autoIndex,marks} of islands){
+    try{
+      need(paths+marks.length<=220,'Native SVG exceeds the path budget','E_DESIGN_VECTOR');
+      const prepared=marks.map(vectorPath);
+      const cost=prepared.reduce((n,p)=>n+p.points,0);
+      need(points+cost<=4000,'Native SVG exceeds the vector point budget: '+id,'E_DESIGN_VECTOR');
+      need(marks.every(m=>validId(m.id)&&!ids.has(m.id))&&new Set(marks.map(m=>m.id)).size===marks.length,
+        'Each SVG path needs a unique editable ID: '+id,'E_DESIGN_VECTOR');
+      selected.push({id,autoIndex,paths:prepared});
+      for(const mark of marks)ids.add(mark.id);
+      paths+=marks.length;points+=cost;
+    }catch(error){if(autoIndex===undefined)throw error;}
+  }
+  return selected;
+}
+
+async function captureDesign(html,vp,{late=false,vectors=[],autoVectors=false,paintProof=false}={}) {
   // Fulfill one synthetic document inside CDP; never serve user files.
   // A deny-only loopback proxy is a second boundary for browser-level
   // preconnect, speculative requests, or anything outside this tab's Fetch.
@@ -336,10 +425,37 @@ async function captureDesign(html,vp,{late=false,vectors=[],paintProof=false}={}
     await page.send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
     await page.navigate(address,12000);
     await page.evaluate('(async()=>{await document.fonts.ready;return true})()', {timeoutMs:10000});
-    const captured=await page.evaluate(`(async () => ({
-      snapshot:await (${extractInBrowserDom.toString()})(true,${late},${JSON.stringify(vectors)}),
-      details:(${readIslandManifest.toString()})(${JSON.stringify(vectors)},${late})
-    }))()`,{timeoutMs:15000});
+    const details=await page.evaluate(`(${readIslandManifest.toString()})(${JSON.stringify(vectors)},${late},${autoVectors})`);
+    details.islands=planIslands(details.islands);
+    const captureSnapshot=async()=> {
+      const indexes=details.islands.flatMap(i=>i.autoIndex===undefined?[]:[i.autoIndex]);
+      return page.evaluate(`(${extractInBrowserDom.toString()})(true,${late},${JSON.stringify(vectors)},${JSON.stringify(indexes)})`,{timeoutMs:15000});
+    };
+    let snapshot=await captureSnapshot();
+    if(details.islands.length){
+      // The DOM's explicit IDs are not the full RP/1 namespace: ordinary
+      // measured leaves also receive stable generated IDs. Reserve those
+      // before adding any SVG path IDs. Explicit selections are strict,
+      // optional icons relinquish their entire island atomically.
+      const measure=s=>measureRecord(normalizeHtmlSnapshot(structuredClone(s),{
+        vp,fitCanvas:'viewport',effectiveDomain:vp.width<=520?'mobile':'web',editableDesign:true}));
+      const before=measure(snapshot),occupied=new Set(before.data.map(n=>n.id));
+      const retained=details.islands.filter(island=>{
+        const collision=island.paths.find(path=>occupied.has(path.child.id));
+        if(!collision)return true;
+        need(island.autoIndex!==undefined,'Each marked SVG path needs a unique editable ID: '+collision.child.id,'E_DESIGN_VECTOR');
+        return false;
+      });
+      if(retained.length!==details.islands.length){
+        details.islands=retained;
+        // Only rare namespace conflicts need another extraction. With the
+        // declined auto indices removed the original SVG is rasterized by
+        // the normal image path; its measured root ID and geometry remain.
+        snapshot=await captureSnapshot();
+        need(measure(snapshot).geometry===before.geometry,'Optional SVG fallback changed measured identity or layout','E_DESIGN_LAYOUT_DRIFT');
+      }
+    }
+    const captured={snapshot,details};
     need(captured?.snapshot?.root && captured.snapshot.url===address,'The design page was not measured at its original location','E_DESIGN_BROWSER');
     // Only named, native controls are sampled, using real Chromium state.
     // The isolated document CSP forbids scripts and form actions and Fetch
@@ -552,37 +668,14 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   const deindex=n=>{nodes.delete(n.id);for(const ch of n.children||[])deindex(ch);};
   index(result.root);
   const projected=[],restoredCopy=[];
-  let pointCount=0;
-  for(const {id,marks} of manifest.islands){
-    const node=nodes.get(id);
-    need(validId(id)&&node?.type==='box'&&marks.length>0,'Missing marked SVG: '+id,'E_DESIGN_VECTOR');
-    Object.assign(node,{fill:'#00000000',children:[]});
-    for(const mark of marks){
-      need(validId(mark.id)&&!nodes.has(mark.id)&&typeof mark.d==='string','Each marked SVG path needs a unique editable ID: '+mark.id,'E_DESIGN_VECTOR');
-      const {id,d,fill,stroke,strokeWidth,viewBox,fillRule,visible,x,y,w,h}=mark;
-      const child={id,type:'path',d,viewBox,fill:fill||'#00000000',stroke:stroke||'#00000000',strokeWidth:round(strokeWidth),
-        ...(mark.name!==undefined?{name:goodWidgetName(mark.name,id)}:{}),
-        fillRule,strokeLinecap:'round',strokeLinejoin:'round',visible};
-      const shape=normalizeVectorNodeSpec(child);
-      const points=shape.subpaths.reduce((n,p)=>n+p.points.length,0);
-      // Browser getBBox bounds the painted curve, not its Bézier handles.
-      // Native controls are confined to their widget: include the invisible
-      // handle hull without changing the authored SVG screen coordinates.
-      const sx=w/viewBox.w,sy=h/viewBox.h;
-      let left=viewBox.x,top=viewBox.y,right=left+viewBox.w,bottom=top+viewBox.h;
-      for(const ring of shape.subpaths)for(const point of ring.points)
-        for(const anchor of [point,point.in,point.out].filter(Boolean)){
-          need(Number.isFinite(anchor.x)&&Number.isFinite(anchor.y),'Non-finite vector coordinate: '+id,'E_DESIGN_VECTOR');
-          left=Math.min(left,anchor.x);right=Math.max(right,anchor.x);
-          top=Math.min(top,anchor.y);bottom=Math.max(bottom,anchor.y);
-        }
-      const boxW=Math.max(4,(right-left)*sx),boxH=Math.max(4,(bottom-top)*sy);
-      need(boxW<=3840&&boxH<=4800,'Vector control hull is too large for an editable widget: '+id,'E_DESIGN_VECTOR');
-      Object.assign(child,{x:round(x+(left-viewBox.x)*sx),y:round(y+(top-viewBox.y)*sy),w:round(boxW),h:round(boxH),
-        viewBox:{x:left,y:top,w:boxW/sx,h:boxH/sy}});
-      pointCount+=points;
-      need(points>1&&pointCount<=4000&&!shape.nativeCompatibility.fallbackReasons.length,'This path cannot be projected exactly within the vector budget: '+id,'E_DESIGN_VECTOR');
-      node.children.push(child);index(child);projected.push({id,island:node.id,points});
+  for(const {id,autoIndex,paths} of manifest.islands){
+    const node=nodes.get(autoIndex===undefined?id:ordinary.vectorIds.get(autoIndex));
+    if(!node&&autoIndex!==undefined)continue; // Not visible in the editable DOM.
+    need(node?.type==='box'&&paths.length>0,'Missing marked SVG: '+id,'E_DESIGN_VECTOR');
+    Object.assign(node,{fill:'#00000000',layout:'stack',children:[]});
+    for(const {child,points} of paths){
+      need(validId(child.id)&&!nodes.has(child.id),'Each marked SVG path needs a unique editable ID: '+child.id,'E_DESIGN_VECTOR');
+      node.children.push(child);index(child);projected.push({id:child.id,island:node.id,points,...(autoIndex!==undefined?{automatic:true}:{})});
     }
   }
   for(const {id,fragments} of manifest.copy){
@@ -608,8 +701,9 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     need(Buffer.byteLength(manifest.contract)<=NATIVE_BYTES,'Native page contract exceeds 128 KiB');
     try {contract=JSON.parse(manifest.contract);}catch {fail('E_DESIGN_CONTRACT','rp-native-contract is not valid JSON');}
   }
-  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors','initial','styles']), 'Unknown native page contract key');
-  for(const [key,table] of Object.entries(contract)) if(key!=='vectors')need(object(table),'Native contract '+key+' must be an object');
+  need(allKeys(contract,['click','on','slots','pageOn','names','repeaters','vectors','initial','styles',...(mapping!==null?['autoVectors','folder','nativeViewer']:[])]), 'Unknown native page contract key');
+  for(const [key,table] of Object.entries(contract)) if(!['vectors','folder','autoVectors'].includes(key))need(object(table),'Native contract '+key+' must be an object');
+  for(const key of ['folder','nativeViewer'])if(Object.hasOwn(contract,key))result[key]=contract[key];
   const slots=contract.slots??{};
   const hydration=new Map();
   const nativeSlots=[],nativeRowControls=[];
@@ -697,9 +791,9 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     if(promoted.node.on?.itemload)hydration.set(promoted.node.id,promoted.node.on.itemload);
   }
   for (const [id,list] of Object.entries(contract.click??{})){
-    need(validId(id) && nodes.get(id)?.type==='button' && Array.isArray(list)&&list.length>0,
-      'click map requires a native button and nonempty action array: '+id);
     const node=nodes.get(id);
+    need(validId(id)&&(node?.type==='button'||mapping!==null&&node?.type==='box'&&node.children?.length)
+      && Array.isArray(list)&&list.length>0,'click requires a measured button or container and nonempty actions: '+id);
     need(!node.on?.click,'Duplicate click declaration: '+id);
     node.on={...node.on,click:structuredClone(list)};
   }
@@ -805,6 +899,10 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     for(const [event,actions] of Object.entries(node.on??{})){
       const list=Array.isArray(actions)?actions:actions?.cases;
       checkActionList(list);
+      // Give unpainted containers their measured hit extent, including gaps
+      // between icon and text. The interaction stays on the group alone.
+      if(mapping!==null&&node.type==='box'&&node.children?.length&&['click','OnClick'].includes(event))
+        node.fill??='#00000000';
       declaredEvents.push({id:node.id,name:node.name??node.id,type:node.type,event,...(node.pageLevel?{pageLevel:true}:{scope:scopes.get(node.id)})});
     }
   }
@@ -861,10 +959,13 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
 function parseDesignInput(design,cwd) {
   need(allKeys(design,[...safeKeys,'pages','native']),'Use design:{html or source,viewport} or design:{pages:[...]}');
   const {pages:nested,native:projectNative={},...single}=design;
-  need(nested===undefined || (Array.isArray(nested)&&nested.length>=1&&nested.length<=6
-    && Object.keys(single).every(k=>k==='name')),'Use up to six pages or a single HTML source, not both');
+  need(nested===undefined || (Array.isArray(nested)&&nested.length>=1&&nested.length<=MAX_DESIGN_PAGES
+    && Object.keys(single).every(k=>k==='name')),`Use up to ${MAX_DESIGN_PAGES} pages or a single HTML source, not both`);
+  let sourceBytes=0;
   const descriptors=(nested??[single]).map((raw,i)=>{
     const input=pageInput(raw,cwd);
+    sourceBytes+=Buffer.byteLength(input.html);
+    need(sourceBytes<16*1024*1024,'The frozen HTML package exceeds 16 MiB','E_DESIGN_SIZE');
     const id=raw.id??(nested?null:'page_1');
     need(validId(id),'Stable page ID required: '+(id??i),'E_DESIGN_ID');
     return {...input,id,name:raw.name};
@@ -937,13 +1038,15 @@ export async function freezeNativeDesign(design,{cwd,draftPrefix}={}){
   need(required.every(x=>!x.page||parsed.descriptors.some(p=>p.id===x.page)),'Required native page is not in the draft');
   const pages=[];
   for(const {id,html,vp,name} of parsed.descriptors){
-    const captured=await captureDesign(html,vp,{late:true});
+    const captured=await captureDesign(html,vp,{late:true,autoVectors:true});
     unopened(captured);
-    need(!captured.details.islands.length,'Submit ordinary SVG first; select editable SVG islands after freeze','E_DESIGN_EARLY_BINDING');
-    const measured=measureRecord(normalizeHtmlSnapshot(captured.snapshot,{vp,fitCanvas:'viewport',effectiveDomain:vp.width<=520?'mobile':'web',editableDesign:true}));
+    need(captured.details.islands.every(s=>s.autoIndex!==undefined),'Submit ordinary SVG first; select editable SVG islands after freeze','E_DESIGN_EARLY_BINDING');
+    const ordinary=normalizeHtmlSnapshot(captured.snapshot,{vp,fitCanvas:'viewport',effectiveDomain:vp.width<=520?'mobile':'web',editableDesign:true});
+    const measured=measureRecord(ordinary);
+    const vectorCandidates=[...ordinary.vectorIds.values()];
     pages.push({id,name:name??captured.snapshot.title??id,html,viewport:vp,sourceSha256:hash(html),geometrySha256:measured.geometry,
       // Context is bounded; the full locator list remains in the immutable file.
-      measured:measured.data,textRuns:captured.snapshot.textRuns,warnings:captured.snapshot.warnings});
+      measured:measured.data,textRuns:captured.snapshot.textRuns,warnings:captured.snapshot.warnings,...(vectorCandidates.length?{vectorCandidates}:{})});
   }
   const value=JSON.stringify({version:freezeSchemaVersion,kind:'zee-rp-html-draft',name:parsed.name,requiredNative:required,pages});
   need(Buffer.byteLength(value)<16*1024*1024,'The frozen HTML package exceeds 16 MiB','E_DESIGN_SIZE');
@@ -957,7 +1060,8 @@ export async function freezeNativeDesign(design,{cwd,draftPrefix}={}){
   const draft={path,sha256};
   const ready=describeNativeHtmlDesign({draft,cwd});
   return {ok:true,status:'awaiting-mapping',stage:'map-native',route:'html-native-design',draft,requiredNative:required,
-    pages:pages.map(({id,name,viewport,sourceSha256,geometrySha256,measured,textRuns,warnings})=>({id,name,viewport,sourceSha256,geometrySha256,textRunCount:textRuns.length,
+    pages:pages.map(({id,name,viewport,sourceSha256,geometrySha256,measured,textRuns,warnings,vectorCandidates})=>({id,name,viewport,sourceSha256,geometrySha256,textRunCount:textRuns.length,
+      ...(vectorCandidates?{vectorCandidates:vectorCandidates.slice(0,65)}:{}),
       measured:measured.slice(0,65),...(measured.length>65?{fullLocatorListInDraft:true}:{}),warnings})),
     next:{discover:{tool:'studio_describe',arguments:{topic:'html-design',draft}}, mappingContract:ready},
     supportingNote:'No .rp has been constructed. Original HTML and its anchor positions are frozen; bind intent, not visual resemblance.'};
@@ -1003,7 +1107,7 @@ export function designProvenanceFiles(from,expected){
   };
   const header=bounded('frozen-design.json',64*1024);
   const manifest=JSON.parse(header.toString('utf8'));
-  need(manifest.version===1&&manifest.draftSha256===expected&&Array.isArray(manifest.pages)&&manifest.pages.length>0&&manifest.pages.length<=6,
+  need(manifest.version===1&&manifest.draftSha256===expected&&Array.isArray(manifest.pages)&&manifest.pages.length>0&&manifest.pages.length<=MAX_DESIGN_PAGES,
     'Design companion does not match its source lineage','E_DESIGN_PROVENANCE');
   const map=bounded('native-mapping.json',NATIVE_BYTES*2);
   need(hash(map)===manifest.mappingSha256,'Native mapping companion changed','E_DESIGN_PROVENANCE');
@@ -1037,7 +1141,8 @@ export function copyDesignProvenance(from,to,expected){
 export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={}) {
   let parsed,mapping=null,source=null;
   if(design?.draft!==undefined){
-    need(allKeys(design,['draft','mapping'])&&allKeys(design.mapping,['native','pages'])
+    need(allKeys(design,['draft','mapping'])&&allKeys(design.mapping,['native','pages','autoVectors'])
+      &&(design.mapping.autoVectors===undefined||typeof design.mapping.autoVectors==='boolean')
       &&Buffer.byteLength(JSON.stringify(design.mapping))<=NATIVE_BYTES,'Post-HTML conversion needs the frozen draft and an explicit mapping object');
     const {draft,value}=readFrozenDesign(design.draft,cwd);
     parsed=parseDesignInput({name:value.name,pages:value.pages.map(({id,name,html,viewport})=>({id,name,html,viewport})),
@@ -1061,7 +1166,9 @@ export async function projectNativeDesign(design,{cwd,assetsDir,name,domain}={})
     const vectors=pageMap?.vectors??[];
     need(Array.isArray(vectors)&&vectors.length<=12&&vectors.every(validId)&&new Set(vectors).size===vectors.length,
       'Choose unique measured SVG IDs for post-HTML promotion');
-    const captured=await captureDesign(html,vp,{vectors,late:source!==null,paintProof:source!==null});
+    const autoVectors=pageMap?.autoVectors===undefined?(design.mapping?.autoVectors??false):pageMap.autoVectors;
+    need(typeof autoVectors==='boolean','autoVectors must be boolean');
+    const captured=await captureDesign(html,vp,{vectors,autoVectors,late:source!==null,paintProof:source!==null});
     if(source)unopened(captured);
     const effectiveDomain=domain??(vp.width<=520?'mobile':'web');
     const ordinary=normalizeHtmlSnapshot(captured.snapshot,{vp,domain,assetsDir,fitCanvas:'viewport',

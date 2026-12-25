@@ -57,7 +57,7 @@ test('native backend contracts: zero subprocesses, interactions, forms, and batc
     let report;
     try { report = buildInteractiveRp(join(bundle, 'compile-plan.json'), join(work, `${name}.rp`), { cacheDir: join(work, 'absent-cache') }); }
     finally { childProcess.spawnSync = spawn; syncBuiltinESMExports(); }
-    const summary = readRp(readFileSync(report.outputRp));
+    const summary = readRp(readFileSync(report.outputRp), { includeLayout: true });
     check(`${name}: native / zero subprocesses / zero cache`, () => {
       assert.equal(report.backend, 'native'); assert(!existsSync(join(work, 'absent-cache')));
       assert(report.stages.every(s => !s.cached));
@@ -74,8 +74,23 @@ test('native backend contracts: zero subprocesses, interactions, forms, and batc
     const widgets = new Map(graphs.flatMap(g => [...g.objects.values()].filter(o => o.className.startsWith('Axure:DiagramObject:')).map(o => [field(field(o.body, 'name-block'), 'text')?.text, { o, g }])));
     const prop = (g, o, key) => field(field(g.objects.get(field(o.body, 'MyStyle').value).body, 'PropList').items.find(p => (field(p, 'DOAName').value & 0x3fffffff) === key), 'Value');
     let leaves = 0;
-    function verify(item, images) {
-      if (item.itemType !== 1) { if (item.backgroundShape) verify(item.backgroundShape, images); for (const c of item.scene.items) verify(c, images); return; }
+    function verify(item, images, stage) {
+      if (item.itemType !== 1) { if (item.backgroundShape) verify(item.backgroundShape, images, stage); for (const c of item.scene.items) verify(c, images, stage); return; }
+      // A native input consumes its slot. Check the resulting TextBox, including
+      // the geometry and paint formerly carried by the placeholder rectangle.
+      const input = stage.nativeInputs?.find(n => n.slotName === item.name);
+      if (input) {
+        assert(!widgets.has(item.name), 'native input left a duplicate drawing behind');
+        const control = [...summary.pages.flatMap(p => p.widgets), ...summary.containedWidgets].find(w => w.name === input.name);
+        assert.equal(control?.type, 'TextBox');
+        const {location, size} = item.rect;
+        assert.deepEqual([control.x, control.y, control.w, control.h], [location.x, location.y, size.width, size.height]);
+        for (const [key,value] of Object.entries(input.chrome)) assert.equal(control.nativeLayout[key], value, key);
+        for (const key of ['fontSize','fontWeight','color']) assert.equal(control.nativeLayout[key], input.style[key], key);
+        assert.equal(control.nativeLayout.textAlign, input.style.align);
+        leaves++;
+        return;
+      }
       const info = widgets.get(item.name) ?? [...widgets].find(([n]) => n.endsWith(`-${item.name}`))?.[1];
       assert(info, `Missing native leaf ${item.name}`);
       const { g, o } = info;
@@ -101,8 +116,9 @@ test('native backend contracts: zero subprocesses, interactions, forms, and batc
       leaves++;
     }
     for (const p of plan.pages) {
-      for (const path of [p.mainAxvgPath, ...(p.dynamicPanels ?? []).flatMap(dp => dp.states.map(st => st.axvgPath))]) {
-        const scene = JSON.parse(readFileSync(path)); for (const item of scene.scene.items) verify(item, scene.imageMap);
+      for (const stage of [p, ...(p.dynamicPanels ?? []).flatMap(dp => dp.states)]) {
+        const scene = JSON.parse(readFileSync(stage.mainAxvgPath ?? stage.axvgPath));
+        for (const item of scene.scene.items) verify(item, scene.imageMap, stage);
       }
     }
     check(`${name}: ${leaves} leaf geometries / full styles / text units / images`, () => assert(leaves > 0));

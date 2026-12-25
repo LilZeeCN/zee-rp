@@ -2133,6 +2133,9 @@ def compose_device_shell(emitted, page_prefix, shell_name="iphone-x"):
                 "_deviceShellPiece": True,
             })
 
+    # The shell owns the screen, overlaid device controls and any placed
+    # navigation master. It is no longer a disposable layout wrapper.
+    frame["nativeCanvasWrapper"] = False
     frame["scene"]["items"] = underlay_widgets + content_items + overlay_widgets
     frame["name"] = f"frame-{page_prefix}"
     frame["rect"] = {"location": {"x": 0, "y": 0}, "size": {"width": outer_w, "height": outer_h}}

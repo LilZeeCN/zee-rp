@@ -2336,7 +2336,9 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
                 m_tree = copy.deepcopy(node)
                 m_tree.pop("_master_instance")
                 mw, mh = int(node["_w"]), int(node["_h"])
-                layout_node(m_tree, 0, 0, mw, mh)
+                # The instance already owns its page offset. A shared
+                # definition is laid out once in its own local coordinates.
+                layout_node(m_tree, 0, 0, mw, mh, _stack_pos=True)
                 def remove_slots(parent):
                     parent["children"] = [c for c in parent.get("children", []) if not c.get("_master_slot")]
                     for child in parent["children"]:
@@ -2373,13 +2375,12 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             em_main["axvg"]["scene"]["items"][0]["scene"]["items"].insert(0, rail_marker)
         # Native Page Dimensions are a player mode, not the layout canvas.
         # Axure interprets nonzero height as a device preview (touch cursor).
-        # Keep exact imported mode; authored desktop pages are width-only.
+        # Layout lowering and the content domain never opt into touch simulation.
+        # Explicit imports win even over a device shell. Legacy scenes keep their mode.
         viewer_dimensions = p_spec.get("nativeViewer")
-        if viewer_dimensions is None and not dev_shell and language_ir:
-            if p_domain in ("web", "doc"):
-                viewer_dimensions = {"w": cw, "h": 0}
-            elif canvas_symbol:
-                viewer_dimensions = {"w": cw, "h": ch}
+        if viewer_dimensions is None and language_ir:
+            shell = em_main.get("device")
+            viewer_dimensions = {"w": shell["w"], "h": shell["h"]} if shell else {"w": cw, "h": 0}
         if viewer_dimensions is not None:
             em_main["axvg"]["viewerDimensions"] = viewer_dimensions
         if canvas_symbol:
@@ -2547,6 +2548,7 @@ def _compile_spec_bundle(spec_data, out_dir, theme_override=None, base_dir=None,
             "canvas": {"w": out_w, "h": out_h},
             "mainAxvgPath": p_axvg_path,
             "mainSpecPath": p_spec_path,
+            **({"folder": p_spec["folder"]} if language_ir and p_spec.get("folder") else {}),
             **({"viewerDimensions": viewer_dimensions} if viewer_dimensions is not None else {}),
             **({"canvasRoot": canvas_symbol["name"], "canvasRootId": canvas_symbol["id"],
                 "canvasBackground": resolve_color(root_main.get("fill", "$bg"), theme_dict).upper(),

@@ -74,3 +74,38 @@ if (dir) {
     }
   });
 }
+
+test('strict RP9 events preserve deliberate labels, including template-like ones, and omit only unconditional defaults',t=>{
+  const cwd=mkdtempSync(join(tmpdir(),'zee-case-titles-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const actions=[{type:'set-text',target:'status',text:'已核对'}];
+  const button=(id,y,click)=>({type:'button',id,x:18,y,w:150,h:36,text:id,on:{click}});
+  const cases=[{label:'已经填写',when:'=@reason.text != ""',actions},{label:'需要补充',else:true,actions}];
+  const page={id:'work',name:'申请',canvasRoot:true,anonymousStatic:true,canvas:{w:390,h:600},
+    on:{load:actions},root:{type:'box',id:'root',layout:'stack',w:390,h:600,children:[
+      {type:'input',id:'reason',x:18,y:12,w:260,h:40,on:{change:actions}},
+      {type:'label',id:'status',x:18,y:70,w:200,h:32,text:'等待核对'},
+      button('save',110,actions),button('open',160,{cases:[{actions}]}),
+      button('review',210,{cases:[{label:'点击 btn-review',actions}]}),
+      button('check',260,{cases}),button('conditional',310,{cases:[{when:cases[0].when,actions}]})
+    ]}};
+  const build=name=>{
+    const source=join(cwd,name+'.json'),output=join(cwd,name+'.rp');
+    writeFileSync(source,JSON.stringify({language:'rp/1',target:9,pages:[page]}));
+    return generatePrototype({cwd,source,output,nativeHandoff:'strict',compact:false});
+  };
+  const built=build('clean');assert.equal(built.status,'completed',JSON.stringify(built.diagnostics));
+  assert.equal(built.editorHandoff.status,'passed');
+  const native=readRp(readFileSync(built.output),{full:true}).pages[0];
+  const byId=id=>native.widgets.find(w=>w.name.endsWith('-'+id)).interactions[0];
+  assert.equal(native.interactions[0].cases[0].description,'');
+  assert.equal(byId('reason').event,'OnTextChange');
+  for(const id of ['reason','save','open'])assert.equal(byId(id).cases[0].description,'');
+  assert.equal(byId('review').cases[0].description,'点击 btn-review');
+  assert(byId('conditional').cases[0].hasCondition);assert(byId('conditional').cases[0].description);
+  assert.deepEqual(byId('check').cases.map(c=>c.description),['已经填写','需要补充']);
+  for(const [id,label] of [['numbered','Case 1'],['duplicate','已经填写']]){
+    cases[1].label=label;
+    const bad=build(id);assert.equal(bad.status,'failed');assert(bad.diagnostics.some(d=>d.code==='E_HANDOFF_CASE_NAME'),JSON.stringify(bad.diagnostics));
+  }
+});

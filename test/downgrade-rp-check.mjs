@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyOfficialPreview, runWorkflow, exportPrototype } from '../scripts/authoring-workflow.mjs';
 import { synthesizeBlankProject } from '../scripts/blank-synthesizer.mjs';
@@ -144,7 +144,7 @@ test('downgradeRp converts real rich RP11 samples to RP9 with native --compile, 
         const editedPath = join(work, 'training-rp9-edited.rp');
         setWidgetText(outRp9, editedPath, pageWithText.name, targetWidget.name, 'RP9 降级编辑验证');
 
-        const guiOut = join(work, 'training-rp9-gui.rp');
+        const guiOut = join(work, `${basename(work)}-training-rp9-gui.rp`);
         const jm = new JobManager();
         const rt = await jm.startRoundtrip({ source: editedPath, output: guiOut, wait: true, version: 9 });
         try {

@@ -78,7 +78,9 @@ function rgbToHex(cssColor) {
   return `#${hex}`;
 }
 
-async function extractInBrowserDom(design = false, late = false, vectors = []) {
+async function extractInBrowserDom(design = false, late = false, vectors = [], autoIndexes = []) {
+    const svgNodes = autoIndexes.length ? document.querySelectorAll('svg') : [];
+    const autoIcons = new Map(autoIndexes.map(i=>[svgNodes[i],i]));
     const SKIP = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'HEAD', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'OPTION', 'SOURCE', 'TRACK']);
     const INLINE_TEXT_ONLY = new Set(['SPAN', 'STRONG', 'EM', 'B', 'I', 'U', 'SMALL', 'CODE', 'MARK', 'ABBR', 'TIME', 'SUP', 'SUB']);
     const sx = window.scrollX || 0;
@@ -117,6 +119,148 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
         const h = Math.max(2, Math.round(r.height));
         const clone = svgEl.cloneNode(true);
         if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        // An SVG loaded as an image has no access to the original page's
+        // stylesheet, inherited currentColor or CSS variables. Freeze the
+        // measured presentation on corresponding SVG elements first.
+        const localIds = new Set([svgEl,...svgEl.querySelectorAll('[id]')].map(el=>el.id).filter(Boolean));
+        const presentation = [
+          'color','fill','fill-opacity','fill-rule','stroke','stroke-opacity','stroke-width',
+          'stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-dasharray','stroke-dashoffset',
+          'paint-order','vector-effect','opacity','display','visibility','overflow',
+          'clip-rule','clip-path','mask','mask-type','filter','marker-start','marker-mid','marker-end',
+          'stop-color','stop-opacity','flood-color','flood-opacity','lighting-color',
+          'color-interpolation','color-interpolation-filters','shape-rendering','text-rendering',
+          'font-family','font-size','font-style','font-weight','font-stretch','font-variant',
+          'letter-spacing','word-spacing','text-anchor','dominant-baseline','alignment-baseline',
+          'baseline-shift','text-decoration','direction','writing-mode','white-space',
+          'transform','transform-origin','transform-box','x','y','cx','cy','r','rx','ry','d','width','height',
+        ];
+        const issues = new Set();
+        const localReference = value => {
+          try {
+            const target = new URL(value, document.baseURI), here = new URL(document.URL);
+            if (target.hash && target.origin===here.origin && target.pathname===here.pathname && target.search===here.search) {
+              const id=decodeURIComponent(target.hash.slice(1));
+              if(localIds.has(id)) return '#' + id;
+              issues.add('references definitions outside the SVG');
+            } else issues.add('external resources are not embedded in SVG fallback');
+          } catch { issues.add('unresolved SVG reference'); }
+          return null;
+        };
+        const safeCss = value => {
+          let invalid=false;
+          const rebased=value.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi,(_m,a,b,c)=>{
+            const local=localReference((a??b??c??'').trim());
+            if(!local){invalid=true;return 'none';}
+            return 'url('+JSON.stringify(local)+')';
+          });
+          return invalid ? null : rebased;
+        };
+        // Keep self-contained stylesheet declarations for <use> definitions.
+        // CSSOM parsing drops @import without loading it; restrict copied
+        // declarations to the presentation contract and same-SVG references.
+        const embeddedCss = text => {
+          const sheet = new CSSStyleSheet();
+          if(/@import\b/i.test(text))issues.add('SVG stylesheet imports are not embedded');
+          sheet.replaceSync(text);
+          const declarations = style => [...style].flatMap(property=>{
+            if(!presentation.includes(property)&&!property.startsWith('--'))return [];
+            const value=style.getPropertyValue(property);
+            // Custom properties are not normalized by CSSOM. Avoid escaped
+            // tokens that could disguise a resource URL.
+            if(property.startsWith('--')&&value.includes('\\')){
+              issues.add('escaped SVG custom stylesheet value not embedded');return [];
+            }
+            const safe=safeCss(value);
+            return safe===null?[]:[property+':'+safe+(style.getPropertyPriority(property)?' !important':'')+';'];
+          }).join('');
+          const render=rule=>{
+            if(rule instanceof CSSStyleRule){
+              return rule.selectorText+'{'+declarations(rule.style)+
+                [...(rule.cssRules??[])].map(render).join('')+'}';
+            }
+            if(rule instanceof CSSMediaRule||rule instanceof CSSSupportsRule||
+              (typeof CSSLayerBlockRule!=='undefined'&&rule instanceof CSSLayerBlockRule)){
+              return rule.cssText.slice(0,rule.cssText.indexOf('{'))+'{'+[...rule.cssRules].map(render).join('')+'}';
+            }
+            issues.add('unsupported SVG stylesheet rule omitted');return '';
+          };
+          return [...sheet.cssRules].map(render).join('\n');
+        };
+        // The referenced shape in a <use> shadow tree can inherit color
+        // from the instance, not the source element. Retain that local shape's
+        // own authored attributes/inline style instead of baking an unrelated
+        // computed black fill into the definition.
+        const useDefinitions=new Set();
+        for(const use of svgEl.querySelectorAll('use')){
+          const ref=localReference(use.getAttribute('href')??use.getAttributeNS('http://www.w3.org/1999/xlink','href')??'');
+          const target=ref&&[...svgEl.querySelectorAll('[id]')].find(el=>el.id===ref.slice(1));
+          if(target){useDefinitions.add(target);for(const child of target.querySelectorAll('*'))useDefinitions.add(child);}
+        }
+        const originals=[svgEl,...svgEl.querySelectorAll('*')], copies=[clone,...clone.querySelectorAll('*')];
+        for(const [i,el] of originals.entries()){
+          const copy=copies[i], tag=el.localName.toLowerCase(), cs=getComputedStyle(el);
+          if(tag==='style'){
+            for(const attr of [...copy.attributes])if(!['media','type','id'].includes(attr.localName.toLowerCase()))copy.removeAttributeNode(attr);
+            copy.textContent=embeddedCss(el.textContent);
+            continue;
+          }
+          if(tag==='script'||tag==='animate'||tag==='animatetransform'||tag==='animatemotion'||tag==='set'){
+            if(tag!=='script')issues.add('SVG animation captured only as a static approximation');
+            copy.remove();continue;
+          }
+          if(tag==='foreignobject')issues.add('foreignObject HTML styling may differ in a raster SVG');
+          if(tag==='use')issues.add('referenced definitions retain authored paint; page stylesheet dependencies may differ');
+          for(const attr of [...copy.attributes]){
+            const key=attr.localName.toLowerCase();
+            if(key.startsWith('on') || key==='src'||key==='srcset'){copy.removeAttributeNode(attr);continue;}
+            if(/url\(/i.test(attr.value) && key!=='style'){
+              const safe=safeCss(attr.value);
+              if(safe===null){copy.removeAttributeNode(attr);continue;}
+              attr.value=safe;
+            }
+            if(key==='href'){
+              if(tag==='image'&&/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(attr.value))continue;
+              const local=localReference(attr.value);
+              if(local)attr.value=local;else copy.removeAttributeNode(attr);
+            }
+          }
+          if(useDefinitions.has(el)){
+            for(const property of [...copy.style]){
+              const safe=safeCss(copy.style.getPropertyValue(property));
+              if(safe===null)copy.style.removeProperty(property);
+              else copy.style.setProperty(property,safe,copy.style.getPropertyPriority(property));
+            }
+            continue;
+          }
+          copy.removeAttribute('style');
+          if(i===0){
+            copy.removeAttribute('opacity');
+            copy.removeAttribute('transform');
+            // Embedded stylesheet rules may target the root itself. Absolute
+            // inline important values prevent them from baking the wrapper's
+            // already accounted-for geometry and opacity into the image.
+            copy.style.setProperty('opacity','1','important');
+            copy.style.setProperty('transform','none','important');
+            copy.style.setProperty('width',w+'px','important');
+            copy.style.setProperty('height',h+'px','important');
+          }
+          for(const property of presentation){
+            // The wrapper geometry and opacity are already represented by
+            // RP/1; applying them inside the image again would double them.
+            if(i===0&&['opacity','transform','transform-origin','transform-box','x','y','width','height'].includes(property)){
+              if(property==='transform'&&cs.getPropertyValue(property)!=='none')
+                issues.add('transformed SVG root may be clipped in its raster fallback');
+              continue;
+            }
+            const value=cs.getPropertyValue(property);
+            if(!value)continue;
+            const safe=safeCss(value);
+            if(safe!==null) copy.style.setProperty(property,safe,'important');
+            else copy.style.setProperty(property,'none','important');
+          }
+        }
+        for(const issue of issues) warn(svgEl,'SVG raster fallback: '+issue);
         clone.setAttribute('width', String(w));
         clone.setAttribute('height', String(h));
         const xml = new XMLSerializer().serializeToString(clone);
@@ -327,8 +471,10 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
       }
       if (tag === 'SVG') {
         if (design && (el.hasAttribute('data-rp-native') || vectors.includes(el.id))) return {...base, kind:'box',children:[]};
+        if (autoIcons.has(el)) return {...base,kind:'image',vectorIndex:autoIcons.get(el)};
         if (design) warn(el, 'unmarked SVG imported as one image, not editable curves');
         const dataUrl = await svgToDataUrl(el);
+        if (!dataUrl && design) throw Error('SVG raster fallback could not be rendered: '+(el.id||'svg'));
         return { ...base, kind: 'image', dataUrl, isSvg: true };
       }
       if (tag === 'INPUT') {
@@ -416,7 +562,11 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
           fontSize,
         };
       }
-      if (tag === 'BUTTON' || el.getAttribute('role') === 'button' || (tag === 'A' && onlyInlineChildren(el))) {
+      const link = tag === 'A' || el.getAttribute('role') === 'link';
+      const container = late && (link && el.childElementCount > 0 ||
+        (tag === 'BUTTON' || el.getAttribute('role') === 'button') && el.querySelector('svg,img'));
+      if (!container && (tag === 'BUTTON' || el.getAttribute('role') === 'button' ||
+          ((tag === 'A' || late && link) && onlyInlineChildren(el)))) {
         const label = (el.innerText ?? el.textContent ?? '').trim();
         const txt = late ? label : label.slice(0, 120);
         if (txt || el.children.length === 0) {
@@ -434,7 +584,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = []) {
         }
       }
 
-      if (onlyInlineChildren(el)) {
+      if (!container && onlyInlineChildren(el)) {
         const rawText=(el.innerText ?? el.textContent ?? '').trim();
         const fullText=design
           ? rawText.split('\n').map(line=>line.trim().replace(/[\t ]+/g,' ')).join('\n')
@@ -613,7 +763,11 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
   if (cur.shadow) out.shadow = cur.shadow;
   if (cur.opacity !== undefined) out.opacity = cur.opacity;
 
-  if (cur.kind === 'image') {
+  if (cur.vectorIndex!==undefined) {
+    // Allocate the same ID as the frozen image, even for an anonymous SVG.
+    state.vectorIds.set(cur.vectorIndex,id);
+    out.type='box';
+  } else if (cur.kind === 'image') {
     if (cur.dataUrl && state.assetsDir) {
       const m = cur.dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
       if (m) {
@@ -940,7 +1094,7 @@ export function normalizeHtmlSnapshot(extracted, {
       imageCount: 0,
       svgCount: 0,
       nodesByDomId: new Map(),
-      tableParts: new Map(),
+      tableParts: new Map(),vectorIds:new Map(),
       bgHistogram: new Map(),
       textHistogram: new Map(),
     };
@@ -1021,7 +1175,7 @@ export function normalizeHtmlSnapshot(extracted, {
       formControlCount: state.formControlCount, imageCount: state.imageCount, svgCount: state.svgCount,
       ...(editableDesign ? { warnings: extracted.warnings } : {}),
     };
-    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns, tableParts: state.tableParts };
+    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns, tableParts: state.tableParts, vectorIds:state.vectorIds };
     promoteHtmlTables(rootNode, state.tableParts, [...state.nodesByDomId.values()].map(n=>n.on).filter(Boolean));
     const dslProc = spawnPythonSync(['-B', '-c', `
 import json, sys

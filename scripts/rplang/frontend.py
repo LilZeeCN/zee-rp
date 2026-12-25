@@ -395,6 +395,10 @@ class Frontend:
                                 })
                                 m_copy = copy.deepcopy(m_def["root"])
                                 m_copy["_master_instance"] = m_id
+                                if isinstance(m_item, dict):
+                                    for axis in ("x", "y"):
+                                        if axis in m_item:
+                                            m_copy[axis] = m_item[axis]
                                 def inject_slots(node):
                                     nonlocal slots_injected
                                     if not isinstance(node, dict):
@@ -5085,45 +5089,50 @@ class Frontend:
                         compiled["when"] = checked_when
                         compiled["condition"] = "if" if new_group else "else-if"
                     compiled_cases.append(compiled)
-                out.append({"event": native, "cases": compiled_cases})
-                continue
-
-            if isinstance(actions, str) or (isinstance(actions, dict) and "cases" not in actions):
-                raw_seq = [actions]
-                is_top_single = True
-            elif isinstance(actions, dict) and "cases" in actions:
-                raw_seq = [actions]
-                is_top_single = True
             else:
-                raw_seq = actions
-                is_top_single = False
-            stmt_items = self._parse_stmt_seq(raw_seq, scope, ep, native, is_top_event=is_top_single)
-            compiled_cases = self._lower_stmt_seq(stmt_items, scope, ep, title, native, guard_ast=None)
+                is_top_single = isinstance(actions, (str, dict))
+                raw_seq = [actions] if is_top_single else actions
+                stmt_items = self._parse_stmt_seq(raw_seq, scope, ep, native, is_top_event=is_top_single)
+                compiled_cases = self._lower_stmt_seq(stmt_items, scope, ep, title, native, guard_ast=None)
+            # Keep the fallback until binding hydration, load and behavioral
+            # cases have all been merged. Program/reset titles are semantic.
+            if len(compiled_cases) == 1:
+                single = compiled_cases[0]
+                if not single.get("literalLabel") and "when" not in single and not single.get("condition") and single["description"] == title:
+                    single["_defaultTitle"] = title
             out.append({"event": native, "cases": compiled_cases})
-        for event in out:
-            counts = {}
-            for case in event['cases']:
-                name = case.get('description', '')
-                counts[name] = counts.get(name, 0) + 1
-            # Keep every author's deliberate label (duplicates still fail strict).
-            # Name compiler-generated cases by native operation and its target.
-            used = {case.get('description', '') for case in event['cases'] if case.get('literalLabel') or counts[case.get('description', '')] == 1}
-            verbs = {'hide':'隐藏','show':'显示','set-variable':'更新','set-text':'填写','enable':'启用','disable':'禁用','focus':'聚焦','set-check':'勾选','set-selected':'选中','data-update':'更新行','data-add':'新增行','set-panel-state':'切换'}
-            for case in event['cases']:
-                old = case.get('description', '')
-                if counts[old] < 2 or case.get('literalLabel'):
-                    continue
-                a = next(iter(case.get('actions', [])), {})
-                verb = verbs.get(a.get('type'), '执行')
-                tgt = a.get('target') or a.get('variable') or a.get('page') or ''
-                stem = f'{old} · {verb}{tgt}'.strip()
-                name, idx = stem, 1
-                while name in used:
-                    idx += 1
-                    name = f'{stem}（{idx}）'
-                case['description'] = name
-                used.add(name)
         return out
+
+    @staticmethod
+    def _finish_case_titles(cases):
+        if len(cases) == 1:
+            case = cases[0]
+            if case.pop("_defaultTitle", None) == case.get("description") and "when" not in case and not case.get("condition"):
+                case["description"] = ""
+            return
+        counts = {}
+        for case in cases:
+            case.pop('_defaultTitle', None)
+            name = case.get('description', '')
+            counts[name] = counts.get(name, 0) + 1
+        # Keep every author's deliberate label (duplicates still fail strict).
+        # Name compiler-generated cases by native operation and its target.
+        used = {case.get('description', '') for case in cases if case.get('literalLabel') or counts[case.get('description', '')] == 1}
+        verbs = {'hide':'隐藏','show':'显示','set-variable':'更新','set-text':'填写','enable':'启用','disable':'禁用','focus':'聚焦','set-check':'勾选','set-selected':'选中','data-update':'更新行','data-add':'新增行','set-panel-state':'切换'}
+        for case in cases:
+            old = case.get('description', '')
+            if counts[old] < 2 or case.get('literalLabel'):
+                continue
+            a = next(iter(case.get('actions', [])), {})
+            verb = verbs.get(a.get('type'), '执行')
+            tgt = a.get('target') or a.get('variable') or a.get('page') or ''
+            stem = f'{old} · {verb}{tgt}'.strip()
+            name, idx = stem, 1
+            while name in used:
+                idx += 1
+                name = f'{stem}（{idx}）'
+            case['description'] = name
+            used.add(name)
 
     def compile(self):
         try:
@@ -5270,7 +5279,7 @@ class Frontend:
         lowered["pages"] = []
         for i, page in enumerate(pages):
             pp = ptr("/pages", i)
-            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal", "canvasRoot", "anonymousStatic", "nativeViewer"}, pp)
+            fields(page, {"id", "slug", "name", "canvas", "domain", "device", "shell", "root", "on", "bindings", "views", "master", "masters", "slot", "tabBar", "reflow", "alignment", "reveal", "canvasRoot", "anonymousStatic", "nativeViewer", "folder"}, pp)
             if "slug" in page:
                 if "id" in page and page["id"] != page["slug"]:
                     fail("E_PAGE", ptr(pp, "slug"), "slug 与 id 冲突；只保留一个")
@@ -5294,6 +5303,12 @@ class Frontend:
                       **({"domain": page["domain"]} if "domain" in page else ({"domain": self.spec["domain"]} if "domain" in self.spec else {})),
                       **({"device": page["device"]} if "device" in page else {}),
                       "root": self.node(page["root"], pid, {}, ptr(pp, "root")), "interactions": []}
+            if "folder" in page:
+                folder = page["folder"]
+                trail = folder if isinstance(folder, list) else [folder]
+                if not trail or not all(isinstance(part, str) and part.strip() and not re.search(r"[\x00-\x1f\x7f]", part) for part in trail):
+                    fail("E_PAGE", ptr(pp, "folder"), "Expected a nonempty folder name or a list of folder names")
+                result["folder"] = trail
             if "nativeViewer" in page:
                 viewer = page["nativeViewer"]
                 fields(viewer, {"w", "h"}, ptr(pp, "nativeViewer"))
@@ -5612,6 +5627,7 @@ class Frontend:
                                 cases.pop(i)
                             else:
                                 i += 1
+                    self._finish_case_titles(cases)
                     if len(cases) > 1:
                         # In RP9 a multi-case event only shows the case chooser
                         # if EVERY case lacks a condition. Once a real condition
