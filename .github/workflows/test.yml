@@ -36,7 +36,9 @@ jobs:
       - run: node --test test/studio-v2-preview-download-check.mjs
         timeout-minutes: 6
       - name: Studio WASM browser correctness (performance benchmark is local-only)
-        run: node --test --test-concurrency=1 --test-name-pattern='^(?!5,000-node)' test/studio-rust-canvas-check.mjs
+        env:
+          ZEE_CI_CORRECTNESS_ONLY: '1'
+        run: node --test --test-concurrency=1 test/studio-rust-canvas-check.mjs
         timeout-minutes: 10
       - run: npm test
       - run: npm run test:bin

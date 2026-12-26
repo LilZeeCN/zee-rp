@@ -45,11 +45,15 @@ test('Rust WASM canvas loads cleanly with zero DOM shape nodes, supports zoom/al
   };
 
   // 1. Verify WASM loaded + ZERO DOM shape nodes inside #canvas-wrap
-  await wait('!!window.__STUDIO_APP__?.engine && !!window.__STUDIO_PERF__');
+  // WASM boot publishes an engine and an empty first frame before the async
+  // project snapshot is loaded. Wait for the actual rendered design revision.
+  await wait('!!window.__STUDIO_APP__?.engine && window.__STUDIO_APP__.state.scene?.pages?.length > 0 && window.__STUDIO_APP__.state.appliedRevision > 0 && window.__STUDIO_RENDERED_REVISION__ === window.__STUDIO_APP__.state.appliedRevision && window.__STUDIO_PERF__?.stats.totalNodes > 0', 20000);
   const domAudit = await page.evaluate(`({
     canvasExists: !!document.getElementById('gpu-canvas'),
     domShapesInsideCanvas: document.querySelectorAll('#canvas-wrap .studio-node, #canvas-wrap .artboard-screen').length,
     totalNodes: window.__STUDIO_PERF__.stats.totalNodes,
+    appliedRevision: window.__STUDIO_APP__.state.appliedRevision,
+    renderedRevision: window.__STUDIO_RENDERED_REVISION__,
     visibleNodes: window.__STUDIO_PERF__.stats.visibleNodes,
     wasmMs: window.__STUDIO_PERF__.wasmMs,
     scriptErrors: [],
@@ -57,6 +61,8 @@ test('Rust WASM canvas loads cleanly with zero DOM shape nodes, supports zoom/al
   assert.equal(domAudit.canvasExists, true);
   assert.equal(domAudit.domShapesInsideCanvas, 0, 'Must have ZERO DOM shape nodes inside #canvas-wrap');
   assert(domAudit.totalNodes > 100, `Expected >100 scene nodes, got ${domAudit.totalNodes}`);
+  assert(domAudit.appliedRevision > 0);
+  assert.equal(domAudit.renderedRevision, domAudit.appliedRevision);
   await snap('01_overview_6boards');
 
   // 2. Focus page 0, select title, verify Alt 4-way redlines actually render (>0 OP_REDLINE_DISTANCE)
@@ -388,7 +394,7 @@ test('Rust WASM canvas loads cleanly with zero DOM shape nodes, supports zoom/al
   assert.deepEqual(page.scriptErrors, [], `Unexpected browser script errors: ${page.scriptErrors.join('; ')}`);
 });
 
-test('5,000-node / 10-artboard Rust WASM stress benchmark in real Chrome (pan + reversible zoom)', async (t) => {
+test('5,000-node / 10-artboard Rust WASM stress benchmark in real Chrome (pan + reversible zoom)', {skip:process.env.ZEE_CI_CORRECTNESS_ONLY==='1' ? 'machine-dependent timed benchmark runs locally' : false}, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'rust-bench-'));
   const doc = createEmptyStudioDocument({ domain: 'web' });
   doc.pages = Array.from({ length: 10 }, (_, p) => ({
