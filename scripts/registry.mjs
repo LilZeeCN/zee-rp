@@ -405,6 +405,11 @@ const LIB_SCRIPTS = [
     "evidence": "structure"
   },
   {
+    "script": "build-rust-canvas.mjs",
+    "summary": "锁定 Rust 工具链和 Cargo 依赖，构建 Studio WASM 与可选本机无头渲染器（发布构建门禁，不是原型编辑命令）",
+    "evidence": "internal"
+  },
+  {
     "script": "pack-release.mjs",
     "summary": "按代码与使用文档白名单生成新发布目录和 SHA 清单，排除研究、Axure 资源和 fixture",
     "evidence": "internal"
