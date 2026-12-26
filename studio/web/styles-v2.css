@@ -159,6 +159,7 @@ body.preview-active,body.focus-canvas{--rail-start:16px;--rail-end:16px}
 #project-home b{font-size:18px;letter-spacing:-.65px}
 #project-title{font-size:14px;font-weight:580;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rev-chip{color:var(--ink-3);font-size:11px;margin:0 4px}
+.renderer-switch{color:var(--accent);font-size:12px;white-space:nowrap;text-underline-offset:2px;flex:none}
 #btn-session-pill{background:none;border:none;padding:0 7px;min-width:32px;flex-shrink:1}
 #btn-export-rp{padding:0 12px;font-size:13px;margin-left:4px}
 #btn-inspector.active{background:var(--glass-active);color:var(--ink)}

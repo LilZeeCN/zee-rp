@@ -35,7 +35,7 @@ jobs:
         run: node --test test/merge-derived-check.mjs test/studio-wasm-fingerprint-check.mjs
       - run: node --test test/studio-v2-preview-download-check.mjs
         timeout-minutes: 6
-      - name: Studio WASM browser correctness (performance benchmark is local-only)
+      - name: Classic default and explicit Studio WASM browser correctness (performance benchmark is local-only)
         env:
           ZEE_CI_CORRECTNESS_ONLY: '1'
         run: node --test --test-concurrency=1 test/studio-rust-canvas-check.mjs

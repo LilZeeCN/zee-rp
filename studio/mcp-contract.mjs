@@ -39,7 +39,7 @@ export const studioTools = [
   },
   {
     name: 'studio_describe', readOnly: true,
-    description: '查询原生与 HTML 设计契约。',
+    description: '查询原生与HTML设计契约。',
     inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['workflow', 'html-design', 'rp1', 'command', 'node', 'design', 'craft'] }, draft: {type:'object'}, name: { type: 'string' }, names: { type: 'array', items: { type: 'string' } }, partial: { type: 'boolean' }, fields: { type: 'array', items: { type: 'string' } }, operation: { enum: ['create', 'edit'] }, surface: { enum: ['canvas', 'runtime', 'native', 'full-rp1'] }, intent: { type: 'string', enum: ['editorial', 'task', 'learning'] }, platform: { type: 'string', enum: ['mobile', 'web'] }, guideId: { type: 'string' } }, additionalProperties: false },
   },
   {
@@ -67,7 +67,8 @@ export const studioTools = [
         maxBytes: { type: 'integer' },
       },
       required: ['baseRevision', 'idempotencyKey'],
-      oneOf: [{ required: ['commands'], not: { required: ['rp1'] } }, { required: ['rp1', 'sourceMode', 'pageId'], not: { required: ['commands'] } }],
+      not: { required: ['commands', 'rp1'] },
+      oneOf: [{ required: ['commands'] }, { required: ['rp1', 'sourceMode', 'pageId'] }],
       additionalProperties: false,
     },
   },
@@ -232,7 +233,7 @@ export const studioTools = [
   },
   {
     name: 'studio_scenario',
-    description: '验证交互，默认语义检查，不做遮挡/hitTest校验。hitTest:true 启用真实浏览器指针。',
+    description: '默认不做遮挡/hitTest校验；hitTest:true真实浏览器指针。',
     inputSchema: {
       type: 'object',
       properties: {

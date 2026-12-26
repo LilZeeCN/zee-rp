@@ -3931,6 +3931,12 @@ function publicInputSchema(name, schema) {
     const spec = shape.properties.spec.oneOf.find(branch => branch.type === 'object');
     for (const key of ['palette', 'tokens', 'components', 'statecharts', 'variables']) delete spec.properties[key];
   }
+  if (name === 'studio_open_project') {
+    // Optional host binding is advanced metadata. Advertise its object shape,
+    // and expose the actual strict contract on demand in studio_describe(workflow).
+    // Tool execution still validates against the complete original schema.
+    shape.properties.hostSession = { type: 'object' };
+  }
   return shape;
 }
 

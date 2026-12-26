@@ -1,6 +1,6 @@
 # 在 Chrome 画布上和 Codex 一起改稿
 
-用 `studio_open_project` 打开工程，在 Chrome 打开返回的本机 URL。也可以在仓库根目录直接启动样例。第一次运行时请给它一个新的工程目录。
+用 `studio_open_project` 打开工程，在 Chrome 打开返回的本机 URL。经典 DOM 画布是默认入口，可以通过「AI 批注」保存、检查和采纳候选。以下浮动批注与 Codex 会话界面说明以 Rust V2（试用）为准：点击顶部「Rust V2（试用）」或加 `?renderer=rust` 进入；经典画布保留更完整的富文本、矢量编辑和版本管理。也可以在仓库根目录直接启动样例。第一次运行时请给它一个新的工程目录。
 
 ```sh
 node studio/cli.mjs start --project ./outputs/my-review --source examples/studio/qiyu-field-notes/source.json --port 4310
@@ -17,11 +17,13 @@ node studio/cli.mjs start --project ./outputs/my-review --source examples/studio
 
 打开「Codex → 对话」可直接提问。未选择图层时，发送范围为整个当前画板。设置里可以调整模型、推理强度和长期设计约束，或从一个可用的本机对话创建分支。分支保留上下文，之后独立继续。每个工程记住自己的对话。
 
-本机需要已登录、支持 `codex app-server` 的 Codex CLI。Studio 通过本地标准输入输出启动临时连接，浏览器不需要 API Key。发送会使用当前 Codex 账号或配置的提供方，包括正常的模型用量。请求包含选区局部截图、节点、父布局、相关讨论、设计约束和候选命令。框选不等于隐私遮罩，截图可包含相邻内容。仅保存不会启动模型。批注、候选、对话标识和设计约束保存在工程目录中的 `studio-annotations.json`，请按工程资料保护该文件。普通导出不包含批注。
+本机需要已登录、支持 `codex app-server` 的 Codex CLI。Studio 通过本地标准输入输出启动临时连接，浏览器不需要 API Key。发送会使用当前 Codex 账号或配置的提供方，包括正常的模型用量。请求包含选区局部截图、节点、父布局、相关讨论、设计约束和候选命令。框选不等于隐私遮罩，截图可包含相邻内容。仅保存不会启动模型。默认批注截图与视觉证据仍由经典浏览器产生；可选 Rust headless 的批注截图和视觉自检需要显式设置 `ZEE_STUDIO_EXPERIMENTAL_RUST_CAPTURE=1`，属于尚未完全等价的实验能力。批注、候选、对话标识和设计约束保存在工程目录中的 `studio-annotations.json`，请按工程资料保护该文件。普通导出不包含批注。
 
 ## 交给正在使用的对话
 
 在 Chrome 点「仅保存」，再点「复制给原 Codex 对话」并粘贴。若对话已连到同一工程的新版 MCP，直接说“处理这张画布的待办批注，提交候选给我审阅”即可。默认使用隔离候选模式，不往正在运行的桌面对话插入消息。只有用户明确选中「同一会话」并绑定 Thread ID，再点击发送，才会把批注投递给该会话；原会话沿用自己的权限，请先确认。若投递结果不明确，先在原对话核对，不能自动重投。实时 MCP 待命会话亦须通过界面显示的投递方式发送。Codex 与 Claude 的隔离候选模式不挂载 MCP 或内置工具；其他未验证的提供方仅支持保存后手动交接。候选由用户审阅后采纳，不转发模型原始思考或中间内容。
+
+MCP 可选的 `studio_open_project.hostSession` 绑定元数据由 `studio_describe({topic:"workflow"})` 返回完整严格参数契约（provider、threadId、cwd、title、mode）；常规打开工程不需要它。
 
 MCP 的 `studio_operations` 使用 `action: "annotations"`，连接参数用画布实际的 `url` 或 `projectDir`。下例中的 ID 与版本取自实际回包。
 

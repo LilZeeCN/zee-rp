@@ -23,6 +23,34 @@ async function setup(t, sourcePath = resolve('examples/studio/qiyu-field-notes/s
   return { studio, dir, projectDir };
 }
 
+test('default Studio remains classic and both editors expose the other renderer for the same project', async t => {
+  const { studio } = await setup(t);
+  const chrome = await launchChrome({ headless: true, width: 1200, height: 1000, dpr: 1 });
+  t.after(async () => chrome.close());
+  const classic = await chrome.openPage(studio.url);
+  await classic.waitForFunction('window.__STUDIO_RENDERED_REVISION__ > 0 && document.querySelectorAll("#canvas-stage .studio-node").length > 0', {timeoutMs: 20000});
+  const route = await classic.evaluate(`({revision:window.__STUDIO_RENDERED_REVISION__,hasCanvas:!!document.querySelector('#gpu-canvas'),href:document.querySelector('#renderer-switch').href, label:document.querySelector('#renderer-switch').textContent})`);
+  assert.equal(route.hasCanvas,false);
+  assert.match(route.label,/Rust V2/);
+  const linkVisible = `(()=>{const e=document.querySelector('#renderer-switch'),r=e.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>0&&r.height>0&&(hit===e||e.contains(hit))})()`;
+  assert.equal(await classic.evaluate(linkVisible),true,'classic switch must be visible and clickable');
+  assert.equal(new URL(route.href).searchParams.get('renderer'),'rust');
+  await classic.close();
+  const rust = await chrome.openPage(route.href);
+  await rust.waitForFunction('window.__STUDIO_APP__?.engine && window.__STUDIO_PERF__?.stats.totalNodes > 0 && window.__STUDIO_RENDERED_REVISION__ > 0', {timeoutMs:20000});
+  const back = await rust.evaluate(`({revision:window.__STUDIO_RENDERED_REVISION__,href:document.querySelector('#renderer-switch').href,label:document.querySelector('#renderer-switch').textContent})`);
+  assert.equal(back.revision,route.revision);
+  assert.match(back.label,/经典画布/);
+  assert.equal(await rust.evaluate(linkVisible),true,'Rust switch must be visible and clickable');
+  assert.equal(new URL(back.href).searchParams.get('renderer'),'dom');
+  await rust.close();
+  const reopened = await chrome.openPage(back.href);
+  await reopened.waitForFunction('window.__STUDIO_RENDERED_REVISION__ > 0 && document.querySelectorAll("#canvas-stage .studio-node").length > 0', {timeoutMs:20000});
+  assert.equal(await reopened.evaluate('window.__STUDIO_RENDERED_REVISION__'),route.revision);
+  const managed = await fetch(new URL('/?renderer=rust&clientId=managed_renderer', studio.url));
+  assert.ok((await managed.text()).includes('id="canvas-stage"'),'managed renderer must retain the classic DOM');
+});
+
 test('Rust WASM canvas loads cleanly with zero DOM shape nodes, supports zoom/alt-redline/Cmd+K/floating annotations/curtain diff/accept/undo/.rp export', async (t) => {
   const { studio, dir } = await setup(t);
   const chrome = await launchChrome({ headless: true, width: 1440, height: 1050, dpr: 2 });
@@ -35,7 +63,7 @@ test('Rust WASM canvas loads cleanly with zero DOM shape nodes, supports zoom/al
     new StdioClientTransport({ command: process.execPath, args: [resolve('bin/mcp.mjs')], stderr: 'pipe' }),
   );
 
-  const page = await chrome.openPage(studio.url);
+  const page = await chrome.openPage(new URL("/?renderer=rust", studio.url).href);
   const wait = (expr, ms = 8000) => page.waitForFunction(expr, { timeoutMs: ms });
   const snap = async (name) => {
     if (SHOT_DIR) {
@@ -433,7 +461,7 @@ test('5,000-node / 10-artboard Rust WASM stress benchmark in real Chrome (pan + 
     await studio.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const page = await chrome.openPage(studio.url);
+  const page = await chrome.openPage(new URL("/?renderer=rust", studio.url).href);
   await page.waitForFunction('!!window.__STUDIO_PERF__ && window.__STUDIO_PERF__.stats.totalNodes >= 5000', { timeoutMs: 10000 });
 
   // Reversible zoom drift check (10 pairs)
@@ -701,7 +729,7 @@ test('multi-agent selector switches between Codex/AGY/DSH/Claude/ZCode and Antig
   const chrome = await launchChrome({ headless: true, width: 1440, height: 960, dpr: 2 });
   t.after(async () => { await chrome.close(); });
 
-  const page = await chrome.openPage(studio.url);
+  const page = await chrome.openPage(new URL("/?renderer=rust", studio.url).href);
   const wait = (expr, ms = 10000) => page.waitForFunction(expr, { timeoutMs: ms });
   await wait('window.__STUDIO_APP__?.state?.scene?.pages?.length > 0 && !!window.__STUDIO_PERF__ && window.__STUDIO_APP__.annotations.getStore().providers?.length >= 5');
 
@@ -842,7 +870,7 @@ test('globalContext, dual visual context (overview+crop), cross-page project pro
   // 4. Chrome E2E: unified AI panel composer scopes + floating bubble scopes + SSE annotation_stream rendering
   const chrome = await launchChrome({ headless: true, width: 1440, height: 960, dpr: 2 });
   t.after(async () => { await chrome.close(); });
-  const page = await chrome.openPage(studio.url);
+  const page = await chrome.openPage(new URL("/?renderer=rust", studio.url).href);
   const wait = (expr, ms = 10000) => page.waitForFunction(expr, { timeoutMs: ms });
   await wait('window.__STUDIO_APP__?.state?.scene?.pages?.length > 0 && window.__STUDIO_APP__.annotations.getStore().providers?.length >= 5');
   await page.evaluate('document.querySelector(\'[data-ltab="annotations"]\').click()');

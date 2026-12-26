@@ -58,7 +58,7 @@ test('V2 actual canvas second repeater row input does not edit first row',async 
  const {studio}=await startStudioServer({projectDir:join(dir,'project'),sourcePath:source,port:0});t.after(()=>studio.close());
  const baseRevision=studio.store.appliedRevision,baseHash=studio.store.doc.contentHash;
  const chrome=await launchChrome({headless:true,width:1200,height:850,dpr:1});t.after(()=>chrome.close());
- const page=await chrome.openPage(studio.url);const wait=expr=>page.waitForFunction(expr,{timeoutMs:10000});
+ const page=await chrome.openPage(studio.url+"?renderer=rust");const wait=expr=>page.waitForFunction(expr,{timeoutMs:10000});
  await wait('!!window.__STUDIO_APP__?.engine && !!window.__STUDIO_PERF__');
  await page.evaluate('document.getElementById("mode-preview").click()');
  await wait('window.__STUDIO_APP__.state.mode === "preview" && !!window.__STUDIO_APP__.state.runtimeState');
@@ -75,4 +75,57 @@ test('V2 actual canvas second repeater row input does not edit first row',async 
  await wait('window.__STUDIO_APP__.state.mode==="design"');
  assert.equal(studio.store.appliedRevision,baseRevision,'preview must not change design revision');
  assert.equal(studio.store.doc.contentHash,baseHash,'preview must not change design content');
+});
+
+
+test('V2 actual Chrome pointer drag, swipe and panel timer use runtime without design edits',async t=>{
+ const {mkdtempSync,rmSync,writeFileSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const {startStudioServer}=await import('../studio/server.mjs');const {launchChrome}=await import('../studio/cdp.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'zee-v2-gesture-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const source=join(dir,'source.rp1');
+ const rp1=[
+  'rp/1 target=9 name="Gesture sandbox" domain=web theme=enterprise-light',
+  'page #home name="Home" canvas=[440,420]',
+  '  box #root [440x420] layout=stack fill=#FFFFFF',
+  '    box #track [240x24] x=24 y=90 fill=#E2E8F0 radius=12',
+  '    box #thumb [40x32] x=24 y=86 fill=#2563EB radius=8',
+  '      +onDrag:',
+  '        move thumb drag-x bounds={"left":24,"right":264}',
+  '    panel #carousel [380x100] x=24 y=140',
+  '      +onSwipeLeft:',
+  '        panel carousel next',
+  '      :state s1',
+  '        label #s1_txt [200x32] x=16 y=16 "First"',
+  '      :state s2',
+  '        label #s2_txt [200x32] x=16 y=16 "Second"',
+  '    panel #timer [180x74] x=24 y=274',
+  '      +onLoad:',
+  '        panel timer next loop=true repeat=true repeatInterval=500',
+  '      :state t1',
+  '        label #t1_txt [150x24] x=10 y=10 "Tick one"',
+  '      :state t2',
+  '        label #t2_txt [150x24] x=10 y=10 "Tick two"',
+ ].join('\n');writeFileSync(source,rp1);
+ const {studio}=await startStudioServer({projectDir:join(dir,'project'),sourcePath:source,port:0});t.after(()=>studio.close());
+ const rev=studio.store.appliedRevision,hash=studio.store.doc.contentHash;
+ const chrome=await launchChrome({headless:true,width:1200,height:850,dpr:1});t.after(()=>chrome.close());
+ const page=await chrome.openPage(studio.url+"?renderer=rust");const wait=expr=>page.waitForFunction(expr,{timeoutMs:10000});
+ await wait('!!window.__STUDIO_APP__?.engine && !!window.__STUDIO_PERF__');
+ await page.evaluate('document.getElementById("mode-preview").click()');
+ await wait('window.__STUDIO_APP__.state.mode === "preview" && !!window.__STUDIO_APP__.state.runtimeState');
+ const position=async id=>page.evaluate('(()=>{const a=window.__STUDIO_APP__,pg=a.state.runtimeState.activePageScene,n=pg.nodes.find(n=>n.scopedId==='+JSON.stringify('home/'+id)+'),b=a.engine.getArtboards()[0],c=a.engine.getCamera(),r=document.getElementById("gpu-canvas").getBoundingClientRect();return n?{x:r.left+(b.x+pg.board.shellPad+n.x+n.w/2)*c.zoom+c.panX,y:r.top+(b.y+pg.board.shellPad+n.y+n.h/2)*c.zoom+c.panY,zoom:c.zoom}:null})()');
+ const thumb=await position('thumb');assert(thumb);
+ await page.mouseDrag(thumb.x,thumb.y,thumb.x+80*thumb.zoom,thumb.y,{steps:6,stepDelayMs:8});
+ await wait('window.__STUDIO_APP__.state.runtimeState.widgetPositions["home/thumb"]?.x >= 103');
+ const carousel=await position('carousel');assert(carousel);
+ await page.mouseDrag(carousel.x,carousel.y,carousel.x-90,carousel.y,{steps:6,stepDelayMs:8});
+ await wait('window.__STUDIO_APP__.state.runtimeState.panelStates["home/carousel"]==="s2"');
+ await wait('window.__STUDIO_APP__.state.runtimeState.panelStates["home/timer"]==="t2"');
+ await page.evaluate('document.getElementById("btn-pv-exit").click()');
+ await wait('window.__STUDIO_APP__.state.mode==="design"');
+ const deadline=Date.now()+3000;while(studio.runtimeSession&&Date.now()<deadline)await new Promise(r=>setTimeout(r,20));
+ assert.equal(studio.runtimeSession,null);
+ await new Promise(r=>setTimeout(r,600));assert.equal(studio.runtimeSession,null,'timer must not revive exited preview');
+ assert.equal(studio.store.appliedRevision,rev);assert.equal(studio.store.doc.contentHash,hash);
 });

@@ -1,6 +1,6 @@
 # Studio Rust engine
 
-The default Studio editor loads the bundled WASM; legacy DOM rendering remains available through `/?renderer=dom` (and the managed-renderer route). A normal package install requires no Rust compiler. The optional native Rust headless executable is not shipped as a platform binary; Chrome fallback remains available.
+The classic DOM editor remains the default and managed-renderer route. The experimental Studio Rust V2 editor loads the bundled WASM via `/?renderer=rust`; both editors expose a link to the other in a new tab, preserving the current editor session. V2 does not yet have full parity for rich-text runs, multistop gradients, some alignment, vector control-point/Boolean editing or the version-management UI. A normal package install requires no Rust compiler. The optional native Rust headless executable is not shipped as a platform binary; Chrome fallback remains available. Ordinary screenshots and annotation evidence continue to use the classic browser. The experimental native annotation capture/audit path requires explicit `ZEE_STUDIO_EXPERIMENTAL_RUST_CAPTURE=1`. Explicit screenshot requests using `engine: "rust"` label the captured revision, not a later document revision.
 
 To build from the included source and lockfile, install Rust 1.96.0 and the wasm32 target:
 

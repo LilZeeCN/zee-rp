@@ -411,7 +411,7 @@ test('V01-4: browser SVG path rendering, control-point handle drag, and booleanP
     persistence.saveFullSnapshot(doc);
     server = await startStudioServer({ projectDir: tmpDir, port: 0 });
     managed = await launchChrome();
-    // This test exercises the SVG renderer and its DOM handles. The default Rust canvas has no SVG nodes.
+    // This test exercises the SVG renderer and its DOM handles. The experimental Rust canvas has no SVG nodes.
     const cdp = await managed.openPage(new URL("/?renderer=dom", server.info.url).href);
 
     await cdp.evaluate(`new Promise(resolve => {
@@ -582,10 +582,10 @@ test('V01-4: browser SVG path rendering, control-point handle drag, and booleanP
     await cdp.waitForFunction('window.__STUDIO_RENDERED_REVISION__ === 7');
     assert.notEqual(await readPath(), changedD);
 
-    // Reopen the same edited document on the default route. Rust renders to
+    // Reopen the same edited document on the explicit Rust V2 route. Rust renders to
     // canvas, so check the final path data and pixels rather than DOM handles.
     const finalD = await readPath();
-    const canvasPage = await managed.openPage(server.info.url);
+    const canvasPage = await managed.openPage(new URL("/?renderer=rust", server.info.url).href);
     await canvasPage.waitForFunction('window.__STUDIO_PERF__?.stats?.totalNodes > 0 && window.__STUDIO_RENDERED_REVISION__ === 7');
     const paint = await canvasPage.evaluate(`(() => {
       const app = window.__STUDIO_APP__;
@@ -600,7 +600,7 @@ test('V01-4: browser SVG path rendering, control-point handle drag, and booleanP
     })()`);
     assert.equal(paint.d,finalD);
     assert.equal(paint.shapes,0);
-    assert.ok(paint.green>500, 'The default canvas must also paint the edited shape');
+    assert.ok(paint.green>500, 'The Rust V2 canvas must also paint the edited shape');
     await canvasPage.close();
   } finally {
     if (managed) await managed.close();

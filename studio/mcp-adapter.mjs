@@ -1,3 +1,4 @@
+import { studioTools } from './mcp-contract.mjs';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -395,6 +396,10 @@ export const studioHandlers = {
     try {
       if(args.topic==='html-design')return {ok:true,route:'html-native-design',...describeNativeHtmlDesign(args)};
       const description = describeAuthoring(args);
+      if (args.topic === 'workflow') {
+        const hostSession = studioTools.find(tool => tool.name === 'studio_open_project').inputSchema.properties.hostSession;
+        return {...description, hostSession};
+      }
       if (args.topic !== 'rp1') return description;
       const surfaces = JSON.parse(readFileSync(new URL('../scripts/surface-capabilities.json', import.meta.url), 'utf8'));
       return { ...description, surfaceCapabilities: surfaces };

@@ -146,7 +146,7 @@ test('Studio and RP9 preserve plain and rich text alignment', { skip: chromeSkip
     const code = await studioHandlers.studio_export({ projectDir, format: 'code', outDir: offline });
     assert.equal(code.ok, true);
     browser = await launchChrome({ headless: true, width: 1140, height: 800 });
-    const studio = await browser.openPage(opened.url);
+    const studio = await browser.openPage(opened.url + (opened.url.includes("?") ? "&" : "?") + "renderer=dom");
     await studio.waitForFunction('!!document.querySelector(\'[data-node-id="alignment_5"]\')');
     const standalone = await browser.openPage(pathToFileURL(join(offline, 'index.html')).href);
     await standalone.waitForFunction('!!document.querySelector(\'[data-node-id="alignment_5"]\')');
@@ -515,7 +515,7 @@ test('Studio preview drag/swipe/timer (#18) and cross-platform verify_prototype(
 
     // 2. Verify Studio web preview canvas interact mode with real mouse gestures in Chrome
     browser = await launchChrome({ headless: true, width: 1280, height: 860, dpr: 1 });
-    const studioPage = await browser.openPage(baseUrl);
+    const studioPage = await browser.openPage(baseUrl+"?renderer=dom");
     await studioPage.waitForFunction('Boolean(window.__STUDIO_APP__ && window.__STUDIO_RENDERED_REVISION__ >= 1)', 10000);
     await studioPage.evaluate('document.querySelector(\'#mode-switcher button[data-mode="interact"]\').click()');
     await studioPage.waitForFunction('Boolean(window.__STUDIO_APP__?.state?.mode === "interact" && window.__STUDIO_APP__?.state?.runtimeState)', 10000);

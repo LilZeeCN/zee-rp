@@ -58,6 +58,10 @@ let trace = null;
 let atlas, outcomes, projectIndex;
 let inspectorPreference = 'auto';
 let previewGeneration = 0;
+let previewGesture = null;
+let previewTimer = null;
+let previewTickBusy = false;
+let previewClock = null;
 const enqueuePreview = createPreviewRequestQueue();
 let pendingRenderConfirm = null;
 
@@ -710,6 +714,65 @@ async function refreshSnapshot() {
 // =========================================================================
 // Live Runtime Preview Mode (wired directly to /api/runtime/*)
 // =========================================================================
+function clearPreviewClock() {
+  clearTimeout(previewTimer);
+  previewTimer = null;
+  previewClock = null;
+}
+function syncPreviewClock() {
+  const generation = previewGeneration;
+  const timers=Object.values(state.runtimeState?.panelTimers || {}).filter(t=>t.active && t.intervalMs>0);
+  if (!previewCurrent(generation) || !timers.length) {
+    clearPreviewClock();
+    return;
+  }
+  if (previewTimer !== null || previewTickBusy) return;
+  if (previewClock === null) previewClock = performance.now();
+  const delay=Math.max(16,Math.min(...timers.map(t=>Math.max(0,t.intervalMs-(t.elapsedMs||0)))));
+  previewTimer=setTimeout(async()=>{
+    previewTimer=null;
+    if(!previewCurrent(generation))return;
+    const now=performance.now(),ms=Math.max(0,Math.round(now-(previewClock??now)));
+    previewClock=now;
+    previewTickBusy=true;
+    try {
+      const data=await previewRequest(generation,'tick',{ms});
+      if(previewCurrent(generation)&&data?.ok)applyRuntimeScene(data.state);
+      else if(previewCurrent(generation)&&data&&!data.ok)toast(data.message||'定时交互失败','warn');
+    } catch(e) { if(previewCurrent(generation))toast('定时交互连接失败','warn'); }
+    finally {
+      previewTickBusy=false;
+      syncPreviewClock();
+    }
+  },delay);
+}
+function previewEvents(node){return node?.on || node?.interactions || {};}
+function previewGestureTarget(page,node){
+  const byScoped=new Map((page?.nodes||[]).map(n=>[n.scopedId,n]));
+  const seen=new Set();
+  for(let n=node;n?.scopedId&&!seen.has(n.scopedId);n=byScoped.get(n.parentScopedId)){
+    seen.add(n.scopedId);
+    if(n.interactive===false||n.disabled||['disabled','loading'].includes(n.state))return null;
+    if(['input','combobox','listbox','checkbox','radio'].includes(n.type))return null;
+    const ev=previewEvents(n);
+    const hasDrag=Boolean(ev.drag||ev.dragStart||ev.dragDrop);
+    const hasSwipe=Boolean(ev.swipeLeft||ev.swipeRight||ev.swipeUp||ev.swipeDown);
+    if(hasDrag||hasSwipe)return {node:n,hasDrag,hasSwipe,hasClick:Boolean(ev.click)};
+    if(ev.click)return null;
+  }
+  return null;
+}
+async function sendPreviewGesture(generation,op,body) {
+  try {
+    const data=await previewRequest(generation,op,body);
+    if(!previewCurrent(generation)||!data)return;
+    if(data.ok)applyRuntimeScene(data.state);
+    else toast(data.message||'无法执行交互','warn');
+  } catch(e) {
+    if(previewCurrent(generation))toast('交互连接失败','warn');
+  }
+}
+
 function applyRuntimeScene(rtState) {
   if(state.mode!=='preview')return;
   state.runtimeState = rtState;
@@ -733,10 +796,13 @@ function applyRuntimeScene(rtState) {
   }
   $('preview-page-title').textContent = `预览 · ${pageScene.name || pageScene.id}`;
   scheduleRender();
+  syncPreviewClock();
 }
 
 async function enterPreview(startPageId = state.activePageId) {
   const generation=++previewGeneration;
+  previewGesture=null;
+  clearPreviewClock();
   clearTimeout(saveCamTimer);
   if (state.mode !== 'preview') {
     savedDesignCamera = { ...engine.getCamera(), mode:state.mode, tab:state.leftTab, query:$('layer-search').value, artboards:engine.getArtboards().map((b,i)=>({...b,id:state.scene.pages[i].id})) };
@@ -771,6 +837,8 @@ async function enterPreview(startPageId = state.activePageId) {
 async function exitPreview() {
   if (state.mode !== 'preview') return;
   const generation = ++previewGeneration;
+  previewGesture=null;
+  clearPreviewClock();
   state.mode = savedDesignCamera?.mode || 'design';
   previewControls?.close();
   lastPreviewPageId = null;
@@ -837,7 +905,7 @@ async function handlePreviewClick(sx, sy) {
 }
 
 function isPreviewInteractiveNode(node) {
-  return Boolean(node && (node.on?.click || ['button', 'input', 'checkbox', 'radio', 'combobox', 'listbox'].includes(node.type)));
+  return Boolean(node && (previewEvents(node).click || previewGestureTarget(state.runtimeState?.activePageScene,node) || ['button', 'input', 'checkbox', 'radio', 'combobox', 'listbox'].includes(node.type)));
 }
 
 // =========================================================================
@@ -1469,7 +1537,14 @@ function setupEvents() {
       }
       // 阻止 canvas 默认抢焦点，否则刚挂载的 inline input 会立刻 blur 被关闭
       e.preventDefault();
-      handlePreviewClick(sx, sy);
+      const pg=state.runtimeState?.activePageScene;
+      const hit=resolvePreviewHit(pg,engine.hitTest(sx,sy,false,true));
+      const gesture=previewGestureTarget(pg,hit);
+      if(gesture){
+        previewControls?.close();
+        previewGesture={...gesture,generation:previewGeneration,pageId:pg.id,startX:e.clientX,startY:e.clientY,zoom:engine.getCamera().zoom};
+        canvas.style.cursor='grabbing';
+      }else handlePreviewClick(sx, sy);
       return;
     }
 
@@ -1793,7 +1868,25 @@ function setupEvents() {
     }
   });
 
+  window.addEventListener('blur',()=>{previewGesture=null;});
   window.addEventListener('mouseup', async (e) => {
+    if(previewGesture){
+      const g=previewGesture;
+      previewGesture=null;
+      canvas.style.cursor='default';
+      if(!previewCurrent(g.generation)||state.runtimeState?.activePageScene?.id!==g.pageId)return;
+      const dx=e.clientX-g.startX,dy=e.clientY-g.startY,dist=Math.hypot(dx,dy);
+      const targetId=g.node.scopedId;
+      if(dist<6){
+        if(g.hasClick)await sendPreviewGesture(g.generation,'click',{targetId});
+      }else if(g.hasDrag){
+        await sendPreviewGesture(g.generation,'drag',{targetId,dx:Math.round(dx/g.zoom),dy:Math.round(dy/g.zoom)});
+      }else if(g.hasSwipe&&dist>=24){
+        const direction=Math.abs(dx)>=Math.abs(dy)?(dx<0?'left':'right'):(dy<0?'up':'down');
+        await sendPreviewGesture(g.generation,'swipe',{targetId,direction});
+      }
+      return;
+    }
     if (renderer.traceView) { trace.onMouseUp(e); return; }
     if (curtainDragging) { curtainDragging = false; return; }
     if (!drag) return;

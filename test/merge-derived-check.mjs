@@ -12,7 +12,7 @@ test('only a commit with two parents is a merge commit to amend', () => {
 
 import { readFileSync } from 'node:fs';
 import { releaseCandidate, walkReleaseTree } from '../scripts/pack-release.mjs';
-test('packaging preserves the default Studio WASM and locked Rust build sources, never build output', () => {
+test('packaging preserves the opt-in Studio WASM and locked Rust build sources, never build output', () => {
   const paths = new Set(walkReleaseTree());
   for (const path of [
     'studio/web/wasm/zee_canvas_wasm.wasm', 'studio-rs/Cargo.toml', 'studio-rs/Cargo.lock',

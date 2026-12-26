@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/91c9e342-c363-475c-888b-5cda767c337e
 
 Studio is a free canvas for people and agents. Let AI build the first draft, then select, edit text and adjust layouts directly. Hand a small part back to your agent and explore another direction.
 
-Studio uses the Rust/WASM canvas by default. If the browser cannot load it, add `?renderer=dom` to the same local Studio URL for the legacy canvas. Optional native headless rendering can be built from the locked Rust sources; see [build instructions](studio-rs/README.md).
+Studio keeps the classic DOM editor as the default. Open **Rust V2（试用）** in the toolbar or add `?renderer=rust` to the same local URL to try the Rust/WASM canvas; **经典画布** or `?renderer=dom` returns to the same project. Rich-text runs, multistop gradients, some text alignment, vector control-point/Boolean editing and the version-management UI are not yet at parity in V2; use the classic editor for those features. Optional native headless rendering can be built from the locked Rust sources; see [build instructions](studio-rs/README.md).
 
 <img src="assets/readme/studio.png" alt="The real Studio editor: a second QIYU design, independent layers, a selected text object and editable geometry" width="100%">
 

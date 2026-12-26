@@ -273,8 +273,15 @@ export function isSubtreeFresh(studio, note) {
   }
 }
 
+// Classic screenshots are the fidelity baseline. The optional native renderer
+// is experimental and must not silently change the images or repair decisions
+// in ordinary annotation workflows simply because its executable is installed.
+function experimentalRustCaptureEnabled() {
+  return process.env.ZEE_STUDIO_EXPERIMENTAL_RUST_CAPTURE === '1' && isRustRendererAvailable();
+}
+
 export async function auditProposalWithRust(studio, page, focusNodeIds = null, region = null) {
-  if (!isRustRendererAvailable() || !page) return null;
+  if (!experimentalRustCaptureEnabled() || !page) return null;
   try {
     const res = await renderPageOrCropWithRust({
       page,
@@ -320,7 +327,7 @@ export async function pageOverviewFor(studio, note, scope) {
         }
       : null,
   };
-  if (isRustRendererAvailable()) {
+  if (experimentalRustCaptureEnabled()) {
     try {
       const rustShot = await renderPageOrCropWithRust({
         page: scope.page,
@@ -376,8 +383,8 @@ export async function cropFor(studio, note, scope) {
           },
   };
   const dpr = w * h > 1200000 ? 1 : 2;
-  // Fast path: pure Rust headless renderer (< 15ms warm, zero Headless Chrome CDP).
-  if (isRustRendererAvailable()) {
+  // Explicit experimental fast path. Ordinary annotation images use the classic browser.
+  if (experimentalRustCaptureEnabled()) {
     try {
       const rustShot = await renderPageOrCropWithRust({
         page: scope.page,

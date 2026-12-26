@@ -762,7 +762,7 @@ export function authoringTools({ generate, sync, listTools, listAllTools = null 
         noCache: { type: 'boolean' },
         stepDetail: { enum: ['failures-only', 'compact', 'full'] },
         clockScope: { enum: ['page', 'global'] },
-        steps: { type: 'array', minItems: 0, maxItems: 120, description: '验收步骤（≤120）', items: compactVerifyStepSchema },
+        steps: { type: 'array', maxItems: 120, description: '验收步骤（≤120）', items: compactVerifyStepSchema },
       }, additionalProperties: false },
       handler: input => verifyOfficialPreview({ compact: true, ...input,
         proofDirectory:mkdtempSync(join(tmpdir(),'zee-verification-evidence-')),

@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/91c9e342-c363-475c-888b-5cda767c337e
 
 Studio 是一块 AI 和人都能编辑的自由画布。让 Agent 搭好第一版，再直接点选、改字、调整布局；也可以把局部交还 AI，继续探索另一种构图。
 
-默认采用 Rust/WASM 画布；若浏览器环境不支持，可在同一本机 Studio URL 加上 `?renderer=dom` 切换旧版。可选 native headless 由锁定 Rust 源码构建，详见 [Rust 画布构建说明](studio-rs/README.md)。
+默认保留经典 DOM 画布。在顶部点击 **Rust V2（试用）** 或给同一本机 Studio URL 加上 `?renderer=rust`，即可试用 Rust/WASM 画布；可随时通过 **经典画布** 或 `?renderer=dom` 返回同一工程。V2 尚未完整支持富文本分段样式、多色渐变、部分对齐、矢量控制点及布尔编辑、版本管理界面；需要这些能力时请使用经典画布。可选 native headless 由锁定 Rust 源码构建，详见 [Rust 画布构建说明](studio-rs/README.md)。
 
 在 Chrome 按 `C` 点选、框选或按 Shift 拖出箭头，写下意见。按 `⌘ Enter` 直接交给本机 Codex，也可以点「仅保存」交给原对话。对比候选后再采纳，一次撤销即可还原。[画布批注与 Codex 使用说明](docs/studio-annotations.md)
 

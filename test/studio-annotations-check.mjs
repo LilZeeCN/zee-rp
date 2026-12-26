@@ -141,7 +141,7 @@ test('real Chrome pin → fresh stdio MCP proposal → compare, accept and undo'
     await snap('compose');
     await wait('!document.getElementById("note-provider").disabled');
     await click('[data-note=save]');
-    await wait('document.querySelector(".pin") && document.querySelector("[data-note=retry]")');
+    await wait('document.querySelector(".pin") && document.querySelector("[data-note=resolve]")');
     const [note] = (await call({ action: 'list' })).notes;
     const { id } = note;
     const packet = (await call({ action: 'read', id })).packet;
@@ -178,7 +178,7 @@ test('real Chrome pin → fresh stdio MCP proposal → compare, accept and undo'
     await wait('document.activeElement.id==="note-input"');
     await p.send('Input.insertText', { text: '调整间距' });
     await click('[data-note=save]');
-    await wait('document.querySelector("[data-note=retry]")');
+    await wait('document.querySelector("[data-note=resolve]")');
     const [region] = (await call({ action: 'list' })).notes;
     assert.equal(region.anchor.kind, 'region');
     assert(region.nodeIds.includes('home/home_title'));
@@ -187,6 +187,9 @@ test('real Chrome pin → fresh stdio MCP proposal → compare, accept and undo'
     assert.equal((await call({ action: 'list' })).notes.length, 0);
     await click('[data-note=inbox]');
     await click('[data-note=mark]');
+    // The prior region and inbox changes can alter the mounted canvas view.
+    await wait('window.__STUDIO_STATE__.tool==="comment"');
+    const [arrowX, arrowY] = await point('#screen-root [data-node-id=home_title]');
     const send = (type, x, y) =>
       p.send('Input.dispatchMouseEvent', {
         type,
@@ -197,13 +200,13 @@ test('real Chrome pin → fresh stdio MCP proposal → compare, accept and undo'
         modifiers: 8,
         clickCount: 1,
       });
-    await send('mousePressed', x, y);
-    await send('mouseMoved', x + 100, y - 120);
-    await send('mouseReleased', x + 100, y - 120);
+    await send('mousePressed', arrowX, arrowY);
+    await send('mouseMoved', arrowX + 100, arrowY - 120);
+    await send('mouseReleased', arrowX + 100, arrowY - 120);
     await wait('document.activeElement.id==="note-input"');
     await p.send('Input.insertText', { text: '移动到箭头所指位置' });
     await click('[data-note=save]');
-    await wait('document.querySelector("[data-note=retry]")');
+    await wait('document.querySelector("[data-note=resolve]")');
     const [arrow] = (await call({ action: 'list' })).notes;
     assert.equal(arrow.anchor.kind, 'arrow');
     const position = (await studio.annotations.handle({ action: 'read', id: arrow.id, includeImage: false })).packet;
@@ -212,7 +215,7 @@ test('real Chrome pin → fresh stdio MCP proposal → compare, accept and undo'
     await click('#note-input');
     await p.send('Input.insertText', { text: '整个页面主标题是什么？' });
     await click('[data-note=save]');
-    await wait('document.querySelector("[data-note=retry]")');
+    await wait('document.querySelector("[data-note=resolve]")');
     const [chat] = (await call({ action: 'list' })).notes;
     assert.equal(chat.anchor.kind, 'chat');
     const context = (await studio.annotations.handle({ action: 'read', id: chat.id, includeImage: false })).packet;
@@ -220,7 +223,18 @@ test('real Chrome pin → fresh stdio MCP proposal → compare, accept and undo'
     await click('[data-note=inbox]');
     await wait('document.querySelectorAll("[data-check]").length===2');
     await click('[data-check]');
-    assert.match(await p.evaluate('document.querySelector("[data-note=batch]").innerText'), /处理所选 · 1/);
+    const controls = await p.evaluate(`({
+      checked: document.querySelectorAll('[data-check]:checked').length,
+      selectedProvider: document.getElementById('note-provider').value,
+      batch: document.querySelector('[data-note=batch]')?.innerText ?? null,
+      copy: document.querySelector('[data-note=copy]')?.innerText ?? null
+    })`);
+    assert.equal(controls.checked, 1, 'selected pending note must remain selected');
+    assert.match(controls.copy, /复制给已有对话/);
+    const provider = studio.annotations.agents.list().find(a => a.id === controls.selectedProvider);
+    if (provider?.installed) assert.match(controls.batch, /处理所选 · 1/);
+    else assert.equal(controls.batch, null, 'unavailable providers only expose the manual handoff');
+
     assert.equal(studio.store.appliedRevision, 3);
     assert.deepEqual(p.scriptErrors, []);
   } catch (e) {
@@ -410,4 +424,29 @@ test('isolated Codex never mounts mutable MCP or approves shell',async()=>{
   };
   await assert.rejects(codex.run({binding:{},packet:{},signal:abort.signal,onBound(){},progress(){}}),/stop mock/);
   assert.equal(seen,1);
+});
+
+
+test('ordinary annotation evidence stays on the classic browser even with an available native renderer', async t => {
+  const {studio,api,add}=await setup(t);
+  const saved = process.env.ZEE_STUDIO_EXPERIMENTAL_RUST_CAPTURE;
+  delete process.env.ZEE_STUDIO_EXPERIMENTAL_RUST_CAPTURE;
+  t.after(()=>{if(saved===undefined) delete process.env.ZEE_STUDIO_EXPERIMENTAL_RUST_CAPTURE; else process.env.ZEE_STUDIO_EXPERIMENTAL_RUST_CAPTURE=saved;});
+  const id=await add();
+  const observed=[];
+  const capture=studio.captureScreenshot.bind(studio);
+  studio.captureScreenshot=async options=>{observed.push(options);return capture(options);};
+  const result=await api('read',{id});
+  assert.ok(result.packet);
+  assert.ok(observed.length >= 1,'ordinary annotations must capture via the classic browser');
+  assert.ok(observed.every(o=>o.revision===studio.store.appliedRevision && o.pageId==='home'));
+  const {auditProposalWithRust}=await import('../studio/annotation-scope.mjs');
+  assert.equal(await auditProposalWithRust(studio,studio.scene.pages[0]),null);
+  const {isRustRendererAvailable}=await import('../studio/rust-renderer.mjs');
+  if(isRustRendererAvailable()){
+    const response=await fetch(studio.url+'/api/screenshot',{method:'POST',body:JSON.stringify({engine:'rust',pageId:'home',revision:studio.store.appliedRevision+1})});
+    const receipt=await response.json();
+    assert.equal(response.status,409);
+    assert.equal(receipt.code,'E_FUTURE_REVISION');
+  }
 });

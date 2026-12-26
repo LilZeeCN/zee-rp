@@ -445,10 +445,10 @@ export class StudioServer {
         } else {
           const useLegacy =
             pathname === '/legacy.html' ||
-            (pathname === '/' && (parsedUrl.searchParams.get('renderer') === 'dom' || parsedUrl.searchParams.get('clientId') === 'managed_renderer'));
+            (pathname === '/' && (parsedUrl.searchParams.get('renderer') !== 'rust' || parsedUrl.searchParams.get('clientId') === 'managed_renderer'));
           const relFile = useLegacy ? 'legacy.html' : (pathname === '/' ? 'index.html' : pathname.slice(1));
           const targetPath = join(['/visual-style.mjs', '/clipboard.mjs', '/vector-paths.mjs'].includes(pathname) ? HERE : WEB_DIR, relFile);
-          fullPath = useLegacy && !existsSync(targetPath) ? join(WEB_DIR, 'index.html') : targetPath;
+          fullPath = targetPath;
         }
         const content = readFileSync(fullPath);
         res.writeHead(200, {
@@ -872,6 +872,13 @@ export class StudioServer {
   async routePostScreenshot(req, res, { parsedUrl, pathname }) {
         const body = await readJsonBody(req);
         if (body.engine === 'rust' && isRustRendererAvailable() && !body.nodeId && !body.panelStates) {
+          const capturedRevision = this.store.appliedRevision;
+          const capturedHash = this.store.doc.contentHash;
+          const requestedRevision = body.revision ?? capturedRevision;
+          if (requestedRevision !== capturedRevision) {
+            const code = requestedRevision > capturedRevision ? 'E_FUTURE_REVISION' : 'E_STALE_REVISION';
+            return sendJson(res, 409, {ok:false, code, requestedRevision, currentRevision:capturedRevision});
+          }
           const pageId = body.pageId || this.scene.pages[0]?.id;
           const page = this.scene.pages.find(p => p.id === pageId);
           if (!page) return sendJson(res, 404, { ok: false, code: 'E_PAGE_NOT_FOUND', message: `页面不存在：${pageId}` });
@@ -887,8 +894,8 @@ export class StudioServer {
             ok: true,
             renderer: 'rust-headless',
             pageId,
-            renderedRevision: this.store.appliedRevision,
-            contentHash: this.store.doc.contentHash,
+            renderedRevision: capturedRevision,
+            contentHash: capturedHash,
             width: r.width,
             height: r.height,
             renderMs: r.renderMs,

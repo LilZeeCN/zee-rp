@@ -48,6 +48,8 @@ pre, code { user-select: text; font-size: 12px; line-height: 1.7; }
 .brand-badge b { color: var(--ui-accent); }
 .document-heading { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .document-location { font-size: 12px; color: var(--ui-text-muted); }
+.brand-switch { display:flex; flex-direction:column; gap:3px; flex:none; }
+.renderer-switch { color: var(--ui-accent); font-size:11px; line-height:1.2; text-underline-offset:2px; white-space:nowrap; }
 #project-title { font-size: 14px; font-weight: 600; max-width: 240px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .history-tools { display: flex; gap: 0; margin-left: 8px; }
 .history-tools button { width: 44px; padding: 0; color: var(--ui-text-muted); }
