@@ -33,6 +33,10 @@ https://github.com/user-attachments/assets/91c9e342-c363-475c-888b-5cda767c337e
 
 Studio 是一块 AI 和人都能编辑的自由画布。让 Agent 搭好第一版，再直接点选、改字、调整布局；也可以把局部交还 AI，继续探索另一种构图。
 
+默认采用 Rust/WASM 画布；若浏览器环境不支持，可在同一本机 Studio URL 加上 `?renderer=dom` 切换旧版。可选 native headless 由锁定 Rust 源码构建，详见 [Rust 画布构建说明](studio-rs/README.md)。
+
+在 Chrome 按 `C` 点选、框选或按 Shift 拖出箭头，写下意见。按 `⌘ Enter` 直接交给本机 Codex，也可以点「仅保存」交给原对话。对比候选后再采纳，一次撤销即可还原。[画布批注与 Codex 使用说明](docs/studio-annotations.md)
+
 <img src="assets/readme/studio.png" alt="真实 Studio 界面：另一版栖羽设计、独立图层、文字选择框与可编辑的位置尺寸属性" width="100%">
 
 **AI 起稿。** RP/1 或命令创作，按图层、语义和范围查询，局部改稿。<br>
@@ -213,7 +217,7 @@ zee-rp clone-library-widget /path/to/components.rplib /path/to/project.rp /path/
 
 上面是 macOS 路径示例。Windows 可用 `C:/work/zee-rp/bin/mcp.mjs`、`C:/work/zee-rp/.venv/Scripts/python.exe` 填写对应字段。Node 不在默认路径时，`command` 也使用绝对路径。安装更新后重新连接 MCP。
 
-**默认档位与迁移**：默认启动 `author` 档位（15 个工具，schema 仅 14,625 字符，较 `full` 的 30 个工具 / 34,033 字符减少 **57%**），覆盖日常新稿/改稿、Studio 核心编辑/历史/截图/导出、官方导出/浏览器验证以及异步任务与事件。按需切换档位（支持启动参数 `--profile=<name>` 或环境变量 `ZEE_MCP_PROFILE=<name>`）：
+**默认档位与迁移**：默认启动 `author` 档位（15 个工具，schema 仅 14,700 字符，较 `full` 的 30 个工具 / 34,034 字符减少 **57%**），覆盖日常新稿/改稿、Studio 核心编辑/历史/截图/导出、官方导出/浏览器验证以及异步任务与事件。按需切换档位（支持启动参数 `--profile=<name>` 或环境变量 `ZEE_MCP_PROFILE=<name>`）：
 - `--profile=studio`（17 工具）：深度画布审校与协作（补齐 `studio_design`、`studio_scenario`、`studio_stage`、`studio_media`、`studio_merge`）。
 - `--profile=core`（16 工具）：RP/1 与底层 `.rp` 手术编辑（补齐 `axure_open`、`axure_save`、`rp_inspect`、`rp_patch`、`rp_command`、`diagnose_prototype`、`sync_prototype`、`generate_from_image`、`prototype_recipe`）。
 - `--profile=full`（30 工具）：完整兼容档（含 `preview_prototype` 及全部工具）。

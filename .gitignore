@@ -13,3 +13,4 @@ benchmarks/studio/trials-local/
 output/
 .zee-cache/
 .tmp-*/
+studio-rs/target/

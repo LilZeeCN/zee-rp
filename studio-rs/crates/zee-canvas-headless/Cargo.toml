@@ -1,0 +1,17 @@
+[package]
+name = "zee-canvas-headless"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+zee-canvas-core = { path = "../zee-canvas-core" }
+serde.workspace = true
+serde_json.workspace = true
+tiny-skia.workspace = true
+cosmic-text.workspace = true
+image.workspace = true
+base64.workspace = true
+resvg.workspace = true
+usvg.workspace = true

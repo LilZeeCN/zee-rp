@@ -9,3 +9,20 @@ test('only a commit with two parents is a merge commit to amend', () => {
   assert.equal(isMergeCommit(['ordinary', 'parent1']), false, 'an ordinary or fast-forwarded commit must never be amended');
   assert.equal(isMergeCommit(['root']), false);
 });
+
+import { readFileSync } from 'node:fs';
+import { releaseCandidate, walkReleaseTree } from '../scripts/pack-release.mjs';
+test('packaging preserves the default Studio WASM and locked Rust build sources, never build output', () => {
+  const paths = new Set(walkReleaseTree());
+  for (const path of [
+    'studio/web/wasm/zee_canvas_wasm.wasm', 'studio-rs/Cargo.toml', 'studio-rs/Cargo.lock',
+    'studio-rs/crates/zee-canvas-core/src/lib.rs', 'studio-rs/crates/zee-canvas-core/tests/core_tests.rs',
+    'studio-rs/crates/zee-canvas-wasm/src/lib.rs', 'studio-rs/crates/zee-canvas-headless/src/main.rs',
+    'studio-rs/THIRD_PARTY_NOTICES.md', 'studio-rs/rust-toolchain-COPYRIGHT-library.html'
+  ]) { assert(releaseCandidate(path), path); assert(paths.has(path), path); }
+  const wasm = readFileSync(new URL('../studio/web/wasm/zee_canvas_wasm.wasm', import.meta.url));
+  assert(WebAssembly.validate(wasm), 'bundled browser module must be valid WebAssembly');
+  assert(!/\/Users\/[^/\x00]+\/\.cargo\/registry|\/home\/[^/\x00]+\/\.cargo\/registry|[A-Za-z]:[\\/]Users[\\/][^\\/\x00]+[\\/]\.cargo[\\/]/.test(wasm.toString('latin1')), 'no local cargo home in browser module');
+  for (const path of ['studio-rs/target/release/private.rs','studio-rs/target/release/zee-canvas-headless',
+    'studio-rs/crates/zee-canvas-core/secret.txt','studio/web/wasm/unrelated.wasm']) assert(!releaseCandidate(path), path);
+});

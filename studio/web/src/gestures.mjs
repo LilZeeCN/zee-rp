@@ -1,6 +1,6 @@
 import { copyNodeSnapshots } from '/clipboard.mjs';
 import { isInputFocused, showToast } from './ui.mjs';
-import { findDropContainer, getActivePageScene, nodeViewportBounds, padList, selectedRootNodes, updateWorkspaceChrome } from './view.mjs';
+import { findDropContainer, getActivePageScene, nodeViewportBounds, padList, selectedRootNodes, updateWorkspaceChrome, zoomAt } from './view.mjs';
 import { parseRotationDeg, pointerMapper, positionNodeElement, refreshBooleanPreview, renderSelectionOverlay, withRotationDeg } from './render.mjs';
 import { state } from './state.mjs';
 
@@ -124,6 +124,7 @@ export function setupCanvasInteractions({
     }
   });
 
+  let wheelFrame=0;
   // Wheel Pan & Zoom
   viewport.addEventListener(
     'wheel',
@@ -132,19 +133,16 @@ export function setupCanvasInteractions({
       e.preventDefault();
       if (e.metaKey || e.ctrlKey) {
         // 光标锚定缩放：缩放前后光标下的世界坐标点屏幕位置不变
-        const factor = e.deltaY < 0 ? 1.1 : 0.9;
-        const worldX = (e.clientX - state.panX) / state.zoom;
-        const worldY = (e.clientY - state.panY) / state.zoom;
-        state.zoom = Math.min(4, Math.max(0.01, Number((state.zoom * factor).toFixed(3))));
-        state.panX = e.clientX - worldX * state.zoom;
-        state.panY = e.clientY - worldY * state.zoom;
+        const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?viewport.clientHeight:1);
+        const factor=Math.exp(-Math.max(-100,Math.min(100,delta))*(e.ctrlKey?0.008:0.003));
+        zoomAt(e.clientX,e.clientY,state.zoom*factor);
       } else if (e.shiftKey) {
         state.panX -= e.deltaX || e.deltaY; // shift+滚轮：横向平移
       } else {
         state.panX -= e.deltaX;
         state.panY -= e.deltaY;
       }
-      updateCanvasTransform();
+      wheelFrame ||= requestAnimationFrame(()=>{wheelFrame=0;updateCanvasTransform();});
     },
     { passive: false }
   );

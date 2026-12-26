@@ -33,6 +33,8 @@ https://github.com/user-attachments/assets/91c9e342-c363-475c-888b-5cda767c337e
 
 Studio is a free canvas for people and agents. Let AI build the first draft, then select, edit text and adjust layouts directly. Hand a small part back to your agent and explore another direction.
 
+Studio uses the Rust/WASM canvas by default. If the browser cannot load it, add `?renderer=dom` to the same local Studio URL for the legacy canvas. Optional native headless rendering can be built from the locked Rust sources; see [build instructions](studio-rs/README.md).
+
 <img src="assets/readme/studio.png" alt="The real Studio editor: a second QIYU design, independent layers, a selected text object and editable geometry" width="100%">
 
 **AI drafts.** Author through RP/1 or commands; query layers and make targeted changes.<br>
@@ -200,7 +202,7 @@ When running from source, replace the absolute paths with your installation and 
 
 The example uses macOS paths. On Windows, use paths such as `C:/work/zee-rp/bin/mcp.mjs`, `C:/work/zee-rp/.venv/Scripts/python.exe` in the corresponding fields. Use an absolute Node path in `command` if needed. Reconnect MCP after updates.
 
-**Default profile & migration**: The MCP server defaults to `author` (**15 tools, 14,625 schema chars** — **57% smaller** than `full`'s 30 tools / 34,033 chars), covering daily HTML-first / RP/1 authoring, Studio core edits/history/screenshots/exports, official export/browser verification, and async jobs/events. Switch profiles via `--profile=<name>` or `ZEE_MCP_PROFILE=<name>`:
+**Default profile & migration**: The MCP server defaults to `author` (**15 tools, 14,700 schema chars** — **57% smaller** than `full`'s 30 tools / 34,034 chars), covering daily HTML-first / RP/1 authoring, Studio core edits/history/screenshots/exports, official export/browser verification, and async jobs/events. Switch profiles via `--profile=<name>` or `ZEE_MCP_PROFILE=<name>`:
 - `--profile=studio` (17 tools): full canvas review & collaboration (`studio_design`, `studio_scenario`, `studio_stage`, `studio_media`, `studio_merge`).
 - `--profile=core` (16 tools): RP/1 and surgical `.rp` editing (`axure_open`, `axure_save`, `rp_inspect`, `rp_patch`, `rp_command`, `diagnose_prototype`, `sync_prototype`, `generate_from_image`, `prototype_recipe`).
 - `--profile=full` (30 tools): complete compatibility profile including `preview_prototype`.

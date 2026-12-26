@@ -153,7 +153,7 @@ async function callServerJson(baseUrl, path, method = 'GET', body = null, { read
     try {
       const res = await fetch(`${baseUrl}${path}`, {
         method,
-        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        headers: body ? { 'Content-Type': 'application/json', ...(path==='/api/annotations'?{'X-Studio-Review':'mcp'}:{}) } : undefined,
         body: body ? JSON.stringify(body) : undefined,
       });
       return await res.json();
@@ -377,6 +377,15 @@ const projectionProperties = {
 export const studioHandlers = {
   async studio_operations(args={}) {
     const {projectDir,url,port,action='get',...body}=args;
+    if(action==='annotations'){
+      const note=body.note;
+      if(!note?.action) throw Object.assign(new Error('需要 note.action，例如 list、read、claim、propose、reply、resolve'),{code:'E_ANNOTATION'});
+      if(!url && !port && !projectDir && !lastActiveProjectDir)
+        throw Object.assign(new Error('请指定画布的 url 或 projectDir，或先用 studio_open_project 连接此工程'),{code:'E_NO_STUDIO_INSTANCE'});
+      const base=await resolveServerUrl({url,port,projectDir:projectDir||lastActiveProjectDir});
+      if(!/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(base)) throw new Error('批注仅支持本机画布');
+      return callServerJson(base,'/api/annotations','POST',note,{readOnly:['list','read','await'].includes(note.action)});
+    }
     if(!['get','list','cancel'].includes(action))throw Object.assign(new Error('action需要get/list/cancel'),{code:'E_OPERATION_ACTION'});
     if(projectDir)return new StudioOperations(projectDir)[action](body);
     return callServerJson(await resolveServerUrl({url,port}),'/api/operations','POST',{action,...body});
@@ -421,6 +430,7 @@ export const studioHandlers = {
     includeScene = false,
     maxBytes = null,
     fitCanvas,
+    hostSession = null,
   } = {}) {
     if (action !== 'open') return manageStudioInstances(action, { projectDir, port, url, cwd });
     if (!projectDir) {
@@ -542,6 +552,7 @@ export const studioHandlers = {
       const body = resolvedSourcePath
         ? known.studio.openProject({ projectDir: absDir, sourcePath: resolvedSourcePath, name, domain })
         : known.studio.buildContextPayload();
+      if (hostSession) known.studio.annotations.setHostSession({ cwd: workDir, ...hostSession });
       return respond(body);
     }
     // 跨进程复用前先确认服务仍在运行且打开的是该工程。
@@ -565,6 +576,7 @@ export const studioHandlers = {
     // 新工程：起独立实例。端口冲突由 server.start() 自动递增，天然得到并行端口。
     const { startStudioServer } = await import('./server.mjs');
     const { studio } = await startStudioServer({ projectDir: absDir, sourcePath: resolvedSourcePath, name, port: port ?? 4310, domain });
+    if (hostSession) studio.annotations.setHostSession({ cwd: workDir, ...hostSession });
     inProcessServers.set(absDir, { kind: 'local', studio });
     return respond(studio.buildContextPayload(), { authoring: AUTHORING_ENTRY });
   },

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { resolve } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { resolve, extname, dirname, basename } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { startStudioServer } from './server.mjs';
 import { studioHandlers } from './mcp-adapter.mjs';
 
@@ -44,6 +44,7 @@ async function main() {
         '  export      导出 Axure RP 9 原生 .rp 与兼容报告 (--port <port> [--out <file.rp>] [--report <report.json>])',
         '  versions    列出/命名/预览/恢复工程版本 (--project <dir> --input <request.json>)',
         '  operations  查询/列出/取消持久操作 (--project <dir> --input <request.json>)',
+        '  annotations 实时接力/读取/提交画布批注 (--url <url> --action await|list|read|claim|propose|reply|resolve [--agent Antigravity] [--timeout 120000] [--id <annId>] [--out-image <file.png>])',
         '  explore     预演候选；可async (--project <dir> --input <request.json>)',
         '  export-rp   导出原生；可async (--project <dir> --input <request.json>)',
         '  export-code 导出可运行 HTML/CSS/JS 代码工程包；可async (--project <dir> [--out <dir>] [--input <request.json>] [--reset-registration])',
@@ -122,6 +123,43 @@ async function main() {
       projectDir: args.project });
     const { mcpImages, ...textResult } = result;
     console.log(JSON.stringify(textResult, null, 2));
+    return;
+  }
+
+  if (sub === 'annotations') {
+    const input = args.input ? JSON.parse(readFileSync(resolve(args.input), 'utf8')) : {};
+    const note = {
+      ...input,
+      action: args.action || input.action || 'list',
+      ...(args.agent ? { agent: args.agent } : {}),
+      ...(args.id ? { id: args.id } : {}),
+      ...(args.timeout ? { timeoutMs: Number(args.timeout) } : {}),
+      ...(args['include-pending'] ? { includePending: true } : {}),
+      ...(args['no-image'] ? { includeImage: false } : {}),
+      ...(args['base-revision'] !== undefined ? { baseRevision: Number(args['base-revision']) } : {}),
+      ...(args.message ? { message: args.message } : {}),
+    };
+    const result = await studioHandlers.studio_operations({
+      url: args.url,
+      port: args.port ? Number(args.port) : undefined,
+      projectDir: args.project,
+      action: 'annotations',
+      note,
+    });
+    const { mcpImages, ...textResult } = result;
+    const imagePaths = [];
+    if (args['out-image'] && Array.isArray(mcpImages) && mcpImages.length) {
+      const target = resolve(args['out-image']);
+      mkdirSync(dirname(target), { recursive: true });
+      const ext = extname(target) || '.png';
+      const stem = basename(target, ext);
+      mcpImages.forEach((img, idx) => {
+        const outFile = mcpImages.length === 1 ? target : resolve(dirname(target), `${stem}-${idx + 1}${ext}`);
+        writeFileSync(outFile, Buffer.from(img.data, 'base64'));
+        imagePaths.push(outFile);
+      });
+    }
+    console.log(JSON.stringify({ ...textResult, ...(imagePaths.length ? { imagePaths } : {}) }, null, 2));
     return;
   }
 

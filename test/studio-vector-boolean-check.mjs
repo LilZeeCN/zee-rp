@@ -411,7 +411,8 @@ test('V01-4: browser SVG path rendering, control-point handle drag, and booleanP
     persistence.saveFullSnapshot(doc);
     server = await startStudioServer({ projectDir: tmpDir, port: 0 });
     managed = await launchChrome();
-    const cdp = await managed.openPage(server.info.url);
+    // This test exercises the SVG renderer and its DOM handles. The default Rust canvas has no SVG nodes.
+    const cdp = await managed.openPage(new URL("/?renderer=dom", server.info.url).href);
 
     await cdp.evaluate(`new Promise(resolve => {
       const check = () => window.__STUDIO_APP__?.state?.renderedRevision >= 1 ? resolve(true) : setTimeout(check, 30);
@@ -580,6 +581,27 @@ test('V01-4: browser SVG path rendering, control-point handle drag, and booleanP
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: handle.x + 12, y: handle.y - 9, button: 'left', clickCount: 1 });
     await cdp.waitForFunction('window.__STUDIO_RENDERED_REVISION__ === 7');
     assert.notEqual(await readPath(), changedD);
+
+    // Reopen the same edited document on the default route. Rust renders to
+    // canvas, so check the final path data and pixels rather than DOM handles.
+    const finalD = await readPath();
+    const canvasPage = await managed.openPage(server.info.url);
+    await canvasPage.waitForFunction('window.__STUDIO_PERF__?.stats?.totalNodes > 0 && window.__STUDIO_RENDERED_REVISION__ === 7');
+    const paint = await canvasPage.evaluate(`(() => {
+      const app = window.__STUDIO_APP__;
+      const n = app.state.scene.pages[0].nodes.find(x => x.id === 'vec_a_union');
+      const canvas = document.getElementById('gpu-canvas');
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      let green = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] < 100 && pixels[i + 1] > pixels[i] + 30 && pixels[i + 1] > pixels[i + 2] + 10) green++;
+      }
+      return {d: n.svgD, green, shapes: document.querySelectorAll('.studio-node').length};
+    })()`);
+    assert.equal(paint.d,finalD);
+    assert.equal(paint.shapes,0);
+    assert.ok(paint.green>500, 'The default canvas must also paint the edited shape');
+    await canvasPage.close();
   } finally {
     if (managed) await managed.close();
     if (server?.studio) await server.studio.close();

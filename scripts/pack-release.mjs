@@ -8,12 +8,14 @@ import { listMcpTools, jobTools } from './mcp-tools.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TOP = ['README.md', 'README.en.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE', 'SKILL.md', 'ATTRIBUTION.md', '.gitattributes', '.gitignore', '.npmignore', 'package.json', 'package-lock.json', 'requirements.txt'];
-const DIRS = ['bin', 'scripts', 'studio', 'test', 'references', 'examples', 'docs', 'assets', 'tools', 'benchmarks', '.github'];
+const DIRS = ['bin', 'scripts', 'studio', 'studio-rs', 'test', 'references', 'examples', 'docs', 'assets', 'tools', 'benchmarks', '.github'];
 const EXTENSIONS = /\.(m?js|html|css|py|swift|md|json|rp1|svg|png|jpe?g|webp|gif|ya?ml|ttf|txt)$/;
 
 // Copy the public source without pruning implementations, tests, or rewriting their contents.
-const SKIPPED_DIRS = ['node_modules', '__pycache__', '.venv', '.git', 'outputs', '.proto-axvg-cache'];
-const WORKER_SOURCES = new Set(['tools/native-assembly/Worker.cs', 'studio/text-shaping.cs']);
+const SKIPPED_DIRS = ['node_modules', '__pycache__', '.venv', '.git', 'outputs', '.proto-axvg-cache', 'target'];
+const WORKER_SOURCES = new Set(['tools/native-assembly/Worker.cs', 'studio/text-shaping.cs', 'studio/web/wasm/zee_canvas_wasm.wasm']);
+// Deliberately narrow: source/manifests, lock and license notices only; no Cargo target artifacts.
+const RUST_RELEASE = /^studio-rs\/(?:Cargo\.toml|Cargo\.lock|README\.md|THIRD_PARTY_NOTICES\.md|rust-toolchain-COPYRIGHT-library\.html|rust-toolchain-licenses\/[A-Za-z0-9.-]+\.txt|crates\/zee-canvas-(?:core|headless|wasm)\/(?:Cargo\.toml|(?:src|tests)\/[A-Za-z0-9_/-]+\.rs))$/;
 // Test fixtures that ship even when the public-test selection is explicit.
 const PUBLIC_FIXTURES = ['rp-aggregate-cases.json', 'rp-aggregate-matrix.json', 'rp-aggregate-panel.json', 'rp-aggregate-startup.json',
   'rp-native-visual.json', 'rp1-master-adaptive.json', 'round3-runtime-rows.json', 'round3-master-slot.json'];
@@ -23,6 +25,7 @@ export function releaseCandidate(path) {
   const parts = path.split('/');
   if (parts.slice(0, -1).some(part => SKIPPED_DIRS.includes(part))) return false;
   if (TOP.includes(path)) return true;
+  if (path.startsWith('studio-rs/')) return RUST_RELEASE.test(path);
   return DIRS.some(dir => path.startsWith(`${dir}/`))
     && (EXTENSIONS.test(basename(path)) || WORKER_SOURCES.has(path));
 }
@@ -36,7 +39,7 @@ export function walkReleaseTree(root = ROOT) {
       if (SKIPPED_DIRS.includes(item.name)) continue;
       const path = `${dir}/${item.name}`;
       if (item.isDirectory()) walk(path);
-      else if (item.isFile() && (EXTENSIONS.test(item.name) || WORKER_SOURCES.has(path))) paths.push(path);
+      else if (item.isFile() && releaseCandidate(path)) paths.push(path);
     }
   };
   for (const dir of DIRS) walk(dir);

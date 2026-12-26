@@ -3,110 +3,213 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#15171b" />
-  <title>zee-rp Studio · 自由画布</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <meta name="theme-color" content="#121316" />
+  <link rel="icon" href="data:,">
+  <title>zee-rp Studio</title>
+  <link rel="stylesheet" href="/styles-v2.css" />
 </head>
 <body>
-  <svg id="workspace-icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><symbol id="ui-cursor" viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></symbol>
-<symbol id="ui-hand" viewBox="0 0 24 24"><path d="M8 12V5a2 2 0 0 1 4 0v6-7a2 2 0 0 1 4 0v8-5a2 2 0 0 1 4 0v8c0 5-3 7-7 7-3 0-5-2-7-5l-3-4a2 2 0 0 1 3-2l2 2"/></symbol>
-<symbol id="ui-frame" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 2v4m8-4v4M8 18v4m8-4v4M2 8h4m12 0h4M2 16h4m12 0h4"/></symbol>
-<symbol id="ui-text" viewBox="0 0 24 24"><path d="M4 5h16M12 5v15M8 20h8M4 5v3m16-3v3"/></symbol>
-<symbol id="ui-button" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="4"/><path d="M8 12h8"/></symbol>
-<symbol id="ui-component" viewBox="0 0 24 24"><path d="m12 2 4 4-4 4-4-4zm-6 6 4 4-4 4-4-4zm12 0 4 4-4 4-4-4zm-6 6 4 4-4 4-4-4z"/></symbol>
-<symbol id="ui-undo" viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h10a7 7 0 0 1 0 14"/></symbol>
-<symbol id="ui-redo" viewBox="0 0 24 24"><path d="m16 4 5 5-5 5m5-5H11a7 7 0 0 0 0 14"/></symbol>
-<symbol id="ui-play" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8z"/></symbol>
-<symbol id="ui-export" viewBox="0 0 24 24"><path d="M12 3v12m-4-8 4-4 4 4M4 14v6h16v-6"/></symbol>
-<symbol id="ui-left" viewBox="0 0 24 24"><path d="M4 3v18M8 6h12v4H8zm0 9h8v4H8z"/></symbol>
-<symbol id="ui-center" viewBox="0 0 24 24"><path d="M12 2v20M4 5h16v4H4zm4 10h8v4H8z"/></symbol>
-<symbol id="ui-top" viewBox="0 0 24 24"><path d="M3 4h18M6 8h4v12H6zm9 0h4v8h-4z"/></symbol>
-<symbol id="ui-distribute" viewBox="0 0 24 24"><path d="M3 3v18m18-18v18M8 7h8v10H8z"/></symbol>
-<symbol id="ui-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
-<symbol id="ui-plus" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
-<symbol id="ui-fit" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
-<symbol id="ui-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zm-9 9 9 5 9-5m-18 5 9 5 9-5"/></symbol>
-<symbol id="ui-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12"/><circle cx="12" cy="12" r="3"/></symbol>
-<symbol id="ui-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/></symbol>
-<symbol id="ui-page" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6m-6 5h6m-6 5h4"/></symbol>
-<symbol id="ui-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="2"/><path d="m3 17 5-5 4 4 4-6 5 7"/></symbol>
-<symbol id="ui-arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
-<symbol id="ui-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
-<symbol id="ui-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 1 6M3 4v7h7m2-5v6l4 2"/></symbol>
-<symbol id="ui-ai" viewBox="0 0 24 24"><path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/></symbol></svg>
+  <!-- Unified 1.5px SF-Symbols-inspired vector icons -->
+  <svg id="workspace-icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m5.5 3.5 13 9.2-6.3.9-2.8 6.4z"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8.5 12V5.5a1.6 1.6 0 0 1 3.2 0v5.5m0-6.5a1.6 1.6 0 0 1 3.2 0v6.5m0-5a1.6 1.6 0 0 1 3.2 0v7.5c0 4.2-2.6 6.8-6.4 6.8-2.6 0-4.4-1.4-6-3.7l-2.3-3.2a1.6 1.6 0 0 1 2.6-1.9l2.5 2.4"/></symbol>
+    <symbol id="i-frame" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/></symbol>
+    <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.7"/><path d="m3 17 5-4 3 2 5-5 5 6"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 4 12 3 4 8-5 5-8-4zM4 4l7 7m4 9 6-6"/><circle cx="12" cy="12" r="1.8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 6-7"/></symbol>
+    <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M8.5 19h7"/></symbol>
+    <symbol id="i-btn" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="5.5"/><path d="M8.5 12h7"/></symbol>
+    <symbol id="i-comment" viewBox="0 0 24 24"><path d="M12 3.8c4.9 0 8.8 3.4 8.8 7.7s-3.9 7.7-8.8 7.7c-1.1 0-2.2-.2-3.2-.5L4.2 20l1.2-3.8A7.3 7.3 0 0 1 3.2 11.5c0-4.3 3.9-7.7 8.8-7.7z"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 6 4 10.5 8.5 15M4.5 10.5h9a5 5 0 0 1 0 10h-2"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15.5 6 4.5 4.5-4.5 4.5M19.5 10.5h-9a5 5 0 0 0 0 10h2"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3.5v11.5m-4-7.5 4-4 4 4M5 14.5v3.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3.5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.5 8-4 4 4 4m7-8 4 4-4 4m-2.5-10-2 12"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M4.5 3.5v17"/><rect x="8" y="6" width="11" height="4" rx="1.2"/><rect x="8" y="13.5" width="7" height="4" rx="1.2"/></symbol>
+    <symbol id="i-center" viewBox="0 0 24 24"><path d="M12 3v18"/><rect x="5" y="6" width="14" height="4" rx="1.2"/><rect x="7.5" y="13.5" width="9" height="4" rx="1.2"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M19.5 3.5v17"/><rect x="5" y="6" width="11" height="4" rx="1.2"/><rect x="9" y="13.5" width="7" height="4" rx="1.2"/></symbol>
+    <symbol id="i-top" viewBox="0 0 24 24"><path d="M3.5 4.5h17"/><rect x="6" y="8" width="4" height="11" rx="1.2"/><rect x="13.5" y="8" width="4" height="7" rx="1.2"/></symbol>
+    <symbol id="i-dist" viewBox="0 0 24 24"><path d="M4 4v16M20 4v16"/><rect x="8.5" y="7" width="7" height="10" rx="1.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16.2 16.2 4 4"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8.5 4H5a1 1 0 0 0-1 1v3.5m11.5-4.5H19a1 1 0 0 1 1 1v3.5M4 15.5V19a1 1 0 0 0 1 1h3.5M20 15.5V19a1 1 0 0 1-1 1h-3.5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M6 16c0-5 12-3 12-8.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1.5-.8l13 8a1 1 0 0 1 0 1.6l-13 8A1 1 0 0 1 6 20Z"/></symbol>
+    <symbol id="i-page" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v6h5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.5 13.5a4.5 4.5 0 0 0 6.4 0l2.4-2.4a4.5 4.5 0 0 0-6.4-6.4l-1.4 1.4"/><path d="M13.5 10.5a4.5 4.5 0 0 0-6.4 0l-2.4 2.4a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.7-6.5 9.5-6.5S21.5 12 21.5 12s-3.7 6.5-9.5 6.5S2.5 12 2.5 12"/><circle cx="12" cy="12" r="2.6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9 4.5v15"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2m0 14.6v2.2M2.5 12h2.2m14.6 0h2.2m-15.9-6.6 1.6 1.6m9.6 9.6 1.6 1.6m0-12.8-1.6 1.6M7.2 16.8l-1.6 1.6"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a8.5 8.5 0 1 0 10.8 10.8z"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M3.5 6.5 9 4l6 2.5L20.5 4v13.5L15 20l-6-2.5L3.5 20zM9 4v13.5m6-11V20"/></symbol>
+  </svg>
+
   <div id="app-shell">
-    <header id="topbar" data-workspace-chrome>
-      <div class="topbar-group document-group">
-        <span class="brand-badge">zee-rp<b>.</b></span>
-        <div class="document-heading"><span class="document-location">工作空间 / 原型设计</span><span id="project-title">正在连接工程</span></div>
-        <div class="history-tools">
-          <button id="btn-undo" title="撤销 (⌘Z)" aria-label="撤销 (⌘Z)" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-undo"></use></svg></button>
-          <button id="btn-redo" title="重做 (⌘⇧Z)" aria-label="重做 (⌘⇧Z)" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-redo"></use></svg></button>
-          <button id="btn-versions" title="命名版本与恢复">版本</button>
-          <button id="btn-operations" title="查看导出与其他操作">操作</button>
-          <button id="btn-history" title="最近修改与版本" aria-label="最近修改与版本" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-history"></use></svg></button>
+    <!-- Full-Bleed Rust WASM Infinite Canvas (0 DOM shape nodes, extends edge-to-edge beneath glass) -->
+    <main id="canvas-wrap">
+      <div id="preview-bar" hidden>
+        <span class="pv-dot"></span>
+        <span id="preview-page-title">预览</span>
+        <span class="pv-hint">点击控件体验交互</span>
+        <button id="btn-pv-reset" class="pv-btn-ghost">重置</button>
+        <button id="btn-pv-return" hidden>返回连线</button>
+        <button id="btn-pv-exit" class="primary">退出预览</button>
+      </div>
+      <div id="prototype-bar" hidden>
+        <button id="btn-proto-trace" class="pt-toggle" title="以当前页为中心，仅展示直接关联的页面画板与连线">聚焦连线</button>
+        <button id="btn-proto-map" class="pt-toggle" title="展开项目全部画板的流向总览">全部页面</button>
+        <span class="pt-sep"></span>
+        <button id="btn-trace-home" class="pt-btn-ghost" title="回到首页的关联连线视图">首页</button>
+        <button id="btn-trace-back" class="pt-btn-ghost" title="回到上一个聚焦页面">‹ 上一页</button>
+        <button id="btn-trace-group" class="pt-toggle" title="合并指向同一页面的同触发多入口">合并多入口</button>
+        <button id="btn-trace-backs" class="pt-toggle" title="显示仅通过返回按钮指回当前页的页面" hidden>含返回来源</button>
+        <select id="trace-target" aria-label="查找静态最短路径" title="按跳转步数查找静态路径，实际结果取决于运行时条件"></select>
+        <span class="pt-legend">仅显示无冲突连线 · 双击画板展开</span>
+        <button id="btn-proto-autoflow" class="pt-toggle active" title="开启后按页面跳转流向自动分泳道排列">自动流向排版</button>
+        <button id="btn-proto-relayout" class="pt-btn-ghost" title="重新执行流向排版并适应全局">重新排列</button>
+      </div>
+      <div id="flow-stage" hidden></div>
+      <canvas id="gpu-canvas" tabindex="0" aria-label="Rust WASM 无限画布"></canvas>
+    </main>
+
+    <!-- Unified application toolbar -->
+    <header id="topbar">
+      <div class="tb-island tb-left">
+        <button id="project-home" title="项目总览"><svg width="30" height="30" viewBox="0 0 30 30"><rect width="30" height="30" rx="9" fill="currentColor"/><path d="m7 19 4-10m0 13 7-14m0 13 5-10" fill="none" stroke="var(--glass-strong)" stroke-width="2.6" stroke-linecap="round"/></svg><b>Studio</b></button><span class="tb-sep"></span>
+        <span id="project-title">连接中…</span>
+        <span id="rev-chip" class="rev-chip mono" title="文档版本 · 纯 Rust WASM 引擎">r0</span>
+        <span class="tb-sep"></span>
+        <button id="btn-toggle-panels" class="icon-only" title="隐藏/展开侧栏 (Tab)"><svg class="ui-icon"><use href="#i-sidebar"/></svg></button>
+        <button id="btn-inspector" class="icon-only" title="显示或收起属性面板"><svg class="ui-icon" style="transform:scaleX(-1)"><use href="#i-sidebar"/></svg></button>
+        <button id="btn-theme" class="icon-only" title="切换深浅外观"><svg class="ui-icon" id="theme-icon"><use href="#i-sun"/></svg></button>
+      </div>
+
+      <div class="tb-island tb-center" role="tablist" aria-label="工作模式">
+        <button id="mode-design" class="active" data-mode="design">设计</button>
+        <button id="mode-prototype" data-mode="prototype">原型连线</button>
+        <button id="btn-outcomes" title="对照不同条件下的操作结果"><svg class="ui-icon"><use href="#i-branch"/></svg>结果对照</button>
+        <button id="mode-preview" data-mode="preview"><svg class="ui-icon"><use href="#i-play"/></svg>预览</button>
+      </div>
+
+      <div class="tb-island tb-right">
+        <button id="btn-session-pill" class="session-pill" title="查看或切换绑定的同会话 AI">
+          <span class="dot"></span>
+          <span id="session-pill-text">Codex</span>
+        </button>
+        <span class="tb-sep"></span>
+        <button id="btn-cmdk" class="icon-only" title="搜索与命令 (⌘K)"><svg class="ui-icon"><use href="#i-search"/></svg></button>
+        <div class="undo-group">
+          <button id="btn-undo" class="icon-only" title="撤销 (⌘Z)"><svg class="ui-icon"><use href="#i-undo"/></svg></button>
+          <button id="btn-redo" class="icon-only" title="重做 (⌘⇧Z)"><svg class="ui-icon"><use href="#i-redo"/></svg></button>
         </div>
-      </div>
-      <div class="topbar-group" id="mode-switcher" aria-label="工作模式">
-        <button id="mode-design-btn" class="active" data-mode="design" aria-pressed="true">设计</button>
-        <button id="mode-interact-btn" data-mode="interact" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-play"></use></svg>预览</button>
-        <button id="mode-explore-btn" data-mode="explore" aria-pressed="false">方案</button>
-      </div>
-      <div class="topbar-group delivery-group">
-        <div class="status-pill" id="status-pill" role="status"><span class="status-dot" id="conn-dot"></span><span id="save-status">正在连接</span><span id="rev-readout" class="visually-hidden">rev 0 / dur 0 / ren 0</span></div>
-        <button id="btn-review-compare" title="记录当前画面，并与上次记录对照" aria-label="画面对照"><svg class="ui-icon" aria-hidden="true"><use href="#ui-eye"></use></svg>对照</button>
-        <button id="btn-export-code" title="导出独立可运行 HTML/CSS/JS 代码包" aria-label="导出代码">导出代码</button>
-        <button id="btn-export-rp" class="primary"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-export"></use></svg>导出 .rp</button>
+        <button id="btn-export-code" class="icon-only" title="导出 HTML/CSS/JS"><svg class="ui-icon"><use href="#i-code"/></svg></button>
+        <button id="btn-export-rp" class="primary pill-cta"><svg class="ui-icon"><use href="#i-export"/></svg><span>导出 .rp</span></button>
       </div>
     </header>
-    <aside id="left-sidebar" data-workspace-chrome aria-label="项目资源">
-      <div class="side-heading"><strong>项目资源</strong><span id="page-count" class="muted"></span></div>
-      <div class="sidebar-tabs" aria-label="资源类型">
-        <button class="sidebar-tab active" data-tab="pages" aria-pressed="true">图层</button>
-        <button class="sidebar-tab" data-tab="components" aria-pressed="false">组件</button>
-        <button class="sidebar-tab" data-tab="tokens" aria-pressed="false">样式</button>
+
+    <!-- Project navigator -->
+    <aside id="left-panel" class="glass-panel">
+      <button id="btn-atlas"><svg class="ui-icon"><use href="#i-grid"/></svg>项目总览<span id="page-total"></span></button>
+      <div class="panel-tabs">
+        <button class="panel-tab" data-ltab="routes">页面</button>
+        <button class="panel-tab active" data-ltab="layers">图层</button>
+        <button class="panel-tab" data-ltab="annotations">AI 批注 <span id="note-count" class="note-badge" hidden>0</span></button>
+        <button class="panel-tab" data-ltab="tokens">样式</button>
       </div>
-      <div class="tree-search" id="tree-search"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-layers"></use></svg><input id="layer-search" type="search" placeholder="查找图层" aria-label="按名称、内容或标识查找图层" /></div>
-      <div class="sidebar-section" id="sidebar-content"></div>
+      <div class="search-row" id="layer-search-row">
+        <div class="search-wrap">
+          <svg class="ui-icon"><use href="#i-search"/></svg>
+          <input id="layer-search" type="search" placeholder="搜索页面或图层" />
+        </div>
+      </div>
+      <div id="left-content"></div>
     </aside>
-    <main id="canvas-viewport" tabindex="0" aria-label="设计画布">
-      <div id="canvas-stage"></div>
-      <div id="overlay-layer"></div>
-      <div id="marquee-box"></div>
-      <textarea id="inline-text-editor" spellcheck="false" aria-label="编辑图层文字"></textarea>
-      <div class="canvas-tools" id="tool-bar" data-workspace-chrome aria-label="画布工具">
-        <button id="tool-select" title="选择工具 (V)" aria-label="选择工具 (V)" class="tool active" data-tool="select" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-cursor"></use></svg></button>
-        <button id="tool-hand" title="移动画布 (H)" aria-label="移动画布 (H)" class="tool" data-tool="pan" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-hand"></use></svg></button>
-        <span class="tool-divider" aria-hidden="true"></span>
-        <button id="btn-add-box" title="新建容器" aria-label="新建容器" class="tool"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-frame"></use></svg></button>
-        <button id="btn-add-text" title="新建文本" aria-label="新建文本" class="tool"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-text"></use></svg></button>
-        <button id="btn-add-btn" title="新建按钮" aria-label="新建按钮" class="tool"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-button"></use></svg></button>
-        <button id="btn-make-comp" title="创建组件" aria-label="创建组件" class="tool"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-component"></use></svg></button>
+
+    <!-- Context inspector -->
+    <aside id="right-panel" class="glass-panel">
+      <div class="insp-head">
+        <strong id="insp-title">画板设置</strong>
+        <span id="insp-meta" class="insp-badge"></span>
       </div>
-      <div class="zoom-control" data-workspace-chrome aria-label="画布缩放">
-        <button id="btn-zoom-out" title="缩小" aria-label="缩小" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-minus"></use></svg></button>
-        <button id="zoom-label" title="实际大小 (100%)" aria-label="实际大小 (100%)">100%</button>
-        <button id="btn-zoom-in" title="放大" aria-label="放大" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-plus"></use></svg></button>
-        <span class="tool-divider" aria-hidden="true"></span>
-        <button id="btn-zoom-fit" title="适应当前画板" aria-label="适应当前画板" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-fit"></use></svg></button>
-        <button id="btn-zoom-all" title="适应全部画板" aria-label="适应全部画板"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-layers"></use></svg></button>
+      <div class="insp-align" id="insp-align">
+        <button id="al-left" title="左对齐"><svg class="ui-icon"><use href="#i-left"/></svg></button>
+        <button id="al-center" title="水平居中"><svg class="ui-icon"><use href="#i-center"/></svg></button>
+        <button id="al-right" title="右对齐"><svg class="ui-icon"><use href="#i-right"/></svg></button>
+        <button id="al-top" title="顶对齐"><svg class="ui-icon"><use href="#i-top"/></svg></button>
+        <button id="al-dist-h" title="水平等距"><svg class="ui-icon"><use href="#i-dist"/></svg></button>
       </div>
-      <span class="canvas-note" data-workspace-chrome><kbd>空格</kbd> 平移 <span>Shift 拖动框选 · Option 悬停测距</span></span>
-    </main>
-    <aside id="inspector-shell" data-workspace-chrome aria-label="属性面板">
-      <div class="inspector-head"><strong>属性</strong><span id="inspector-selection">画板设置</span></div>
-      <div class="alignment-tools" aria-label="对齐与分布">
-        <button id="btn-align-left" title="左对齐" aria-label="左对齐" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-left"></use></svg></button>
-        <button id="btn-align-center" title="水平居中" aria-label="水平居中" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-center"></use></svg></button>
-        <button id="btn-align-top" title="顶对齐" aria-label="顶对齐" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-top"></use></svg></button>
-        <button id="btn-distribute-h" title="水平等距分布" aria-label="水平等距分布" ><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#ui-distribute"></use></svg></button>
-      </div>
-      <div id="inspector-panel"></div>
-      <div class="inspector-foot"><span>可编辑图层</span><button id="btn-all-properties" aria-pressed="false">所有属性</button></div>
+      <button id="inspect-outcomes"><svg class="ui-icon"><use href="#i-branch"/></svg><span></span><b>↗</b></button>
+      <div id="click-destinations" hidden></div>
+      <div id="inspector-body"></div>
     </aside>
-    <div id="studio-toast" class="studio-toast" role="status" data-workspace-chrome style="display:none;"></div>
+
+    <!-- Floating Bottom Bar (3-slot flex layout prevents dock/HUD overlap at 1280px) -->
+    <div id="bottom-bar">
+      <div class="bottom-spacer" aria-hidden="true"></div>
+      <nav id="dock" class="glass-float" aria-label="画布工具">
+        <button data-tool="select" class="active" title="选择 (V)"><svg class="ui-icon"><use href="#i-cursor"/></svg></button>
+        <button data-tool="pan" title="抓手 (H / 空格)"><svg class="ui-icon"><use href="#i-hand"/></svg></button>
+        <span class="dock-div"></span>
+        <button id="tool-add-box" title="新建容器 (R)"><svg class="ui-icon"><use href="#i-frame"/></svg></button>
+        <button id="tool-add-text" title="新建文本 (T)"><svg class="ui-icon"><use href="#i-text"/></svg></button>
+        <button id="tool-add-btn" title="新建按钮"><svg class="ui-icon"><use href="#i-btn"/></svg></button>
+        <span class="dock-div"></span>
+        <button data-tool="comment" title="批注 (C · 点选 / 框选 / Shift 箭头)"><svg class="ui-icon"><use href="#i-comment"/></svg></button>
+      </nav>
+      <div class="bottom-right-slot">
+        <div id="hud-right" class="glass-float">
+          <span id="perf-chip" class="mono" title="Rust WASM 构帧耗时">0.0ms</span>
+          <button id="btn-minimap" class="icon-only" title="切换小地图"><svg class="ui-icon"><use href="#i-map"/></svg></button>
+          <span class="hud-sep"></span>
+          <button id="btn-zoom-out" class="icon-only" title="缩小">−</button>
+          <button id="btn-zoom-label" class="mono" title="重置 100%">100%</button>
+          <button id="btn-zoom-in" class="icon-only" title="放大">+</button>
+          <span class="hud-sep"></span>
+          <button id="btn-zoom-fit" class="icon-only" title="适应当前画板"><svg class="ui-icon"><use href="#i-fit"/></svg></button>
+          <button id="btn-zoom-all" class="icon-only" title="适应全部 (⇧1)"><svg class="ui-icon"><use href="#i-grid"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Minimap -->
+    <div id="minimap-wrap" class="glass-float" title="小地图（点击跳转）" hidden><canvas id="minimap-canvas"></canvas></div>
+
+    <button id="far-nav" hidden></button>
+    <aside id="overview-lens" hidden aria-hidden="true"><strong></strong><canvas></canvas><small></small></aside>
+    <dialog id="project-atlas" aria-label="项目总览"></dialog>
+    <dialog id="outcomes" aria-label="交互结果对照"></dialog>
+    <!-- Inline Text Editor -->
+    <textarea id="inline-text-editor" spellcheck="false"></textarea>
+
+    <!-- True Interactive Preview Controls (Dropdowns & Inline Inputs) -->
+    <div id="preview-control-layer" hidden></div>
+
+    <!-- Floating In-Canvas Annotation Bubble -->
+    <div id="floating-bubble" hidden></div>
+
+    <!-- Popover Container (Session Binding / Repeater Sheet) -->
+    <div id="studio-popover" class="popover" hidden></div>
+
+    <!-- Spotlight Command Palette (Cmd+K) -->
+    <div id="cmdk-backdrop" hidden>
+      <div id="cmdk-box">
+        <div class="cmdk-input-row">
+          <svg class="ui-icon"><use href="#i-search"/></svg>
+          <input id="cmdk-input" type="text" placeholder="搜索页面、图层、文字或命令…" autocomplete="off" />
+          <kbd class="cmdk-esc">ESC</kbd>
+        </div>
+        <div id="cmdk-list"></div>
+      </div>
+    </div>
+
+    <!-- Native-feel Context Menu -->
+    <div id="canvas-ctx-menu" class="ctx-menu" hidden></div>
+
+    <div id="studio-toast" hidden role="status"></div>
   </div>
-  <section id="narrow-notice" data-workspace-chrome aria-label="桌面工作空间提示"><h1>在大屏幕上展开创作</h1><p>这是一款桌面画布工具。建议在电脑上打开，完整体验图层与属性编辑。</p><button id="narrow-continue" class="primary">缩小查看画布</button></section>
-  <script type="module" src="/src/main.mjs"></script>
+
+  <script type="module" src="/src/main-v2.mjs"></script>
 </body>
 </html>

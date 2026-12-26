@@ -1,0 +1,12 @@
+[package]
+name = "zee-canvas-core"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rstar.workspace = true
+taffy.workspace = true

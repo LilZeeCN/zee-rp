@@ -1,0 +1,14 @@
+[package]
+name = "zee-canvas-wasm"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zee-canvas-core = { path = "../zee-canvas-core" }
+serde.workspace = true
+serde_json.workspace = true

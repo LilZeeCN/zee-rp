@@ -1,5 +1,5 @@
 import { escapeHtml, showToast } from './ui.mjs';
-import { getActivePageScene, padList, updateWorkspaceChrome, workspaceBounds } from './view.mjs';
+import { getActivePageScene, padList, updateWorkspaceChrome, workspaceBounds, zoomAt } from './view.mjs';
 import { state } from './state.mjs';
 
 export function setupToolbarAndTabs({
@@ -182,8 +182,7 @@ export function setupToolbarAndTabs({
   const zoomSteps=[0.1,0.125,0.25,0.33,0.5,0.67,0.75,1,1.25,1.5,2,3,4];
   const setZoom = zoom => {
     const view=workspaceBounds(), cx=view.left+view.width/2, cy=view.top+view.height/2;
-    const x=(cx-state.panX)/state.zoom,y=(cy-state.panY)/state.zoom;
-    state.zoom=zoom;state.panX=cx-x*zoom;state.panY=cy-y*zoom;
+    zoomAt(cx,cy,zoom);
     updateCanvasTransform();
   };
   document.getElementById('btn-zoom-in')?.addEventListener('click', () => setZoom(zoomSteps.find(v=>v>state.zoom+0.001) ?? 4));

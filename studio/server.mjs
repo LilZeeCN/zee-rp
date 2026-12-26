@@ -1,8 +1,13 @@
+import { StudioAnnotations } from './annotations.mjs';
+import { closeSharedRustRenderer, isRustRendererAvailable, renderPageOrCropWithRust } from './rust-renderer.mjs';
 import { StudioSelections } from './selection.mjs';
 import { studioSourceFingerprint } from './source-fingerprint.mjs';
 import { createServer } from 'node:http';
-import { rmSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { rmSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
+import { spawnPythonSync } from '../scripts/python.mjs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalJson, computeContentHash, importCompatibility, sha256 } from './document.mjs';
@@ -18,6 +23,7 @@ import {
   captureScreenshot,
   _captureScreenshot,
 } from './server-capture.mjs';
+import { checkEntries, evaluateOutcomes } from './interaction-outcomes.mjs';
 import { StudioRuntimeSession } from './runtime.mjs';
 import { exportStudioDocumentToRp, exportStudioDocumentToRp1 } from './export-rp.mjs';
 import { getComponentContracts } from './component-contracts.mjs';
@@ -61,6 +67,7 @@ const MIME_TYPES = {
   '.otf': 'font/otf',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm',
 };
 
 const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024;
@@ -169,11 +176,23 @@ function unregisterInstanceRecord(instanceId) {
   }
 }
 
+function sanitizeDownloadName(raw, fallback = 'prototype') {
+  const cleaned = String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, '_')
+    .trim();
+  return cleaned || fallback;
+}
+
+function contentDispositionAttachment(utf8Name, asciiFallback) {
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(utf8Name)}`;
+}
+
 // 精确路径 HTTP 路由表:method+path → StudioServer 方法名。
 // 新增路由:实现为类方法并在此登记;前缀/正则路由(static、/assets、/fonts、/api/events、
 // /api/design/reviews/<uuid>/image、/api/runtime/*)保留在 handleRequest 内联处理。
 const ROUTE_HANDLERS = {
   'GET /api/context': 'routeGetContext',
+  'POST /api/annotations': 'routePostAnnotations',
   'POST /api/selection': 'routePostSelection',
   'POST /api/query': 'routePostQuery',
   'POST /api/commands': 'routePostCommands',
@@ -195,8 +214,10 @@ const ROUTE_HANDLERS = {
   'POST /api/design/review': 'routePostDesignReview',
   'POST /api/operations': 'routePostOperations',
   'POST /api/export-rp': 'routePostExportRp',
+  'GET /api/export-rp/download': 'routeGetExportRpDownload',
   'POST /api/export-rp1': 'routePostExportRp1',
   'POST /api/export-code': 'routePostExportCode',
+  'GET /api/export-code/download': 'routeGetExportCodeDownload',
   'POST /api/sync-native': 'routePostSyncNative',
   'POST /api/project/bundle': 'routePostProjectBundle',
   'POST /api/project/merge': 'routePostProjectMerge',
@@ -255,6 +276,9 @@ export class StudioServer {
     this.store = store;
     this.authoringQueryCache = {};
     this.selections = new StudioSelections();
+    this.annotations?.close();
+    this.downloadReceipts?.clear();
+    this.annotations = new StudioAnnotations(this);
     this.recoveryReport = recoveryReport;
     this.scene = resolveDocumentScene(this.store.doc, { projectDir: this.projectDir });
     this.store.lastScene = this.scene;
@@ -399,8 +423,8 @@ export class StudioServer {
       const parsedUrl = new URL(req.url || '/', `http://${this.host}:${this.port}`);
       const pathname = parsedUrl.pathname;
 
-      // Static Web UI files(/src/** 为画布前端拆分模块;经安全子路径解析防穿越与目录读取)
-      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/styles.css' || pathname === '/visual-style.mjs' || pathname === '/clipboard.mjs' || pathname === '/vector-paths.mjs' || pathname.startsWith('/src/'))) {
+      // Static Web UI files(/src/**, /wasm/** 为画布前端与 Rust WASM 引擎;经安全子路径解析防穿越与目录读取)
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/legacy.html' || pathname === '/styles.css' || pathname === '/styles-v2.css' || pathname === '/visual-style.mjs' || pathname === '/clipboard.mjs' || pathname === '/vector-paths.mjs' || pathname.startsWith('/src/') || pathname.startsWith('/wasm/'))) {
         let fullPath;
         if (pathname.startsWith('/src/')) {
           const resolved = resolveSafeSubpath(join(WEB_DIR, 'src'), pathname.slice('/src/'.length));
@@ -410,9 +434,21 @@ export class StudioServer {
             return;
           }
           fullPath = resolved.fullPath;
+        } else if (pathname.startsWith('/wasm/')) {
+          const resolved = resolveSafeSubpath(join(WEB_DIR, 'wasm'), pathname.slice('/wasm/'.length));
+          if (resolved.status !== 'ok') {
+            res.writeHead(404);
+            res.end('Not found');
+            return;
+          }
+          fullPath = resolved.fullPath;
         } else {
-          const relFile = pathname === '/' ? 'index.html' : pathname.slice(1);
-          fullPath = join(['/visual-style.mjs', '/clipboard.mjs', '/vector-paths.mjs'].includes(pathname) ? HERE : WEB_DIR, relFile);
+          const useLegacy =
+            pathname === '/legacy.html' ||
+            (pathname === '/' && (parsedUrl.searchParams.get('renderer') === 'dom' || parsedUrl.searchParams.get('clientId') === 'managed_renderer'));
+          const relFile = useLegacy ? 'legacy.html' : (pathname === '/' ? 'index.html' : pathname.slice(1));
+          const targetPath = join(['/visual-style.mjs', '/clipboard.mjs', '/vector-paths.mjs'].includes(pathname) ? HERE : WEB_DIR, relFile);
+          fullPath = useLegacy && !existsSync(targetPath) ? join(WEB_DIR, 'index.html') : targetPath;
         }
         const content = readFileSync(fullPath);
         res.writeHead(200, {
@@ -521,6 +557,25 @@ export class StudioServer {
         const instanceOnly = parsedUrl.searchParams.get('view') === 'instance';
         sendJson(res, 200, instanceOnly ? this.instanceInfo() : this.buildContextPayload());
         return;
+  }
+
+  async routePostAnnotations(req,res) {
+    // The browser may start local Codex only from this Studio origin. MCP gets
+    // review-only actions and cannot start a model turn or approve changes.
+    const host=req.headers.host, origin=req.headers.origin;
+    const browser=req.headers['x-studio-review']==='browser';
+    const allowedHost=['127.0.0.1','localhost','[::1]'].some(h=>host===h+':'+this.port);
+    if (!allowedHost || !['localhost','127.0.0.1','::1'].includes(this.host)
+      || (origin && origin!=='http://'+host) || (browser && !origin)
+      || (!browser && (origin || req.headers['x-studio-review']!=='mcp'))) {
+      return sendJson(res,403,{ok:false,code:'E_ANNOTATION_ORIGIN',message:'批注仅限当前本机 Studio 使用'});
+    }
+    const review=this.annotations;
+    const body=await readJsonBody(req,1024*1024);
+    if(browser && body.sessionId!==this.sessionId) throw Object.assign(new Error('工程已切换，请刷新'),{code:'E_PROJECT_SWITCHED'});
+    const result=await review.handle(body,{browser});
+    review.live();
+    sendJson(res,200,result);
   }
 
   async routePostSelection(req, res, { parsedUrl, pathname }) {
@@ -816,6 +871,33 @@ export class StudioServer {
 
   async routePostScreenshot(req, res, { parsedUrl, pathname }) {
         const body = await readJsonBody(req);
+        if (body.engine === 'rust' && isRustRendererAvailable() && !body.nodeId && !body.panelStates) {
+          const pageId = body.pageId || this.scene.pages[0]?.id;
+          const page = this.scene.pages.find(p => p.id === pageId);
+          if (!page) return sendJson(res, 404, { ok: false, code: 'E_PAGE_NOT_FOUND', message: `页面不存在：${pageId}` });
+          const r = await renderPageOrCropWithRust({
+            page,
+            projectDir: this.projectDir,
+            dpr: body.dpr ?? 2,
+            region: body.region || null,
+            outPath: body.outPath || null,
+            includeBase64: Boolean(body.includeImage),
+          });
+          sendJson(res, 200, {
+            ok: true,
+            renderer: 'rust-headless',
+            pageId,
+            renderedRevision: this.store.appliedRevision,
+            contentHash: this.store.doc.contentHash,
+            width: r.width,
+            height: r.height,
+            renderMs: r.renderMs,
+            outPath: r.outPath,
+            audit: r.audit,
+            ...(body.includeImage ? { base64: r.base64 } : {}),
+          });
+          return;
+        }
         const shot = await this.captureScreenshot({
           revision: body.revision ?? this.store.appliedRevision,
           pageId: body.pageId || null,
@@ -1217,17 +1299,55 @@ export class StudioServer {
         return sendJson(res,200,await this.operations[action](body));
   }
 
+  // Store immutable, bounded download receipts rather than a shared mutable
+  // last-export pathname. GET never generates or overwrites project output.
+  rememberDownload(kind, filename, buf) {
+    const token = randomUUID();
+    this.downloadReceipts ??= new Map();
+    // Retain a bounded recent history. An evicted receipt expires explicitly.
+    const receiptBytes = () => [...this.downloadReceipts.values()].reduce((n,v)=>n+v.buf.length,0);
+    while (this.downloadReceipts.size && (this.downloadReceipts.size >= 4 || receiptBytes()+buf.length > 128*1024*1024)) {
+      this.downloadReceipts.delete(this.downloadReceipts.keys().next().value);
+    }
+    this.downloadReceipts.set(token, {kind, filename, buf:Buffer.from(buf)});
+    return '/api/export-'+kind+'/download?token='+token;
+  }
+
+  sendDownload(res, parsedUrl, kind, fallback, mime) {
+    const token = parsedUrl.searchParams.get('token');
+    const item = this.downloadReceipts?.get(token);
+    if (!item || item.kind !== kind) {
+      sendJson(res,404,{ok:false,code:'E_DOWNLOAD_RECEIPT',message:'下载凭证不存在或已过期，请重新导出'});
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type':mime,
+      'Content-Disposition':contentDispositionAttachment(item.filename,fallback),
+      'Content-Length':item.buf.length,
+      'Cache-Control':'no-store',
+    });
+    res.end(item.buf);
+  }
+
   async routePostExportRp(req, res, { parsedUrl, pathname }) {
         const body = await readJsonBody(req);
         if(body.async===true)return sendJson(res,200,await this.operations.start('export-rp',body,this.store.doc));
         if(body.baseRevision!==undefined&&body.baseRevision!==this.store.appliedRevision)throw Object.assign(new Error('导出版本已变化，请重新确认'),{code:'E_OPERATION_STALE'});
+        const dlName = `${sanitizeDownloadName(this.store.doc?.name || this.store.doc?.documentId, 'prototype')}.rp`;
         const expRes = await this.exportRp({
           outRpPath: body.outRpPath,
           outReportPath: body.outReportPath,
           overwrite: body.overwrite,
         });
+        if (expRes?.ok && expRes?.outRpPath) {
+          const downloadUrl=this.rememberDownload('rp',dlName,readFileSync(expRes.outRpPath));
+          return sendJson(res,200,{...expRes,downloadUrl,filename:dlName});
+        }
         sendJson(res, 200, expRes);
-        return;
+  }
+
+  async routeGetExportRpDownload(req, res, { parsedUrl }) {
+    this.sendDownload(res,parsedUrl,'rp','prototype.rp','application/octet-stream');
   }
 
   async routePostExportRp1(req, res, { parsedUrl, pathname }) {
@@ -1245,13 +1365,34 @@ export class StudioServer {
         if (body.async === true) {
           return sendJson(res, 200, await this.operations.start('export-code', body, this.store.doc));
         }
+        const dlName = `${sanitizeDownloadName(this.store.doc?.name || this.store.doc?.documentId, 'prototype')}-code.zip`;
         const codeRes = await this.exportCode({
           outDir: body.outDir,
           baseRevision: body.baseRevision,
           resetRegistration: body.resetRegistration,
         });
+        if (codeRes?.ok && codeRes?.outDir) {
+          const buf=this.zipExportedCode(codeRes.outDir);
+          const downloadUrl=this.rememberDownload('code',dlName,buf);
+          return sendJson(res,200,{...codeRes,downloadUrl,filename:dlName});
+        }
         sendJson(res, 200, codeRes);
-        return;
+  }
+
+  zipExportedCode(outDir) {
+    const stageDir = mkdtempSync(join(tmpdir(), 'zee-studio-zip-'));
+    const zipPath = join(stageDir,'code.zip');
+    try {
+      const pyRes=spawnPythonSync(['-B','-c',
+        'import os, sys, zipfile\nsrc, dst = sys.argv[1], sys.argv[2]\nwith zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zf:\n  for root, _, files in os.walk(src):\n    for f in files:\n      p = os.path.join(root, f)\n      zf.write(p, os.path.relpath(p, src))\n',
+        outDir,zipPath],{encoding:'utf8'});
+      if(pyRes.status!==0||!existsSync(zipPath))throw Object.assign(new Error(`打包代码 zip 失败：${pyRes.stderr||pyRes.stdout||pyRes.error?.message}`),{code:'E_EXPORT_ZIP_FAILED'});
+      return readFileSync(zipPath);
+    } finally {rmSync(stageDir,{recursive:true,force:true});}
+  }
+
+  async routeGetExportCodeDownload(req, res, { parsedUrl }) {
+    this.sendDownload(res,parsedUrl,'code','prototype-code.zip','application/zip');
   }
 
   async routePostSyncNative(req, res, { parsedUrl, pathname }) {
@@ -1364,6 +1505,26 @@ export class StudioServer {
   async routePostRuntime(req, res, { parsedUrl, pathname }) {
         const body = await readJsonBody(req);
         const sub = pathname.slice('/api/runtime/'.length);
+        if (sub === 'outcomes') {
+          const page = this.scene.pages.find(p => p.id === body.pageId);
+          if (!page || body.baseRevision !== this.store.appliedRevision) {
+            return sendJson(res, 409, {ok:false, message:'文档版本已更新，请重新展开结果'});
+          }
+          if (body.checkPage === true) {
+            const report=checkEntries({doc:this.store.doc,page,projectDir:this.projectDir,offset:body.offset});
+            return sendJson(res,200,{ok:true,revision:this.store.appliedRevision,...report});
+          }
+          let proposalDoc;
+          if (body.proposalId) {
+            const note = this.annotations.find(body.noteId);
+            if (!note || note.proposal?.id !== body.proposalId || note.pageId !== page.id) {
+              return sendJson(res, 409, {ok:false, message:'请重新打开对应页面的候选稿'});
+            }
+            proposalDoc = this.annotations.preview(note).candidateDoc;
+          }
+          const result = evaluateOutcomes({doc:this.store.doc, page, projectDir:this.projectDir, body, proposalDoc});
+          return sendJson(res, 200, {ok:true, revision:this.store.appliedRevision, ...result});
+        }
         // 退出预览：清除预览运行态会话，恢复设计态撤销/重做（T-D-1 配套出口）。
         if (sub === 'exit') {
           this.runtimeSession = null;
@@ -1761,6 +1922,9 @@ export class StudioServer {
   }
 
   async close() {
+    this.annotations?.close();
+    this.downloadReceipts?.clear();
+    try { closeSharedRustRenderer(); } catch {}
     try { this.persistence?.flushPendingSnapshot?.(); } catch {}
     unregisterInstanceRecord(this.instanceId);
     const instanceFile = join(this.projectDir, '.studio-instance.json');

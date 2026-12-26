@@ -10,6 +10,11 @@
 *.gif binary
 *.ico binary
 *.zip binary
+*.wasm binary
+
+# 保留上游 Rust 版权与许可原文，不以项目代码空白规则改写它们。
+/studio-rs/rust-toolchain-COPYRIGHT-library.html -whitespace
+/studio-rs/rust-toolchain-licenses/** -whitespace
 
 # 派生清单是源码树的纯函数，不做文本合并：合并驱动让它可合并，post-merge 钩子按合并结果再生并补进合并提交
 # （npm run derived:install 或 prepare 写入本地配置；没有配置时退回普通文本合并，npm test 的 derived 检查兜底）。

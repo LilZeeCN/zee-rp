@@ -1,6 +1,8 @@
 """Exercise the public Draft 2020-12 source schema against the real compiler."""
 import copy
 import json
+import os
+import subprocess
 from pathlib import Path
 import re
 import sys
@@ -21,6 +23,16 @@ from rplang.composition import _lines
 class SourceContractTests(unittest.TestCase):
     def test_generated_schema_is_current(self):
         self.assertEqual(language_schema(), json.loads((ROOT / "references/rp-language.schema.json").read_text()))
+
+    def test_schema_serialization_does_not_depend_on_hashseed(self):
+        command = [sys.executable, "-B", "-c",
+                   "import sys; sys.path.insert(0, 'scripts'); from rp_schema import dump_language_schema; sys.stdout.write(dump_language_schema())"]
+        results = [subprocess.check_output(command, cwd=ROOT,
+                   env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONIOENCODING": "utf-8"},
+                   text=True) for seed in ("0", "1", "99")]
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], results[2])
+        self.assertEqual(json.loads(results[0]), language_schema())
 
     def test_generated_authoring_token_catalog_is_current(self):
         self.assertEqual(authoring_token_catalog(), json.loads((ROOT / "references/rp-authoring-tokens.json").read_text()))

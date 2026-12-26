@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED_FONTS = new Set(['test/fixtures/fonts/studio-test-sans.ttf']);
-const BINARY_RE = /\.(?:rp|rplib|dll|exe|dylib|so|node)$/i;
+const BINARY_RE = /\.(?:rp|rplib|dll|exe|dylib|so|node|wasm)$/i;
+// One intentional browser implementation, verified by the locked Rust build and release gates.
+const ALLOWED_WASM = 'studio/web/wasm/zee_canvas_wasm.wasm';
 const FONT_RE = /\.(?:ttf|otf|woff2?)$/i;
 const SECRET_OR_CACHE_RE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|__pycache__\/|node_modules\/|\.DS_Store)$|\.(?:pem|key|p12|sqlite|db)$/i;
 const TEMP_BUILD_RE = /(?:^|\/)\.tmp-[^/]+(?:\/|$)|(?:^|\/)(?:compile-plan|audit-report|language-ir)\.json$|\.axvg\.json$/i;
@@ -37,7 +39,8 @@ const files = listRepoFiles();
 const violations = [];
 for (const rel of files) {
   if (rel.includes('.app/')) violations.push(`Forbidden app bundle artifact: ${rel}`);
-  else if (BINARY_RE.test(rel)) violations.push(`Forbidden native/Axure binary artifact: ${rel}`);
+  else if (rel.startsWith('studio-rs/target/')) violations.push(`Forbidden Cargo build artifact: ${rel}`);
+  else if (BINARY_RE.test(rel) && rel !== ALLOWED_WASM) violations.push(`Forbidden native/Axure binary artifact: ${rel}`);
   else if (FONT_RE.test(rel) && !ALLOWED_FONTS.has(rel)) violations.push(`Unapproved font file: ${rel}`);
   else if (SECRET_OR_CACHE_RE.test(rel)) violations.push(`Forbidden secret/cache file: ${rel}`);
   else if (TEMP_BUILD_RE.test(rel) && !ALLOWED_AXVG_PREFIXES.some(p => rel.startsWith(p))) {

@@ -259,9 +259,10 @@ def language_schema():
         "subpaths": array(ring, 1), "fillRule": {"enum": ["nonzero", "evenodd"]},
         "viewBox": obj({**xy, "w": extent, "h": extent}, ["x", "y", "w", "h"]),
     }, ["subpaths"])
+    # Contract field sets have no semantic order; sort before serializing across Python versions.
     nodes = []
     for kind, fields in NODE_PROPS.items():
-        props = {**common, **{k: property_shape(k) for k in fields}}
+        props = {**common, **{k: property_shape(k) for k in sorted(fields)}}
         if "fontSize" not in fields:
             props.pop("font")
         if kind in {"box", "card"}:
@@ -294,15 +295,15 @@ def language_schema():
     for shape in card_content_variants:
         shape["anyOf"] = [{"required": [key]} for key in CARD_CONTENT_KEYS]
     add_variants("card", card_content_variants)
-    droplist_props = {**common, **{key: property_shape(key) for key in NODE_PROPS["combobox"]}}
+    droplist_props = {**common, **{key: property_shape(key) for key in sorted(NODE_PROPS["combobox"])}}
     droplist_props["align"] = ref("alignText")
     add_variants("droplist", node_variants("droplist", droplist_props, ["options"]))
     for alias in ("row", "column", "grid", "stack"):
-        props = {**common, **{k: property_shape(k) for k in NODE_PROPS["box"]}}
+        props = {**common, **{k: property_shape(k) for k in sorted(NODE_PROPS["box"])}}
         props.pop("font")
         props["align"] = ref("alignBox")
         add_variants(alias, node_variants(alias, props))
-    panel_alias_props = {**common, **{k: property_shape(k) for k in NODE_PROPS["dynamic-panel"]}}
+    panel_alias_props = {**common, **{k: property_shape(k) for k in sorted(NODE_PROPS["dynamic-panel"])}}
     panel_alias_props.pop("font", None)
     add_variants("panel", node_variants("panel", panel_alias_props, ["states"]))
     repeat_props = {k: common[k] for k in sorted({"id", "size"} | GEOMETRY)}
@@ -334,14 +335,14 @@ def language_schema():
         "carousel": ["slides"],
     }
     for kind, fields in MACRO_PROPS.items():
-        props = {k: common[k] if k in common else property_shape(k) for k in fields if k != "type"}
+        props = {k: common[k] if k in common else property_shape(k) for k in sorted(fields) if k != "type"}
         for name in ("onSubmit", "onRowClick", "onComplete"):
             if name in props:
                 props[name] = event_value
         if "rowOn" in props:
             props["rowOn"] = ref("events")
         for list_name, item_fields in MACRO_ITEM_PROPS.get(kind, {}).items():
-            item_props = {k: property_shape(k) for k in item_fields}
+            item_props = {k: property_shape(k) for k in sorted(item_fields)}
             for name in ("id", "headerId"):
                 if name in item_props:
                     item_props[name] = ident
@@ -404,7 +405,7 @@ def language_schema():
     actions = []
     for kind, fields in ACTION_PROPS.items():
         props = {"type": {"const": kind}}
-        for name in fields:
+        for name in sorted(fields):
             props[name] = ref("reference") if name == "target" else ref("value") if name in {"text", "value", "where"} else array({"type": "object", "additionalProperties": ref("value")}, 1) if name == "rows" else {"type": "object", "minProperties": 1, "additionalProperties": ref("value")} if name == "set" else nonnegative_int if name == "ms" else either({"enum": ["next", "previous", "first", "last"]}, positive_int) if name == "page" and kind == "data-page" else text
         if kind in {"set-check", "set-selected"}:
             props["checked" if kind == "set-check" else "selected"] = either(ref("booleanValue"), {"const": "toggle"})
@@ -817,7 +818,7 @@ def language_schema():
         fields.update(alias for alias, canonical in NODE_SOURCE_ALIASES.items() if canonical in fields)
     conditions = {
         "box": {
-            **{field: f"仅在 box 声明 text、没有 children 且没有 {'/'.join(BOX_TEXT_CONTAINER_KEYS)} 时消费：正规化为 label，使用 label 的字段语义" for field in box_label_fields},
+            **{field: f"仅在 box 声明 text、没有 children 且没有 {'/'.join(BOX_TEXT_CONTAINER_KEYS)} 时消费：正规化为 label，使用 label 的字段语义" for field in sorted(box_label_fields)},
             **{field: "仅在 box 声明 text 且没有 children 时消费：正规化为 label 或实际文字子节点" for field in ("text",) + BOX_TEXT_STYLE_KEYS},
         },
         "card": {field: "仅在 card 同时声明 title/body/tag/actionText 等内容简写时消费；展开后修改实际子节点" for field in CARD_CONTENT_OPTIONS},

@@ -2147,7 +2147,8 @@ export function resolveDocumentScene(doc, { activePanelStates = {}, runtimeState
         screenRadius: preset?.screenRadius ?? 0,
         island: preset?.island ?? null,
         darkIsland: pg.root?.darkIsland !== false,
-        showHomeIndicator: pg.root?.showHomeIndicator !== false,
+        // A free artboard has no system chrome. Respect explicit opt-in on custom frames.
+        showHomeIndicator: pg.root?.showHomeIndicator ?? Boolean(preset),
       },
       nodes: flatNodes,
       fontReport: {

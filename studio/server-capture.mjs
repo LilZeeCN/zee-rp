@@ -251,6 +251,7 @@ export function captureScreenshot(server, options = {}) {
 
 export async function _captureScreenshot(server, {
     revision = server.store.appliedRevision,
+    region = null,
     pageId = null,
     nodeId = null,
     panelStates = null,
@@ -423,12 +424,42 @@ export async function _captureScreenshot(server, {
         );
       }
 
+      if (region) {
+        const r = renderCheck.rect;
+        renderCheck.rect = { x:r.x+board.shellPad+region.x, y:r.y+board.shellPad+region.y, w:region.w, h:region.h };
+      }
       // The workspace has floating panels above the canvas. Only the dedicated
       // capture page hides them; document geometry and the human UI stay intact.
       await page.evaluate("document.body.classList.add('studio-capture')");
       let buf;
       let captureStability = { attempts: 0, stable: false };
       try {
+        // Annotate the dedicated capture DOM only. Ordinary screenshots and exports stay clean.
+        if (region?.highlight) {
+          await page.evaluate(`(() => {
+            const {selection:s,arrow,label}=${JSON.stringify(region.highlight)};
+            const mark=document.createElement('div');
+            mark.id='studio-capture-marker';
+            Object.assign(mark.style,{position:'absolute',pointerEvents:'none',left:s.x+'px',top:s.y+'px',
+              width:s.w+'px',height:s.h+'px',outline:'1.5px solid #dd3057',zIndex:'2147483647'});
+            const tag=document.createElement('span');
+            tag.textContent=label;
+            Object.assign(tag.style,{position:'absolute',bottom:'100%',left:'0',whiteSpace:'nowrap',font:'11px/17px monospace',
+              padding:'0 4px',background:'#dd3057',color:'#fff'});
+            mark.appendChild(tag);
+            if(arrow.length) {
+              const [a,b]=arrow, leader=document.createElement('div');
+              Object.assign(leader.style,{position:'absolute',left:(a.x-s.x)+'px',top:(a.y-s.y)+'px',height:'2px',
+                width:Math.hypot(b.x-a.x,b.y-a.y)+'px',transformOrigin:'left center',background:'#dd3057',
+                transform:'rotate('+Math.atan2(b.y-a.y,b.x-a.x)+'rad)'});
+              const head=document.createElement('span');
+              Object.assign(head.style,{position:'absolute',right:'-1px',top:'-4px',borderLeft:'10px solid #dd3057',
+                borderTop:'5px solid transparent',borderBottom:'5px solid transparent'});
+              leader.appendChild(head);mark.appendChild(leader);
+            }
+            document.getElementById('screen-root').appendChild(mark);
+          })()`);
+        }
         const clip = {
           x: renderCheck.rect.x,
           y: renderCheck.rect.y,
@@ -461,7 +492,7 @@ export async function _captureScreenshot(server, {
           await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         }
       } finally {
-        await page.evaluate("document.body.classList.remove('studio-capture')");
+        await page.evaluate("document.getElementById('studio-capture-marker')?.remove(); document.body.classList.remove('studio-capture')");
       }
 
       const imageSha = sha256(buf);

@@ -1,3 +1,4 @@
+import { workspaceLayout, cameraChanged } from './workspace.mjs';
 import { textLayout, textSpanCss, visualCss } from '/visual-style.mjs';
 import { resolveBooleanGroupPath } from '/vector-paths.mjs';
 import { escapeHtml, renderIconSvg } from './ui.mjs';
@@ -16,6 +17,8 @@ export function createCanvasRenderer({ onRuntimeInput, onRuntimeRowSelect }) {
       if (overlay && overlay.firstChild) overlay.innerHTML = '';
     }
     updateZoomLabel();
+    cameraChanged();
+    state.refreshReview?.();
     scheduleBoardMounts();
   }
 
@@ -24,8 +27,16 @@ export function createCanvasRenderer({ onRuntimeInput, onRuntimeRowSelect }) {
     boardMountFrame = requestAnimationFrame(() => {
       boardMountFrame = null;
       if (state.mode !== 'design' || state.editingNodeId || (state.dragSession && state.dragSession.kind !== 'pan')) return;
-      const mounted = new Map([...document.querySelectorAll('.artboard-wrapper')].map(el => [el.dataset.artboardId, el.dataset.nodesMounted === 'true']));
-      if (state.scene.pages.some(pg => mounted.get(pg.id) !== shouldMountPage(pg))) renderCanvasStage();
+      const wrappers = new Map([...document.querySelectorAll('.artboard-wrapper')].map(el=>[el.dataset.artboardId,el]));
+      const bounds = workspaceBounds();
+      for (const pg of state.scene.pages) {
+        const el=wrappers.get(pg.id), mount=shouldMountPage(pg,bounds);
+        if(!el || (el.dataset.nodesMounted==='true')===mount) continue;
+        const screen=el.querySelector('.artboard-screen');
+        for(const child of [...screen.children]) if(!child.classList.contains('artboard-island')) child.remove();
+        screen.insertAdjacentHTML('beforeend',mount?renderPageNodes(pg):boardPlaceholder());
+        el.dataset.nodesMounted=String(mount);
+      }
     });
   }
 
@@ -45,10 +56,13 @@ export function createCanvasRenderer({ onRuntimeInput, onRuntimeRowSelect }) {
   };
 }
 
-export function shouldMountPage(pg) {
+function boardPlaceholder() {
+  return '<div style="padding:24px;color:#6E8279;font-size:13px;">点击画板查看内容</div>';
+}
+export function shouldMountPage(pg, bounds) {
   if (pg.id === state.activePageId) return true;
   if (state.zoom < 0.15) return false; // Distant board overviews need outlines, not thousands of unreadable DOM labels.
-  const view=workspaceBounds(), margin=160;
+  const view=bounds||workspaceBounds(), margin=160;
   const x=state.panX+(pg._stageX ?? 60)*state.zoom, y=state.panY+(pg._stageY ?? 40)*state.zoom;
   return x+pg.board.totalW*state.zoom>=view.left-margin && x<=view.left+view.width+margin
     && y+pg.board.totalH*state.zoom>=view.top-margin && y<=view.top+view.height+margin;
@@ -383,21 +397,22 @@ function paintCanvasStage(updateCanvasTransform, onRuntimeInput, onRuntimeRowSel
   let cursorX = 60;
   const cursorY = 40;
   const boardHtmlList = [];
+  const positions=workspaceLayout(pages), bounds=workspaceBounds();
 
   for (let i = 0; i < pages.length; i++) {
     const pg = pages[i];
     const b = pg.board;
-    const boardX = pages.length > 1 ? cursorX : (b.x ?? 60);
-    const boardY = b.y ?? cursorY;
+    const boardX = positions?.get(pg.id)?.x ?? (pages.length > 1 ? cursorX : (b.x ?? 60));
+    const boardY = positions?.get(pg.id)?.y ?? b.y ?? cursorY;
     pg._stageX = boardX;
     pg._stageY = boardY;
     cursorX = boardX + b.totalW + 80;
 
     // Keep the active page available to editing/capture; lazily mount visible neighbors.
-    const shouldMountNodes = shouldMountPage(pg);
+    const shouldMountNodes = shouldMountPage(pg,bounds);
     const nodesHtml = shouldMountNodes
       ? renderPageNodes(pg)
-      : `<div style="padding:24px;color:#6E8279;font-size:13px;">点击画板查看内容</div>`;
+      : boardPlaceholder();
 
     const islandHtml = b.island && b.darkIsland
       ? `<div class="artboard-island" style="left:${(b.screenW - b.island.w) / 2}px;top:${b.island.y}px;width:${b.island.w}px;height:${b.island.h}px;border-radius:${b.island.r ?? b.island.h / 2}px;"><span style="position:absolute;right:12px;top:11px;width:10px;height:10px;border-radius:50%;background:#1B2431;border:1px solid #2B3546;box-sizing:border-box;"></span></div>`

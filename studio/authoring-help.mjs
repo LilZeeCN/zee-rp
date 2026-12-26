@@ -9,6 +9,7 @@ import {nodePropertyCapability,nodeCapabilitySummary,NODE_CAPABILITY_SURFACES,ST
 export const AUTHORING_ENTRY = {
   discover: '新稿 studio_describe(topic:html-design)；已有工程 studio_describe(topic:rp1|command|node|design|craft)',
   create: '原创新视觉稿默认 design；既有工程定点编辑使用 studio_command：rp1/sourceMode 或 commands。',
+  annotations: '处理 Chrome 批注用 studio_operations({url,action:"annotations",note:{action:"list"}})。再按 id 用 note.action=read 获取图层与截图，claim 认领，propose 提交 {id,baseRevision,agent,commands,message} 供人审阅，或 reply 回复。不要直接改主稿。',
   inspect: 'studio_inspect：语义筛选、可编辑目标、父布局与源坐标；默认8项，可用cursor续取',
   verify: 'studio_design(action:review) → studio_scenario（默认语义层，返回coverage覆盖率与交互lint；hitTest:true 加真实指针遮挡校验，被遮挡返回E_SCENARIO_OCCLUDED） → studio_export(format:rp) → studio_merge(kind:sync_native) → studio_export(format:code) → studio_export(format:bundle) / studio_merge(kind:merge)；视觉、行为、原生往返、可运行代码出口、工程包与并发合并分别验证',
 };

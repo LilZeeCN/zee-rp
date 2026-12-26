@@ -183,6 +183,7 @@ export async function applyServerSnapshot(payload, effects) {
     renderAll();
   }
   publishSelection();
+  state.syncReview?.();
   await confirmRevisionRendered(state.appliedRevision, state.doc.contentHash, {
     incrementalNoImages: patchedFast && !hasPatchedImage,
   });
@@ -261,12 +262,14 @@ export function createSnapshotStream({ applyServerSnapshot, onReconnect }) {
     es.onopen = () => {
       state.connected = true;
       onReconnect();
+      state.syncReview?.();
       updateTopbarStatus();
     };
 
     es.onmessage = async ev => {
       try {
         const msg = JSON.parse(ev.data);
+        if (msg.type === 'annotations' && msg.sessionId === state.sessionId) state.syncReview?.();
         if (msg.type === 'snapshot' || msg.type === 'revision') {
           state.connected = true;
           if (msg.appliedRevision > state.appliedRevision || !state.doc || msg.forceSync) {

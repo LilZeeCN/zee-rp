@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -119,4 +119,49 @@ test('bare .rp opens with ordered native geometry/images and truthful limits; or
   assert.deepEqual(readFileSync(rp),original);
   for(const [url,projectDir] of [[initial.url,join(dir,'import1')],[second.url,join(dir,'import2')],[out.url,seedDir]])
     await call('studio_open_project',{action:'close',url,projectDir});
+});
+
+test('bare native Repeater never invents row clones, filters or navigation', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'zee-native-repeater-limit-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {generatePrototype}=await import('../scripts/mcp-tools.mjs');
+  const {importToStudioDocument}=await import('../studio/document.mjs');
+  const {exportStudioDocumentToRp}=await import('../studio/export-rp.mjs');
+  const spec=JSON.parse(readFileSync(new URL('./fixtures/rp-row-forms.json',import.meta.url)));
+  spec.datasets.records.rows=Array.from({length:40},(_,i)=>({id:'Record '+i,note:'Note '+i,ready:i%2===0,category:'Any'}));
+  const source=join(dir,'rows.json'),output=join(dir,'source.rp');writeFileSync(source,JSON.stringify(spec));
+  const built=generatePrototype({cwd:dir,source,output,compact:false});
+  assert.equal(built.status,'completed',JSON.stringify(built.diagnostics??built).slice(0,3000));
+  const bareDir=join(dir,'bare'),studioDir=join(dir,'studio');mkdirSync(bareDir);mkdirSync(studioDir);
+  const rp=join(bareDir,'only.rp');copyFileSync(output,rp);const original=readFileSync(rp);
+  const native=readRp(original,{full:true,includeLayout:true}).pages[0].widgets.find(w=>w.type==='Repeater');
+  assert(native);assert.equal(native.raw.Data.body.rows.length,40);
+  const doc=importToStudioDocument(rp,{projectDir:studioDir});
+  const report=doc.sourceMeta.nativeImport;
+  assert.equal(report.status,'partial');
+  assert(report.proxyWidgets>0);
+  assert(report.issues.some(i=>i.code==='native-only-widget'&&i.detail?.includes('Repeater')),JSON.stringify(report));
+  const serialized=JSON.stringify(doc.pages);
+  assert(!serialized.includes('nativeRepeater')&&!serialized.includes('repeaterRowData')&&!serialized.includes('Record 39'));
+  assert.deepEqual(readFileSync(rp),original);
+  const result=await exportStudioDocumentToRp(doc,{projectDir:studioDir,outRpPath:join(dir,'limited.rp')});
+  assert.equal(result.validationPassed,false);
+  assert.equal(result.report.summary.importComplete,false);
+  assert.deepEqual(readFileSync(rp),original);
+});
+
+test('unresolved native local variable is not silently converted to zero or empty text', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'zee-unresolved-lvar-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {importToStudioDocument}=await import('../studio/document.mjs');
+  const {buildStudioRp1Spec,exportStudioDocumentToRp}=await import('../studio/export-rp.mjs');
+  const doc=importToStudioDocument({language:'rp/1',target:9,domain:'web',variables:{amount:{type:'number',value:1}},pages:[{
+    id:'home',name:'Home',canvas:{w:400,h:320},root:{type:'box',id:'root',layout:'stack',w:400,h:320,children:[
+      {id:'save',type:'button',x:20,y:20,w:120,h:40,text:'Save',onClick:[{type:'set-variable',variable:'amount',value:7}]}
+    ]}}]},{projectDir:dir});
+  const button=doc.pages[0].root.children[0];
+  const actions=button.on.click;
+  assert(Array.isArray(actions),JSON.stringify(button.on));
+  actions[0].value='=LVAR1';
+  const spec=buildStudioRp1Spec(doc,{projectDir:dir}).exportSpec;
+  assert(JSON.stringify(spec).includes('=LVAR1'),'unresolved native value was silently replaced');
+  await assert.rejects(exportStudioDocumentToRp(doc,{projectDir:dir,outRpPath:join(dir,'should-not-exist.rp')}));
 });

@@ -24,6 +24,20 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: python -m pip install pillow numpy jsonschema
       # npm test exercises MCP file input through compilation without an Axure template.
+      - name: Install pinned Rust and WASM target
+        run: rustup toolchain install 1.96.0 --profile minimal --target wasm32-unknown-unknown
+      - name: Rust workspace correctness (timed R-tree benchmark is local-only)
+        run: cargo +1.96.0 test --manifest-path studio-rs/Cargo.toml --workspace --locked -- --skip ten_thousand_node_rtree_perf
+        timeout-minutes: 15
+      - run: node scripts/build-rust-canvas.mjs --wasm-only --no-copy
+        timeout-minutes: 10
+      - name: Check Studio WASM release and fingerprints
+        run: node --test test/merge-derived-check.mjs test/studio-wasm-fingerprint-check.mjs
+      - run: node --test test/studio-v2-preview-download-check.mjs
+        timeout-minutes: 6
+      - name: Studio WASM browser correctness (performance benchmark is local-only)
+        run: node --test --test-concurrency=1 --test-name-pattern='^(?!5,000-node)' test/studio-rust-canvas-check.mjs
+        timeout-minutes: 10
       - run: npm test
       - run: npm run test:bin
       - run: npm run test:blank

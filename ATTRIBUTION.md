@@ -15,6 +15,8 @@
 | `test/fixtures/fonts/` | 本仓原创:几何测试字体 | CC0-1.0 | 简单矩形字形,非生产排版用;见目录内 LICENSE.txt |
 | `examples/rp-language/` 引用的图片资源 | 本仓原创简化几何 | MITNC-1.0(随项目) | 移动示例不含真实品牌素材 |
 
+| `studio/web/wasm/zee_canvas_wasm.wasm` | 由本仓 `studio-rs/` 的 Cargo.lock 锁定源码构建 | 项目 MITNC-1.0 + 第三方各自许可 | Rust 1.96.0；第三方依赖和标准库通知见 `studio-rs/THIRD_PARTY_NOTICES.md` 及配套许可证文件；可选原生 headless 可执行文件不随包分发 |
+
 ## 明确排除
 
 - 本仓库**不含**任何从第三方产品提取的图标、图片、字体、截图(figcraft clean-room

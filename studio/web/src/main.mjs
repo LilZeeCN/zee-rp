@@ -1,3 +1,5 @@
+import {setupWorkspace} from './workspace.mjs';
+import { setupReview } from './review.mjs';
 // 画布入口:装配各子系统并暴露 window.__STUDIO_APP__(CDP 截图/命中测试外部契约)。
 import { createEditorRequests } from './api.mjs';
 import { applyServerSnapshot as syncSnapshot, createSnapshotStream } from './sync.mjs';
@@ -56,6 +58,7 @@ const connectSseStream = createSnapshotStream({
   onReconnect() {
     resetLastSelectionKey();
     publishSelection();
+    state.syncReview?.();
   },
 });
 
@@ -89,6 +92,7 @@ function renderSidebar() {
 function renderSelection() {
   renderSidebar();
   renderSelectionOverlay();
+  state.refreshReview?.();
   renderInspector();
 }
 
@@ -218,7 +222,10 @@ async function bootstrap() {
   state.connected = true;
   await applyServerSnapshot(data);
   connectSseStream();
-  fitWorkspace(true);
+  setupWorkspace({renderAll,fitWorkspace,updateCanvasTransform});
+  if(state.restoredView) updateCanvasTransform();
+  else fitWorkspace(true);
+  setupReview({selectPage,refreshSnapshot,fitWorkspace,updateCanvasTransform});
 }
 
 window.__STUDIO_APP__ = {

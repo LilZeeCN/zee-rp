@@ -7,7 +7,7 @@ const connectionProperties = { url: { type: 'string' }, port: { type: 'integer' 
 export const studioTools = [
   {
     name: 'studio_open_project',
-    description: '打开既有工程（sourcePath），或以 design 在新目录初始化可编辑稿。',
+    description: '打开工程（sourcePath）或以 design 新建。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -22,13 +22,24 @@ export const studioTools = [
         domain: { type: 'string', enum: ['mobile', 'web'] },
         port: { type: 'integer', minimum: 0, maximum: 65535 },
         url: { type: 'string' },
+        hostSession: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string' },
+            threadId: { type: 'string' },
+            cwd: { type: 'string' },
+            title: { type: 'string' },
+            mode: { enum: ['same-session', 'fork'] },
+          },
+          additionalProperties: false,
+        },
       },
       additionalProperties: false,
     },
   },
   {
     name: 'studio_describe', readOnly: true,
-    description: '按需查原生与 HTML 设计接口契约。',
+    description: '查询原生与 HTML 设计契约。',
     inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['workflow', 'html-design', 'rp1', 'command', 'node', 'design', 'craft'] }, draft: {type:'object'}, name: { type: 'string' }, names: { type: 'array', items: { type: 'string' } }, partial: { type: 'boolean' }, fields: { type: 'array', items: { type: 'string' } }, operation: { enum: ['create', 'edit'] }, surface: { enum: ['canvas', 'runtime', 'native', 'full-rp1'] }, intent: { type: 'string', enum: ['editorial', 'task', 'learning'] }, platform: { type: 'string', enum: ['mobile', 'web'] }, guideId: { type: 'string' } }, additionalProperties: false },
   },
   {
@@ -169,7 +180,7 @@ export const studioTools = [
       pageId: { type: 'string' },
       stage: { type: 'string', enum: ['planning', 'skeleton', 'content', 'refine', 'review', 'edit'] },
       brief: { anyOf: [{ type: 'string' }, { type: 'object', properties: { task: { type: 'string' }, content: { type: 'array' }, states: { type: 'array' }, constraints: { type: 'array' } }, additionalProperties: false }] },
-      target: { type: 'object', properties: { selection: { enum: ['active'] }, clientId: { type: 'string' }, selectionId: { type: 'string' }, pageId: { type: 'string' }, documentId: { type: 'string' }, revision: { type: 'integer' }, contentHash: { type: 'string' }, nodeIds: { type: 'array' }, role: { type: 'string' }, within: { type: 'string' }, textContains: { type: 'string' } }, oneOf: [{ required: ['pageId'], not: { required: ['selection'] } }, { required: ['selection'], not: { required: ['pageId'] } }], additionalProperties: false },
+      target: { type: 'object', properties: { selection: { enum: ['active'] }, clientId: { type: 'string' }, selectionId: { type: 'string' }, pageId: { type: 'string' }, documentId: { type: 'string' }, revision: { type: 'integer' }, contentHash: { type: 'string' }, nodeIds: { type: 'array' }, role: { type: 'string' }, within: { type: 'string' }, textContains: { type: 'string' } }, oneOf: [{ required: ['pageId'] }, { required: ['selection'] }], additionalProperties: false },
       referencePackId: { type: 'string' }, referencePageId: { type: 'string' }, includeSource: { type: 'boolean' },
       maxBytes: { type: 'integer' },
       includeImages: { type: 'boolean' }, guideId: { type: 'string' }
@@ -221,7 +232,7 @@ export const studioTools = [
   },
   {
     name: 'studio_scenario',
-    description: '验证交互剧本；默认不做遮挡/hitTest校验；hitTest:true 用真实浏览器指针。',
+    description: '验证交互，默认语义检查，不做遮挡/hitTest校验。hitTest:true 启用真实浏览器指针。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -298,8 +309,8 @@ export const studioTools = [
   },
   {
     name: 'studio_operations',
-    description: '查询或取消 Studio 长操作。',
-    inputSchema: { type: 'object', properties: { ...connectionProperties, action: { enum: ['get', 'list', 'cancel'] }, id: { type: 'string' }, requestKey: { type: 'string', minLength: 1, maxLength: 200 }, includeResult: { type: 'boolean' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
+    description: '长任务或批注 annotations，note.action=list/read/claim/propose/reply/resolve/await',
+    inputSchema: { type: 'object', properties: { ...connectionProperties, action: { enum: ['get', 'list', 'cancel','annotations'] }, note: {type:'object'}, id: { type: 'string' }, requestKey: { type: 'string', minLength: 1, maxLength: 200 }, includeResult: { type: 'boolean' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
   },
 ].map(tool => ({
   ...tool,

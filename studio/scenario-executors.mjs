@@ -456,7 +456,7 @@ export async function runInteractionSteps(page, doc, steps, { layer, url = null,
         }
       }
     } else {
-      await page.navigate(`${new URL(await page.evaluate('location.href')).origin}/?clientId=scenario_executor`);
+      await page.navigate(`${new URL(await page.evaluate('location.href')).origin}/?clientId=scenario_executor&renderer=dom`);
       await page.waitForFunction('Boolean(window.__STUDIO_APP__ && window.__STUDIO_RENDERED_REVISION__)');
       const maxBoard = await page.evaluate(`(() => {
         const pages = window.__STUDIO_STATE__?.scene?.pages || [];

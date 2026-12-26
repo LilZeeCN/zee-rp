@@ -30,6 +30,14 @@ export function layerDisplayName(node, page = getActivePageScene()) {
     'dynamic-panel': '动态面板', repeater: '数据列表', instance: '组件实例' })[node.type] || node.name || node.id;
 }
 
+// Preserve the same canvas point under mouse, pinch or button zoom.
+export function zoomAt(x,y,zoom) {
+  const target=Math.min(4,Math.max(.01,zoom)), ratio=target/state.zoom;
+  state.panX=x-(x-state.panX)*ratio;
+  state.panY=y-(y-state.panY)*ratio;
+  state.zoom=target;
+}
+
 export function fitWorkspace(overview = false) {
   const viewport = document.getElementById('canvas-viewport');
   const page = getActivePageScene();
@@ -50,7 +58,7 @@ export function fitWorkspace(overview = false) {
 export function workspaceBounds() {
   const viewport = document.getElementById('canvas-viewport'), vp = viewport.getBoundingClientRect();
   const panel = id => { const el=document.getElementById(id); return el?.getClientRects().length ? el.getBoundingClientRect() : null; };
-  const sidebar=panel('left-sidebar'), inspector=panel('inspector-shell'), topbar=panel('topbar');
+  const sidebar=panel('left-sidebar'), inspector=panel('review-panel') || panel('inspector-shell'), topbar=panel('topbar');
   const left=sidebar ? Math.max(20,sidebar.right-vp.left+20) : 20;
   const right=inspector ? Math.min(vp.width-20,inspector.left-vp.left-20) : vp.width-20;
   const top=topbar ? Math.max(40,topbar.bottom-vp.top+40) : 40;
@@ -138,7 +146,7 @@ export function updateWorkspaceChrome() {
   const search = document.getElementById('tree-search');
   if (search) search.hidden = state.sidebarTab !== 'pages';
   const viewport = document.getElementById('canvas-viewport');
-  if (viewport) viewport.style.cursor = state.spacePressed || state.tool === 'pan' ? 'grab' : 'default';
+  if (viewport) viewport.style.cursor = state.spacePressed || state.tool === 'pan' ? 'grab' : state.tool==='comment' ? 'crosshair' : 'default';
 }
 
 export function updateTopbarStatus() {
@@ -169,10 +177,11 @@ export function updateTopbarStatus() {
 export function applyCanvasTransform() {
   const stage = document.getElementById('canvas-stage');
   const dpr = window.devicePixelRatio || 1;
-  state.panX = Math.round(state.panX*dpr)/dpr;
-  state.panY = Math.round(state.panY*dpr)/dpr;
+  const x=Math.round(state.panX*dpr)/dpr, y=Math.round(state.panY*dpr)/dpr;
   if (stage) {
-    stage.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+    stage.style.transform = `translate(${x}px, ${y}px) scale(${state.zoom})`;
+    const titleScale=String(Math.min(4,1/state.zoom));
+    if(stage.style.getPropertyValue('--title-scale')!==titleScale) stage.style.setProperty('--title-scale',titleScale);
   }
 }
 
