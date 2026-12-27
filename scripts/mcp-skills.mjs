@@ -1,6 +1,8 @@
 // Built-in MCP Skills (SEP-2640) served via @modelcontextprotocol/server/ext/skills.
 // Zero tools/list token overhead; digest-verified across both 2026-07-28 and 2025-11-25 eras.
 
+const discoveryGuide = 'Use listed tools directly. When discover_tools is listed, call discover_tools({name}) for the public schema and example or discover_tools({intent}) to search. For an unlisted target, use invoke_tool({name,arguments}) in this session. Strict profiles only allow their listed tools.';
+
 export const ZEE_RP_SKILL_NAMES = Object.freeze([
   'zee-rp-authoring',
   'zee-rp-studio',
@@ -16,6 +18,8 @@ description: HTML-first Axure prototype authoring, RP/1 editing, and truth-hiera
 ---
 
 # zee-rp Authoring Guide
+
+${discoveryGuide}
 
 ## Default New-Design Workflow
 1. Freely design ordinary HTML/CSS/SVG for the requested product.
@@ -37,7 +41,7 @@ Always keep these evidence layers strictly separate:
 `,
     'zee-rp-studio/SKILL.md': `---
 name: zee-rp-studio
-description: Interactive Studio canvas workflow, atomic commands, revision safety, screenshots, and profile switching.
+description: Interactive Studio canvas workflow, atomic commands, revision safety, screenshots, and on-demand tools.
 ---
 
 # zee-rp Studio Guide
@@ -55,8 +59,10 @@ description: Interactive Studio canvas workflow, atomic commands, revision safet
 Read \`validationPassed\` and the compatibility report after export. A completed operation can still contain import losses or unverified geometry.
 Use \`overwrite:false\` to refuse existing outputs. Bundle import needs an empty target or explicit replacement of a closed Studio project.
 
-## Extended Studio Tools (\`--profile=studio\` or \`--profile=full\`)
-Switch to \`--profile=studio\` (or set \`ZEE_MCP_PROFILE=studio\`) when you need:
+## Studio review and collaboration
+
+${discoveryGuide}
+
 - \`studio_stage\` — stage planning metadata and reference packs.
 - \`studio_design\` — design review, comparison against prior reviews, and exploration.
 - \`studio_scenario\` — semantic interaction checks (with optional \`hitTest: true\` pointer checks).
@@ -84,12 +90,14 @@ When polling jobs, start with \`sinceCursor:"0"\`. Pass the returned \`cursor\` 
 `,
     'zee-rp-surgical-rp/SKILL.md': `---
 name: zee-rp-surgical-rp
-description: Direct surgical inspection and editing of existing Axure .rp/.rplib files with --profile=core or --profile=full.
+description: Direct surgical inspection and editing of existing Axure .rp/.rplib files.
 ---
 
 # zee-rp Surgical \`.rp\` & RP/1 Reference
 
-Start MCP with \`--profile=core\` (16 tools) or \`--profile=full\` (30 tools) to expose these tools directly in \`tools/list\`. Under default \`author\` compatibility mode, calling them still works with a one-time \`<hint>\` unless \`--strict-profile\` is enabled.
+${discoveryGuide}
+
+If discovery is available and rp_command is unlisted, try discover_tools({name:"rp_command"}), then invoke_tool({name:"rp_command",arguments:{action:"describe"}}).
 
 - \`axure_open\` / \`axure_save\` — manage a chained edit session with automatic snapshots and overwrite protection.
 - \`rp_inspect\` — read structure, pages, widgets, variables, interactions, and verification summaries.

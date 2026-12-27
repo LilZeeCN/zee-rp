@@ -1,11 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MCP_PROFILES, jobTools, listMcpTools } from '../scripts/mcp-tools.mjs';
+import { listExposedMcpTools } from '../scripts/mcp-tools.mjs';
 
-function toolsFor(profile) {
-  const allow = MCP_PROFILES[profile];
-  return [...listMcpTools({ profile }), ...(allow ? jobTools.filter(t => allow.has(t.name)) : jobTools)];
-}
+const toolsFor = profile => listExposedMcpTools({ profile });
 
 test('MCP schema character budgets stay disciplined across all profiles', () => {
   const budgets = {

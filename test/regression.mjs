@@ -70,10 +70,11 @@ try {
     assert.equal(desc.command, 'create-global-variable');
     assert.match(run('bin/axure.mjs', ['create-global-variable', '--help']).stdout, /--default-value/);
   });
-  check('MCP tool names are unique (30 full / 15 default author) and rp_command covers all registered CLI commands', () => {
+  check('MCP tool names are unique (30 full / 18 direct + 2 discovery) and rp_command covers all registered CLI commands', () => {
     assert.equal(resolveMcpProfile(), 'author');
     const defaultTools = listExposedMcpTools();
-    assert.equal(defaultTools.length, 15);
+    assert.equal(defaultTools.length, 20);
+    assert.equal(new Set(defaultTools.map(t => t.name)).size, 20);
     const tools = [...listMcpTools({ profile: 'full' }), ...jobTools];
     assert.equal(tools.length, 30);
     assert.equal(new Set(tools.map(t => t.name)).size, tools.length);

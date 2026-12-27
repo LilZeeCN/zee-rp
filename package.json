@@ -417,6 +417,7 @@
     "scripts/interaction-lint.mjs",
     "scripts/ix-actions.mjs",
     "scripts/jobs.mjs",
+    "scripts/mcp-discovery.mjs",
     "scripts/mcp-events.mjs",
     "scripts/mcp-profile.mjs",
     "scripts/mcp-skills.mjs",

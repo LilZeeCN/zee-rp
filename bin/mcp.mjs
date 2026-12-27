@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { describeMcpProfile, MCP_PROFILES, resolveMcpProfile } from '../scripts/mcp-profile.mjs';
+import { describeMcpProfile, MCP_PROFILES, profileTools, resolveMcpProfile } from '../scripts/mcp-profile.mjs';
+import { discoveryInstructions, discoveryTools, discoverTools, unknownTool } from '../scripts/mcp-discovery.mjs';
 import { createResidentCompiler } from '../scripts/compiler-resident.mjs';
 
 let resident, shuttingDown = false;
@@ -74,7 +75,8 @@ try {
   const strictProfile = argv.includes('--strict-profile') || process.env.ZEE_MCP_STRICT_PROFILE === '1';
   const taskPromoteMs = parseTaskPromoteMs();
   process.env.ZEE_MCP_PROFILE = activeProfile;
-  const profileAllow = MCP_PROFILES[activeProfile];
+  process.env.ZEE_MCP_STRICT_PROFILE = strictProfile ? '1' : '0';
+  const profileAllow = profileTools(activeProfile, strictProfile);
 
   // Start the independent Python worker before loading the JS tool graph and
   // protocol. This overlaps imports on fresh processes; it never reads a plan.
@@ -82,7 +84,7 @@ try {
   const [
     { McpServer, ResourceTemplate, ResourceNotFoundError },
     { serveStdio },
-    { listExposedMcpTools, listMcpTools, callCommandTool, jobTools, validateInput },
+    { listExposedMcpTools, callCommandTool, jobTools, validateInput },
     { JobManager },
     { McpEventHub },
     { createZeeRpEventsExtension, createZeeRpTasksExtension },
@@ -99,10 +101,11 @@ try {
     import('../scripts/authoring-workflow.mjs'),
   ]);
 
-  const exposedTools = () => listExposedMcpTools({ profile: activeProfile });
-  const allTools = listExposedMcpTools({ profile: 'full' });
-  const allKnownToolNames = new Set(allTools.map(t => t.name));
-  const profileMeta = describeMcpProfile(activeProfile, [...allKnownToolNames]);
+  const exposedTools = listExposedMcpTools({ profile: activeProfile, strict: strictProfile });
+  const directNames = new Set(exposedTools.map(t => t.name));
+  const catalog = new Map(listExposedMcpTools({ profile: 'full' }).map(tool => [tool.name, tool]));
+  const profileMeta = describeMcpProfile(activeProfile, [...catalog.keys()], strictProfile);
+  const gateways = new Map(discoveryTools.map(tool => [tool.name, tool]));
 
   // Process-wide singletons live outside the serveStdio factory because
   // probe-then-fallback may construct a throwaway probe instance first.
@@ -130,7 +133,7 @@ try {
           logging: {},
           resources: { subscribe: true, listChanged: false },
         },
-        instructions: mcpInstructions,
+        instructions: profileMeta.discovery ? mcpInstructions + ' ' + discoveryInstructions : mcpInstructions,
         extensions: [eventsAdapter.extension, tasksAdapter.extension, skillsExt],
       }
     );
@@ -217,7 +220,7 @@ try {
       }
     );
 
-    mcpServer.server.setRequestHandler('tools/list', async () => ({ tools: exposedTools() }));
+    mcpServer.server.setRequestHandler('tools/list', async () => ({ tools: exposedTools }));
 
     mcpServer.server.setRequestHandler('logging/setLevel', async request => {
       eventHub.setLogLevel(request.params.level);
@@ -236,21 +239,35 @@ try {
 
     mcpServer.server.setRequestHandler('tools/call', async (request, ctx) => {
       try {
-        const name = request.params.name;
-        const input = request.params.arguments ?? {};
-        const isHiddenInProfile = Boolean(profileAllow && allKnownToolNames.has(name) && !profileAllow.has(name));
-        if (isHiddenInProfile && strictProfile) {
+        let name = request.params.name;
+        let input = request.params.arguments ?? {};
+        const gateway = gateways.get(name);
+        // Resolve once, before the shared job, task, validation and event paths.
+        // The catalog excludes both gateways and all unregistered commands.
+        if (gateway && profileMeta.discovery) {
+          validateInput(gateway.inputSchema, input);
+          if (name === 'discover_tools') {
+            const value = discoverTools(catalog, directNames, input);
+            const response = { isError: false, structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] };
+            return appendHintBlock(response, eventHub.drainPendingHints({ max: 3 }));
+          }
+          if (!catalog.has(input.name)) throw unknownTool(input.name);
+          name = input.name;
+          input = input.arguments;
+        }
+        const isHiddenInProfile = catalog.has(name) && !directNames.has(name);
+        if ((gateway && !profileMeta.discovery) || (isHiddenInProfile && strictProfile)) {
           const value = {
             status: 'error',
             code: 'E_TOOL_NOT_IN_PROFILE',
             activeProfile,
             tool: name,
-            availableTools: exposedTools().map(t => t.name),
+            availableTools: [...directNames],
             diagnostics: [{
               code: 'E_TOOL_NOT_IN_PROFILE',
               pointer: '/name',
-              message: `工具 "${name}" 不在当前 "${activeProfile}" 档位内，严格模式已拒绝调用。`,
-              nextAction: '使用 --profile=studio / --profile=core / --profile=full 或 ZEE_MCP_PROFILE 启动 MCP 服务，或改用当前档位内的创作工具。',
+              message: `工具 "${name}" 不在当前 "${activeProfile}" 档位的调用范围内。`,
+              nextAction: '请从 availableTools 中选择工具直接调用。',
             }],
           };
           return { isError: true, structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] };
@@ -265,7 +282,7 @@ try {
         const supportsAsyncJob = isGenOrRevise && !(name === 'generate_prototype' && (input.includeImage || input.verify));
 
         if (isGenOrRevise && input.async === true) {
-          validateInput(listMcpTools({ profile: 'full' }).find(t => t.name === name).inputSchema, input);
+          validateInput(catalog.get(name).inputSchema, input);
           if (name === 'generate_prototype' && input.includeImage) {
             throw Object.assign(new Error('includeImage:true 需要同步生成，请省略 async 或通过任务结果读取预览路径。'), { code: 'E_PREVIEW_IMAGE_ASYNC' });
           }
@@ -283,7 +300,7 @@ try {
           excludeIds.push(started.id);
           response = { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false };
         } else if (supportsAsyncJob && tasksAdapter.canUseTasks(ctx) && taskPromoteMs !== null && input.async !== false) {
-          validateInput(listMcpTools({ profile: 'full' }).find(t => t.name === name).inputSchema, input);
+          validateInput(catalog.get(name).inputSchema, input);
           const raced = await tasksAdapter.raceJobOrPromoteToTask(ctx, {
             startJob: () => (name === 'revise_prototype' ? jobs.startRevision(input) : jobs.startGeneration(input,
               useResident && JSON.stringify(input.spec).length<=65536 ? compilerContext() : undefined)),
@@ -400,9 +417,11 @@ try {
           }
         }
 
-        const hiddenHint = isHiddenInProfile ? eventHub.consumeHiddenToolHint(name, activeProfile) : null;
+        const hiddenHint = isHiddenInProfile && !gateway ? eventHub.consumeHiddenToolHint(name, activeProfile) : null;
         const eventHints = eventHub.drainPendingHints({ excludeIds, max: 3 }) ?? [];
-        return appendHintBlock(response, [...eventHints, ...(hiddenHint ? [hiddenHint] : [])]);
+        const workflowHint = profileMeta.discovery && name === 'studio_describe' && input.topic === 'workflow'
+          ? '工作流中的工具未直接列出时，先用 discover_tools({name}) 查询，再用 invoke_tool({name,arguments}) 调用。' : null;
+        return appendHintBlock(response, [...eventHints, hiddenHint, workflowHint].filter(Boolean));
       } catch (error) {
         const value = {
           status: 'failed',

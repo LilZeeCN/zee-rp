@@ -202,12 +202,17 @@ When running from source, replace the absolute paths with your installation and 
 
 The example uses macOS paths. On Windows, use paths such as `C:/work/zee-rp/bin/mcp.mjs`, `C:/work/zee-rp/.venv/Scripts/python.exe` in the corresponding fields. Use an absolute Node path in `command` if needed. Reconnect MCP after updates.
 
-**Default profile & migration**: The MCP server defaults to `author` (**15 tools, 14,700 schema chars** — **57% smaller** than `full`'s 30 tools / 34,034 chars), covering daily HTML-first / RP/1 authoring, Studio core edits/history/screenshots/exports, official export/browser verification, and async jobs/events. Switch profiles via `--profile=<name>` or `ZEE_MCP_PROFILE=<name>`:
-- `--profile=studio` (17 tools): full canvas review & collaboration (`studio_design`, `studio_scenario`, `studio_stage`, `studio_media`, `studio_merge`).
-- `--profile=core` (16 tools): RP/1 and surgical `.rp` editing (`axure_open`, `axure_save`, `rp_inspect`, `rp_patch`, `rp_command`, `diagnose_prototype`, `sync_prototype`, `generate_from_image`, `prototype_recipe`).
-- `--profile=full` (30 tools): complete compatibility profile including `preview_prototype`.
+**Use all 30 tools in one session**
 
-In default compatibility mode, hidden tools remain callable with a one-time trailing `<hint>` pointing to the best profile; pass `--strict-profile` (or `ZEE_MCP_STRICT_PROFILE=1`) to reject out-of-profile calls.
+The default `author` profile lists 18 common tools and two entry points. Use `studio_design`, `studio_scenario` and `rp_inspect` directly. The other 12 tools are available without changing profiles or restarting, even when a client caches the initial `tools/list`.
+
+- `discover_tools({})` lists names, descriptions and `direct` flags. Search with `discover_tools({intent:"inspect and edit an existing RP"})` for up to three matches.
+- `discover_tools({name:"rp_patch"})` returns the same public schema as `full` and an example. Use this for nested parameters of listed tools too.
+- For `direct:false`, adapt the example arguments and call `invoke_tool`. Try `invoke_tool({name:"rp_command",arguments:{action:"describe",command:"add-interaction"}})` to inspect a native command. Dispatch shares the current edit session, validation, file protections and async jobs. Granting `invoke_tool` grants access to the full set including writes.
+
+`--profile=studio` and `--profile=core` list 17 and 16 specialized tools respectively plus the two entry points. `--profile=full` still lists exactly the original 30 tools. `ZEE_MCP_PROFILE` also selects a startup profile. Compatibility mode continues accepting direct calls by their original names.
+
+Explicit `--strict-profile` or `ZEE_MCP_STRICT_PROFILE=1` preserves the original allowlists (`author` 15, `studio` 17, `core` 16, `full` 30), disables both entry points and rejects direct calls outside the selected list.
 
 **Dual-era MCP v2.6.0 architecture (`2026-07-28` + `2025-11-25`)**:
 - **Server-directed Tasks (SEP-2663 `io.modelcontextprotocol/tasks`)**: When a `2026-07-28` client declares the tasks extension, `generate_prototype` / `revise_prototype` auto-promote to a native Task if execution exceeds `ZEE_MCP_TASK_PROMOTE_MS` (default `4000`ms; set `off` to disable). Pass `async:true` to return a Task immediately or `async:false` to stay synchronous; `tasks/cancel` propagates cooperatively.

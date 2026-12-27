@@ -38,7 +38,8 @@ import { importHtmlToRp1Spec, isHtmlInput } from './html-import.mjs';
 import { DESIGN_INPUT_SCHEMA } from './html-native-design.mjs';
 import { reviewImageStructure } from './image-structure.mjs';
 import { studioTools } from '../studio/mcp-contract.mjs';
-import { DEFAULT_MCP_PROFILE, MCP_PROFILES, describeMcpProfile, resolveMcpProfile } from './mcp-profile.mjs';
+import { DEFAULT_MCP_PROFILE, MCP_PROFILES, describeMcpProfile, profileTools, resolveMcpProfile } from './mcp-profile.mjs';
+import { discoveryTools } from './mcp-discovery.mjs';
 export { DEFAULT_MCP_PROFILE, MCP_PROFILES, describeMcpProfile, resolveMcpProfile };
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -80,24 +81,41 @@ function commandIO(command) {
   return null; // Axvg 的输入输出不是 RP，会话不会改写其参数。
 }
 
-export function listMcpTools({ profile } = {}) {
-  const active = resolveMcpProfile(profile);
-  const allow = MCP_PROFILES[active];
-  const all = sessionTools.map(({ name, description, inputSchema, readOnly }) => ({
-    name,
-    description,
-    inputSchema: publicInputSchema(name, inputSchema),
-    annotations: { readOnlyHint: Boolean(readOnly), destructiveHint: false, openWorldHint: false },
-  }));
-  return allow ? all.filter(t => allow.has(t.name)) : all;
+// Compact only the advertisement. discover_tools returns the full public schema,
+// and the dispatcher always validates against the original tool definition.
+function compactInputSchema(name, shape) {
+  if (name === 'generate_prototype') return shape;
+  for (const [key, field] of Object.entries(shape.properties)) {
+    if (field.enum) continue;
+    const type = field.type ?? field.oneOf?.map(choice => choice.type);
+    if (!type) continue;
+    shape.properties[key] = type === 'array' ? { type, items: { type: field.items?.type } } : { type };
+  }
+  return shape;
 }
 
-export function listExposedMcpTools({ profile } = {}) {
+export function listMcpTools({ profile, strict = process.env.ZEE_MCP_STRICT_PROFILE === '1' } = {}) {
   const active = resolveMcpProfile(profile);
-  const allow = MCP_PROFILES[active];
+  const allow = profileTools(active, strict);
+  return sessionTools.filter(t => !allow || allow.has(t.name)).map(({ name, description, inputSchema, readOnly }) => {
+    const shape = publicInputSchema(name, inputSchema);
+    const compact = !strict && (active === 'author' || (active === 'studio' && name === 'studio_design'));
+    return {
+      name, description,
+      inputSchema: compact ? compactInputSchema(name, shape) : shape,
+      annotations: { readOnlyHint: Boolean(readOnly), destructiveHint: false, openWorldHint: false },
+    };
+  });
+}
+
+export function listExposedMcpTools({ profile, strict = process.env.ZEE_MCP_STRICT_PROFILE === '1' } = {}) {
+  const active = resolveMcpProfile(profile);
+  const allow = profileTools(active, strict);
   return [
-    ...listMcpTools({ profile: active }),
-    ...(allow ? jobTools.filter(t => allow.has(t.name)) : jobTools),
+    ...listMcpTools({ profile: active, strict }),
+    ...jobTools.filter(t => !allow || allow.has(t.name)).map(t => active === 'author' && !strict
+      ? { ...t, inputSchema: stripSchemaDescriptions(t.inputSchema) } : t),
+    ...(allow && !strict ? discoveryTools : []),
   ];
 }
 

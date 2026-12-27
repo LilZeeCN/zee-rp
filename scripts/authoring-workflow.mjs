@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { assertNotProtected, assertWritable, resolveWorkDir } from './engine.mjs';
 import { pythonInvocation } from './python.mjs';
 import { appExists, supportedVersions, templateCandidates, tryDetectFileVersion } from './version.mjs';
+import { routeToolCall } from './mcp-discovery.mjs';
 import { describeMcpProfile, resolveMcpProfile } from './mcp-profile.mjs';
 export async function captureOfficialHtmlScreenshot(options) {
   const { captureOfficialHtmlScreenshot } = await import('./preview-runtime.mjs');
@@ -311,6 +312,7 @@ export function runWorkflow(command, source, extra = {}) {
 
 export function runtimeInfo(toolList, allToolList = null) {
   const visible = new Set(toolList.map(tool=>tool.name));
+  const discovery = visible.has('discover_tools');
   const disk = implementation();
   const hostNative = nativeHostReadiness(9);
   const changedFiles = [...new Set([...Object.keys(loadedFiles), ...Object.keys(disk)])]
@@ -323,12 +325,13 @@ export function runtimeInfo(toolList, allToolList = null) {
       : join(ROOT, 'scripts', 'rplang', 'functions.json'),
     languageFeatureVersion: packageVersion,
     quickstart: {
-      ...(visible.has('diagnose_prototype') ? {
-        capabilitiesCall: { tool: 'diagnose_prototype', arguments: { mode: 'capabilities', topic: 'summary' } },
-        expressionProbeCall: { tool: 'diagnose_prototype', arguments: { expressions: ["left('hello', 2)", 'round(2.5)'] } },
+      ...(discovery ? { discoverCall: { tool: 'discover_tools', arguments: {} } } : {}),
+      ...(visible.has('diagnose_prototype') || discovery ? {
+        capabilitiesCall: routeToolCall(visible, 'diagnose_prototype', { mode: 'capabilities', topic: 'summary' }),
+        expressionProbeCall: routeToolCall(visible, 'diagnose_prototype', { expressions: ["left('hello', 2)", 'round(2.5)'] }),
       } : {}),
-      recipeRouter: visible.has('studio_describe') ? {
-        studioCanvas: { tool: 'studio_describe', arguments: { topic: 'workflow' } },
+      recipeRouter: visible.has('studio_describe') || discovery ? {
+        studioCanvas: routeToolCall(visible, 'studio_describe', { topic: 'workflow' }),
       } : {},
       hardBoundaries: [
         '中继器行内目标传 rowIndex（如 { target: "pick", rowIndex: 0 }）或内联下标 target: "pick[0]"。',
@@ -349,12 +352,14 @@ export function runtimeInfo(toolList, allToolList = null) {
         defaultProfile: meta.defaultProfile,
         availableProfiles: meta.availableProfiles,
         profileGuide: meta.profileGuide,
-        ...(allNames.length ? { hiddenToolCount: meta.hiddenToolCount } : {}),
+        strictProfile: meta.strictProfile,
+        ...(allNames.length ? {
+          directToolCount: allNames.length - meta.hiddenToolCount,
+          hiddenToolCount: meta.hiddenToolCount,
+          callableToolCount: meta.strictProfile ? allNames.length - meta.hiddenToolCount : allNames.length,
+        } : {}),
         ...(process.env.ZEE_MCP_PROTOCOL_ERA ? { protocolEra: process.env.ZEE_MCP_PROTOCOL_ERA } : {}),
         schemaChars: JSON.stringify(toolList).length,
-        ...(activeProfile !== 'full'
-          ? { profileSwitchHint: '当前为精简档位；扩展画布审校/协作（studio_design/studio_scenario/studio_stage/studio_media/studio_merge）用 --profile=studio，底层 RP/1 与 .rp 手术编辑（rp_inspect/rp_patch/rp_command/diagnose_prototype/sync_prototype/generate_from_image）用 --profile=core，全部 30 工具用 --profile=full（或 ZEE_MCP_PROFILE=...）。内置工作流指南见 MCP Skills（skills/list）。' }
-          : {}),
       };
     })(),
     python: pythonEnvironment(),
@@ -371,7 +376,8 @@ export function runtimeInfo(toolList, allToolList = null) {
         generatorSettings: 'fresh-defaults',
       } },
     nextAction: changedFiles.length ? '磁盘实现已变化，请重新连接 MCP 以加载一致版本；Python 子进程每次读取磁盘实现。'
-      : '当前服务与磁盘指纹一致（含编译器与 Studio 服务/前端）。若客户端缺少工具，重新连接以刷新工具清单。' };
+      : discovery ? '工具清单未列出目标时，用 discover_tools({name}) 或 discover_tools({intent}) 查询，再用 invoke_tool({name,arguments}) 执行。'
+      : '当前服务与磁盘指纹一致。请直接调用清单中的工具。' };
 }
 
 export function pythonEnvironment() {

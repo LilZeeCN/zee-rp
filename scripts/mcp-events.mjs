@@ -2,7 +2,7 @@
 // Pure Node built-ins only; zero static dependency on studio/*.
 import { randomUUID } from 'node:crypto';
 import { existsSync, watch } from 'node:fs';
-import { DEFAULT_MCP_PROFILE, recommendProfileForTool } from './mcp-profile.mjs';
+import { DEFAULT_MCP_PROFILE } from './mcp-profile.mjs';
 
 export const LOG_SEVERITY_RANK = Object.freeze({
   debug: 0,
@@ -660,11 +660,7 @@ export class McpEventHub {
     const key = `${activeProfile}:${toolName}`;
     if (this.hintedHiddenTools.has(key)) return null;
     this.hintedHiddenTools.add(key);
-    const recommended = recommendProfileForTool(toolName);
-    const profileAdvice = recommended !== 'full' && recommended !== activeProfile
-      ? `--profile=${recommended} 或 --profile=full（环境变量 ZEE_MCP_PROFILE=${recommended} / full）`
-      : '--profile=full（环境变量 ZEE_MCP_PROFILE=full）';
-    return `工具 "${toolName}" 不在当前 "${activeProfile}" 档位清单内，已按兼容模式放行（每会话仅提示一次）。如需显式暴露并消除该提示，请在 MCP 启动参数加 ${profileAdvice}（加 --strict-profile 可强制拒绝越档调用）。`;
+    return `工具 "${toolName}" 已按兼容模式处理。当前清单未直接列出时，用 discover_tools({name:"${toolName}"}) 查看参数，invoke_tool 在本会话调用。`;
   }
 
   close() {

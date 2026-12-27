@@ -355,6 +355,7 @@ const LIB_SCRIPTS = [
   { script: "reuse-native-flow.mjs", summary: "复用原生页面图并保留段内和段外跳转", evidence: "internal" },
   { script: "reuse-native-page.mjs", summary: "复用一个原生页面生成可编辑变体", evidence: "internal" },
   { script: "scoped-native-edit.mjs", summary: "对原生工程执行有范围约束的编辑", evidence: "internal" },
+  { script: "mcp-discovery.mjs", summary: "MCP 工具按需发现、参数契约和调用示例", evidence: "internal" },
   { script: "mcp-profile.mjs", summary: "MCP 工作模式及公开工具组", evidence: "internal" },
   { script: "mcp-events.mjs", summary: "MCP 异步任务与 Studio 长操作的边沿触发事件推送、源头降噪、游标续传、LOD 0 状态快照与订阅自动回收", evidence: "internal" },
   { script: "mcp-skills.mjs", summary: "MCP 内置工作流 Skills（SEP-2640），通过 ext/skills 零 schema 成本分发指南", evidence: "internal" },

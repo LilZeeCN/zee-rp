@@ -201,12 +201,12 @@ test('verify_prototype auto-exports from rp only and proves real Chrome Boundary
 test('MCP profiles, axure_save cleanup, and batch add-interaction via rp_command with baseline work offline', async () => {
   await session(async ({ client, call }) => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 15);
+    assert.equal(tools.length, 20);
     const rt = await call('runtime_info');
     assert.equal(rt.mcpProfile, 'author');
     assert.equal(rt.defaultProfile, 'author');
-    assert.equal(rt.toolCount, 15);
-    assert.equal(rt.hiddenToolCount, 15);
+    assert.equal(rt.toolCount, 20);
+    assert.equal(rt.hiddenToolCount, 12);
     assert.ok(rt.schemaChars < 16000);
   }, {}, []);
 
@@ -220,21 +220,21 @@ test('MCP profiles, axure_save cleanup, and batch add-interaction via rp_command
 
   await session(async ({ client, call }) => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 16);
+    assert.equal(tools.length, 18);
     const rt = await call('runtime_info');
     assert.equal(rt.mcpProfile, 'core');
-    assert.equal(rt.toolCount, 16);
+    assert.equal(rt.toolCount, 18);
     assert.ok(rt.schemaChars < 20000);
   }, {}, ['--profile=core']);
 
   await session(async ({ client }) => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 15);
+    assert.equal(tools.length, 20);
   }, {}, ['--profile=author']);
 
   await session(async ({ client }) => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 17);
+    assert.equal(tools.length, 19);
   }, {}, ['--profile=studio']);
 
   await session(async ({ call, work }) => {

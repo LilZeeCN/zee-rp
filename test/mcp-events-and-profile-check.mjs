@@ -14,7 +14,7 @@ import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { McpEventHub } from '../scripts/mcp-events.mjs';
 import { ZEE_RP_SKILL_NAMES } from '../scripts/mcp-skills.mjs';
-import { resolveMcpProfile, DEFAULT_MCP_PROFILE, listExposedMcpTools } from '../scripts/mcp-tools.mjs';
+import { resolveMcpProfile, DEFAULT_MCP_PROFILE, listExposedMcpTools, sessionTools, jobTools, validateInput } from '../scripts/mcp-tools.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mcpEntry = join(root, 'bin/mcp.mjs');
@@ -96,7 +96,7 @@ function parseFirstJson(response) {
   return JSON.parse(response.content[0].text);
 }
 
-test('default profile is author (15 tools < 16KB), full exposes 30 tools, compat hints route & throttle, strict rejects, and zee-rp://state serves LOD 0', async () => {
+test('default profile is author (18 direct + 2 discovery < 16k chars), full exposes 30 tools, compat hints route & throttle, strict rejects, and zee-rp://state serves LOD 0', async () => {
   const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'zee-mcp-profile-'));
   try {
     assert.equal(DEFAULT_MCP_PROFILE, 'author');
@@ -106,15 +106,15 @@ test('default profile is author (15 tools < 16KB), full exposes 30 tools, compat
     assert.ok(authorSchemaChars <= 16000, `Expected author (${authorSchemaChars}) <= 16000`);
     assert.ok(authorSchemaChars < fullSchemaChars * 0.5, `Expected author (${authorSchemaChars}) < 50% of full (${fullSchemaChars})`);
 
-    // Default startup -> author (15 tools) + compat mode with one-time throttled <hint>
+    // Default startup -> author (20 entries) + compat mode with one-time throttled <hint>
     await withClient({ cwd: work, env: { AXURE_WRITE_ROOT: work } }, async ({ client }) => {
       assert.equal(client.getProtocolEra(), 'legacy');
       const { tools } = await client.listTools();
       const names = tools.map(t => t.name);
-      assert.equal(names.length, 15);
+      assert.equal(names.length, 20);
       for (const hidden of [
-        'rp_inspect', 'rp_patch', 'rp_command', 'preview_prototype',
-        'studio_design', 'studio_scenario', 'studio_stage', 'studio_media', 'studio_merge',
+        'rp_patch', 'rp_command', 'preview_prototype',
+        'studio_stage', 'studio_media', 'studio_merge',
         'diagnose_prototype', 'sync_prototype', 'generate_from_image', 'prototype_recipe',
         'axure_open', 'axure_save',
       ]) {
@@ -124,28 +124,33 @@ test('default profile is author (15 tools < 16KB), full exposes 30 tools, compat
       const rt = parseFirstJson(await client.callTool({ name: 'runtime_info', arguments: {} }));
       assert.equal(rt.mcpProfile, 'author');
       assert.equal(rt.defaultProfile, 'author');
-      assert.equal(rt.toolCount, 15);
-      assert.equal(rt.hiddenToolCount, 15);
+      assert.equal(rt.toolCount, 20);
+      assert.equal(rt.hiddenToolCount, 12);
       assert.equal(rt.protocolEra, '2025-11-25');
       assert.ok(rt.profileGuide);
-      assert.ok(rt.profileSwitchHint);
+      assert.equal(rt.directToolCount, 18);
+      assert.equal(rt.callableToolCount, 30);
+      assert.equal(rt.profileSwitchHint, undefined);
+      assert.equal(rt.quickstart.capabilitiesCall.tool, 'invoke_tool');
+      assert.equal(rt.schemaChars, JSON.stringify(tools).length);
+      assert.match(client.getInstructions(), /discover_tools.*invoke_tool/);
 
       // LOD 0 workspace state snapshot
       const stateRes = await client.readResource({ uri: 'zee-rp://state' });
       const state = JSON.parse(stateRes.contents[0].text);
       assert.equal(state.server.activeProfile, 'author');
       assert.equal(state.server.protocolEra, '2025-11-25');
-      assert.equal(state.server.hiddenToolCount, 15);
+      assert.equal(state.server.hiddenToolCount, 12);
       assert.deepEqual(state.extensions, { events: false, tasks: false, skills: true });
       assert.ok(state.resources.includes('zee-rp://state'));
 
-      // Compatibility pass-through on hidden tool: recommends best profile, throttles to once per session.
-      const firstCall = await client.callTool({ name: 'rp_inspect', arguments: { view: 'state' } });
+      // Compatibility pass-through on hidden tool: recommends same-session discovery, throttles to once per session.
+      const firstCall = await client.callTool({ name: 'prototype_recipe', arguments: {} });
       assert.equal(firstCall.content.length, 2);
       assert.ok(parseFirstJson(firstCall), 'content[0].text must remain pure JSON');
-      assert.match(firstCall.content[1].text, /^<hint>\n[\s\S]*rp_inspect[\s\S]*--profile=core[\s\S]*--profile=full[\s\S]*\n<\/hint>$/);
+      assert.match(firstCall.content[1].text, /^<hint>\n[\s\S]*prototype_recipe[\s\S]*discover_tools[\s\S]*invoke_tool[\s\S]*\n<\/hint>$/);
 
-      const secondCall = await client.callTool({ name: 'rp_inspect', arguments: { view: 'state' } });
+      const secondCall = await client.callTool({ name: 'prototype_recipe', arguments: {} });
       assert.equal(secondCall.content.length, 1, 'Hidden-tool migration hint must be throttled to once per session');
     });
 
@@ -173,7 +178,12 @@ test('default profile is author (15 tools < 16KB), full exposes 30 tools, compat
       assert.equal(body.code, 'E_TOOL_NOT_IN_PROFILE');
       assert.equal(body.activeProfile, 'author');
       assert.equal(body.availableTools.length, 15);
-      assert.match(body.diagnostics[0].nextAction, /--profile=full/);
+      assert.match(body.diagnostics[0].nextAction, /availableTools/);
+      for (const name of ['discover_tools', 'invoke_tool']) {
+        const r = await client.callTool({name, arguments: {name: 'rp_inspect', arguments: {view: 'state'}}});
+        assert.equal(r.isError, true);
+        assert.equal(parseFirstJson(r).code, 'E_TOOL_NOT_IN_PROFILE');
+      }
     });
 
     // Strict mode via env ZEE_MCP_STRICT_PROFILE=1
@@ -561,6 +571,13 @@ test('Modern 2026-07-28 SEP-2663 TasksExtension handles explicit async, server-d
         assert.equal(parseFirstJson(settled1.result).status, 'completed');
         assert.ok(existsSync(out1));
 
+        const via = await tasksClient.callTool({name: 'invoke_tool', arguments: {
+          name: 'generate_prototype', arguments: {spec: MINIMAL_SPEC, output: join(work, 'via.rp'), async: true},
+        }});
+        assert.equal(via.kind, 'task');
+        const done = await tasksClient.waitFor(via.task.taskId, {pollIntervalMs: 75});
+        assert.equal(parseFirstJson(done.result).status, 'completed');
+
         // 2. Server-directed auto-promotion (no async flag passed, ZEE_MCP_TASK_PROMOTE_MS=0)
         const out2 = join(work, 'task-promoted.rp');
         const outcome2 = await tasksClient.callTool({
@@ -752,9 +769,9 @@ test('McpEventHub unit tests: dedupe, bounded queue, max-3 hints, modern-era sup
     assert.equal(state.recentEvents.length, 5);
     assert.equal(state.server.hiddenToolCount, 1);
 
-    assert.match(hub.consumeHiddenToolHint('studio_design', 'author'), /--profile=studio/);
-    assert.equal(hub.consumeHiddenToolHint('studio_design', 'author'), null);
-    assert.match(hub.consumeHiddenToolHint('preview_prototype', 'author'), /--profile=full/);
+    assert.match(hub.consumeHiddenToolHint('studio_stage', 'author'), /discover_tools/);
+    assert.equal(hub.consumeHiddenToolHint('studio_stage', 'author'), null);
+    assert.match(hub.consumeHiddenToolHint('preview_prototype', 'author'), /invoke_tool/);
   } finally {
     hub.close();
   }
@@ -827,4 +844,128 @@ test('Task scheduling preserves local HTML parsing and default RP/1 preview atta
     for(const mode of [undefined,false])
       assert.equal((await generate('spec-'+mode,{spec:MINIMAL_SPEC,async:mode})).images,1);
   });
+});
+
+for (const mode of ['legacy', { pin: '2026-07-28' }]) {
+  test('One connection discovers and dispatches all 30 contracts, preserving RP state (' + (mode.pin || mode) + ')', async t => {
+    const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'zee-discover-'));
+    t.after(() => rmSync(work, { recursive: true, force: true }));
+    const protectedFile = join(work, 'protected.rp');
+    await withClient({
+      cwd: work, env: { AXURE_WRITE_ROOT: work, AXURE_PROTECTED_PATHS: protectedFile },
+      clientOptions: { versionNegotiation: { mode } },
+    }, async ({ client }) => {
+      const listed = (await client.listTools()).tools;
+      const byName = new Map(listed.map(tool => [tool.name, tool]));
+      const raw = (name, args = {}) => client.callTool({ name, arguments: args });
+      // Exercise a client which refuses to send any name outside its initial list.
+      const call = async (name, args = {}, error = false) => {
+        assert(byName.has(name), name);
+        const result = await raw(name, args);
+        assert.equal(Boolean(result.isError), error, result.content[0].text.slice(0,500));
+        return parseFirstJson(result);
+      };
+      const invoke = (name, args = {}, error = false) => call('invoke_tool', { name, arguments: args }, error);
+      const initial = await call('runtime_info');
+      assert.equal(initial.mcpProfile, 'author');
+      const guide = await raw('studio_describe', {topic:'workflow'});
+      assert.match(guide.content.at(-1).text, /discover_tools.*invoke_tool/);
+      const recommended = JSON.stringify(parseFirstJson(guide)).match(/studio_[a-z_]+/g);
+      for (const name of new Set(recommended)) {
+        if (byName.has(name)) continue;
+        const [tool] = (await call('discover_tools', { name })).tools;
+        assert.equal(tool.example.tool, 'invoke_tool');
+      }
+      assert.equal(byName.get('discover_tools').annotations.readOnlyHint, true);
+      assert.equal(byName.get('invoke_tool').annotations.readOnlyHint, false);
+      const directory = await call('discover_tools');
+      const full = listExposedMcpTools({ profile: 'full' });
+      assert.equal(directory.total, 30);
+      assert.deepEqual(directory.tools.map(t => t.name), full.map(t => t.name));
+      assert.equal(directory.tools.filter(t => t.direct).length, 18);
+      assert.ok(directory.tools.every(t => !t.inputSchema));
+      for (const tool of full) {
+        const entry = (await call('discover_tools', { name: tool.name })).tools[0];
+        assert.equal(entry.direct, byName.has(tool.name));
+        assert.deepEqual(entry.inputSchema, tool.inputSchema, tool.name);
+        const { example } = entry;
+        const args = entry.direct ? example.arguments : example.arguments.arguments;
+        assert.equal(example.tool, entry.direct ? tool.name : 'invoke_tool');
+        if (!entry.direct) assert.equal(example.arguments.name, tool.name);
+        assert(args);
+        validateInput(byName.get(example.tool).inputSchema, example.arguments);
+        validateInput([...sessionTools, ...jobTools].find(t => t.name === tool.name).inputSchema, args);
+        // No GUI, writes or external hosts: compare each handler's rejection to the direct path.
+        const invalid = { unexpectedDiscoveryField: true };
+        const rejected = await invoke(tool.name, invalid, true);
+        const direct = await raw(tool.name, invalid);
+        assert(direct.isError, tool.name);
+        assert.deepEqual(rejected.diagnostics, parseFirstJson(direct).diagnostics, tool.name);
+      }
+      for (const [intent, expected] of [
+        ['读取并修改已有 RP 文件中的交互', ['rp_inspect', 'rp_patch']],
+        ['截图还原为原型', ['generate_from_image']], ['画布审图', ['studio_design']],
+        ['crop photo', ['studio_media']], ['真实指针点击验收', ['studio_scenario']],
+        ['合并分支', ['studio_merge']], ['诊断编译错误', ['diagnose_prototype']],
+      ]) {
+        const results = (await call('discover_tools', { intent })).tools;
+        assert(results.length <= 3);
+        for (const name of expected) assert(results.some(t => t.name === name), intent + ' -> ' + name);
+      }
+      assert.deepEqual((await call('discover_tools', {intent:'zzzzzz'})).tools, []);
+      for (const query of [{name:' '}, {intent:' '}, {name:'jobs',intent:'events'}, {intent:'x'.repeat(513)}])
+        await call('discover_tools', query, true);
+      const malformed = {baseRevision:1, idempotencyKey:'bad-command', commands:[{type:'not-a-command'}]};
+      assert.match((await invoke('studio_command', malformed, true)).diagnostics[0].message, /commands/);
+      for (const name of ['__proto__','constructor','invoke_tool','discover_tools','rp_read','missing']) {
+        assert.equal((await invoke(name, {}, true)).diagnostics[0].code, 'E_UNKNOWN_TOOL');
+        assert.equal((await call('discover_tools', {name}, true)).diagnostics[0].code, 'E_UNKNOWN_TOOL');
+      }
+      for (const input of [{}, {name:'runtime_info',arguments:[]}, {name:'jobs',arguments:{},extra:true}])
+        await call('invoke_tool', input, true);
+      const { tools: [diagnose] } = await call('discover_tools', { name: 'diagnose_prototype' });
+      assert.equal((await call(diagnose.example.tool, diagnose.example.arguments)).topic, 'summary');
+      const source = join(work,'generated.rp');
+      const gen = await invoke('generate_prototype', {spec: MINIMAL_SPEC, output: source, async:true});
+      const job = await invoke('jobs', {action:'get',id:gen.id,waitMs:30000});
+      assert.equal(job.status,'completed',JSON.stringify(job).slice(0,500));
+      const before = readFileSync(source);
+      writeFileSync(protectedFile, before);
+      assert.match((await invoke('axure_open',{path:protectedFile},true)).diagnostics[0].message, /受保护/);
+      assert.equal((await invoke('axure_open',{path:source})).opened,source);
+      assert.equal((await call('rp_inspect',{view:'state'})).active,true);
+      const widget = readRp(before).pages[0].widgets.find(w => w.text === 'Push Test');
+      const target = {guid:widget.guid};
+      await invoke('rp_patch',{target, text:'同会话改字'});
+      const output = join(work,'saved.rp');
+      await invoke('axure_save',{as:output});
+      assert.equal((await call('rp_inspect',{view:'widget',path:output,target})).text,'同会话改字');
+      assert(readFileSync(source).equals(before));
+      assert(readFileSync(protectedFile).equals(before));
+      assert.equal((await invoke('runtime_info')).pid,initial.pid);
+      assert.deepEqual((await client.listTools()).tools,listed);
+    });
+  });
+}
+
+test('Specialized profiles share discovery while strict allowlists remain closed', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'zee-discovery-specialized-'));
+  t.after(() => rmSync(cwd, {recursive:true, force:true}));
+  for (const [profile, target, args] of [
+    ['studio', 'rp_inspect', {view:'state'}],
+    ['core', 'studio_describe', {topic:'workflow'}],
+  ]) {
+    for (const strict of [false, true]) {
+      await withClient({cwd, args:['--profile='+profile, ...(strict ? ['--strict-profile'] : [])]}, async ({client}) => {
+        const names = (await client.listTools()).tools.map(t => t.name);
+        assert(!names.includes(target));
+        assert.equal(names.includes('discover_tools'), !strict);
+        assert.equal(names.includes('invoke_tool'), !strict);
+        const result = await client.callTool({name:'invoke_tool', arguments:{name:target, arguments:args}});
+        assert.equal(Boolean(result.isError), strict);
+        if (strict) assert.equal(parseFirstJson(result).code, 'E_TOOL_NOT_IN_PROFILE');
+        else assert.equal(parseFirstJson(result).view ?? parseFirstJson(result).ok, profile === 'studio' ? 'state' : true);
+      });
+    }
+  }
 });

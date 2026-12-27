@@ -217,12 +217,17 @@ zee-rp clone-library-widget /path/to/components.rplib /path/to/project.rp /path/
 
 上面是 macOS 路径示例。Windows 可用 `C:/work/zee-rp/bin/mcp.mjs`、`C:/work/zee-rp/.venv/Scripts/python.exe` 填写对应字段。Node 不在默认路径时，`command` 也使用绝对路径。安装更新后重新连接 MCP。
 
-**默认档位与迁移**：默认启动 `author` 档位（15 个工具，schema 仅 14,700 字符，较 `full` 的 30 个工具 / 34,034 字符减少 **57%**），覆盖日常新稿/改稿、Studio 核心编辑/历史/截图/导出、官方导出/浏览器验证以及异步任务与事件。按需切换档位（支持启动参数 `--profile=<name>` 或环境变量 `ZEE_MCP_PROFILE=<name>`）：
-- `--profile=studio`（17 工具）：深度画布审校与协作（补齐 `studio_design`、`studio_scenario`、`studio_stage`、`studio_media`、`studio_merge`）。
-- `--profile=core`（16 工具）：RP/1 与底层 `.rp` 手术编辑（补齐 `axure_open`、`axure_save`、`rp_inspect`、`rp_patch`、`rp_command`、`diagnose_prototype`、`sync_prototype`、`generate_from_image`、`prototype_recipe`）。
-- `--profile=full`（30 工具）：完整兼容档（含 `preview_prototype` 及全部工具）。
+**同一会话按需调用 30 个工具**
 
-默认兼容模式下直接调用隐藏工具仍会放行，并按会话每工具仅提示一次推荐档位（`<hint>`）；加 `--strict-profile`（或 `ZEE_MCP_STRICT_PROFILE=1`）可严格拒绝越档调用。
+默认 `author` 列出 18 个常用工具和 2 个入口。审图 `studio_design`、真实指针验收 `studio_scenario` 和原生检查 `rp_inspect` 可直接使用。其余 12 个工具可随时调用，无需切换档位或重启。客户端只需缓存首次 `tools/list` 的结果。
+
+- `discover_tools({})` 返回 30 个工具的名称、用途和 `direct` 标识。用 `discover_tools({intent:"读取并修改已有 RP 的文字"})` 检索最多 3 个候选。
+- `discover_tools({name:"rp_patch"})` 返回与 `full` 一致的公开参数定义和示例。直接列出的工具也能这样查询嵌套参数。
+- 对于 `direct:false` 的工具，按示例替换实际参数，调用 `invoke_tool`。例如 `invoke_tool({name:"rp_command",arguments:{action:"describe",command:"add-interaction"}})` 可以只读查询交互命令。调用会沿用当前编辑链、参数校验、文件保护和异步任务。`invoke_tool` 能执行写操作，授权时按完整工具集处理。
+
+`--profile=studio` 与 `--profile=core` 分别列出 17 和 16 个专用工具，另加同样的两个入口。`--profile=full` 仍直接列出全部 30 个业务工具。也可用 `ZEE_MCP_PROFILE` 指定启动档位。兼容模式保留按原名直接调用的行为。
+
+显式 `--strict-profile` 或 `ZEE_MCP_STRICT_PROFILE=1` 沿用原有白名单（`author` 15、`studio` 17、`core` 16、`full` 30），禁用两个入口，同时拒绝清单外的直接调用。
 
 **MCP v2.6.0 双代架构（`2026-07-28` + `2025-11-25` 自动协商）**：
 - **服务端主导异步（SEP-2663 `io.modelcontextprotocol/tasks`）**：声明 Tasks 扩展的 `2026-07-28` 客户端调用 `generate_prototype` / `revise_prototype` 时，超过 `ZEE_MCP_TASK_PROMOTE_MS`（默认 `4000`ms，设 `off` 关闭自动升级）会自动升级为原生 Task 句柄，也可显式传 `async:true` 立即返回或 `async:false` 强制同步；支持 `tasks/cancel` 取消。
