@@ -2481,8 +2481,11 @@ export async function inspectRpBytes(inputBytes, { path = '(browser)' } = {}) {
         const child = docGraph.objects.get(item.value);
         if (!child) continue;
         const meta = metaOf(child.id);
-        if (meta.folder || (field(child.body, 'children')?.items ?? []).length) { folders.push({ name: meta.label, folder: [...trail] }); visit(child, [...trail, meta.label]); continue; }
-        items.push({ name: meta.label, kind: meta.kind ?? kind, folder: [...trail], guidIndex: meta.guidIndex });
+        const hasChildren = Boolean(field(child.body, 'children')?.items?.length);
+        // Axure 允许页面下挂子页：有子节点不等于文件夹，能解析到包的节点仍是页面/母版。
+        if (meta.folder || (hasChildren && meta.guidIndex === undefined)) folders.push({ name: meta.label, folder: [...trail] });
+        else items.push({ name: meta.label, kind: meta.kind ?? kind, folder: [...trail], guidIndex: meta.guidIndex });
+        if (hasChildren) visit(child, [...trail, meta.label]);
       }
     };
     if (tree) visit(tree, []);

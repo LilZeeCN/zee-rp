@@ -11,6 +11,24 @@ import { addInteractions } from '../scripts/ix-actions.mjs';
 import { generatePrototype } from '../scripts/mcp-tools.mjs';
 import { writeNativeScene } from '../scripts/native-scene.mjs';
 import { setWidgetText } from '../scripts/set-widget-text.mjs';
+import { encodePayload, field, parsePayload } from '../scripts/parse-payload.mjs';
+import { diffRpBytes, inspectRpBytes } from '../scripts/rp-browser-core.mjs';
+import { encodeRecord, readRecords, replaceRecord } from '../scripts/rp-records.mjs';
+import { readRp } from '../scripts/rp-read.mjs';
+
+// 把站点地图最后一个顶层页面挪到第一个页面下面，等价于在 Axure 页面树里缩进成子页。
+function nestLastPageUnderFirst(file) {
+  const record = readRecords(file).find(item => item.className === 'Axure:DesignDocument');
+  const doc = parsePayload(record);
+  const root = doc.objects.get(doc.roots.find(node => node.tag === 0x0f).value);
+  const site = doc.objects.get(field(root.body, 'sitemap').value);
+  const top = field(doc.objects.get(field(site.body, 'tree').value).body, 'children').items;
+  const childRef = top.pop();
+  const parentRef = top[0];
+  field(doc.objects.get(parentRef.value).body, 'children').items.push(childRef);
+  field(doc.objects.get(childRef.value).body, 'parent-node').value = parentRef.value;
+  return replaceRecord(file, record, encodeRecord(record, record.strings, encodePayload(doc.roots)));
+}
 
 test('diff-rp: 真阴性对比报告零噪音，真阳性精确命中两处已知修改', () => {
   const work = mkdtempSync(join(tmpdir(), 'zee-diff-rp-'));
@@ -96,6 +114,38 @@ test('diff-rp: 多页 RP/1 性能与 GUI 重存真阴性（存在本地样本时
     if (existsSync(calcA) && existsSync(calcB)) {
       const guiDiff = diffRp(calcA, calcB);
       assert.equal(guiDiff.summary.totalChanges, 0, JSON.stringify(guiDiff.changes, null, 2));
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('diff-rp: 带子页的页面仍按页面读取，页内改动不漏报', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'zee-diff-rp-nested-'));
+  try {
+    const scene = writeNativeScene(synthesizeBlankProject({ version: 9 }), {
+      scene: {
+        items: [{
+          itemType: 1, type: 0, name: 'ParentLabel', rect: { location: { x: 20, y: 20 }, size: { width: 200, height: 32 } },
+          text: { paragraphs: [{ horizontalAlignment: 0, inlines: [{ text: 'Before', family: 'Arial', size: 16, weight: 400, textColor: { r: 0, g: 0, b: 0 } }] }] },
+        }],
+      },
+    });
+    const before = nestLastPageUnderFirst(createBlankPage(scene, 'Child').file);
+    const beforePath = join(work, 'before.rp');
+    const afterPath = join(work, 'after.rp');
+    writeFileSync(beforePath, before);
+
+    for (const rp of [readRp(before), await inspectRpBytes(before)]) {
+      assert.deepEqual(rp.pages.map(page => [page.name, page.folder]), [['Page 1', []], ['Child', ['Page 1']]]);
+      assert.deepEqual(rp.sitemap.folders, []);
+      assert.ok(rp.pages[0].widgets.some(widget => widget.name === 'ParentLabel'));
+    }
+
+    setWidgetText(beforePath, afterPath, 'Page 1', 'ParentLabel', 'After');
+    for (const diff of [diffRp(beforePath, afterPath), await diffRpBytes(before, readFileSync(afterPath))]) {
+      assert.equal(diff.hasChanges, true);
+      assert.deepEqual(diff.changes.widgets.map(change => [change.kind, change.page, change.widget]), [['modified', 'Page 1', 'ParentLabel']]);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
