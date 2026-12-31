@@ -12,7 +12,7 @@ import { generatePrototype } from '../scripts/mcp-tools.mjs';
 import { writeNativeScene } from '../scripts/native-scene.mjs';
 import { setWidgetText } from '../scripts/set-widget-text.mjs';
 import { encodePayload, field, parsePayload } from '../scripts/parse-payload.mjs';
-import { diffRpBytes, inspectRpBytes } from '../scripts/rp-browser-core.mjs';
+import { diffRpBytes, inspectRpBytes, readDocumentTreeMaps, compareMatchedPageTopology } from '../scripts/rp-browser-core.mjs';
 import { encodeRecord, readRecords, replaceRecord } from '../scripts/rp-records.mjs';
 import { readRp } from '../scripts/rp-read.mjs';
 
@@ -131,7 +131,14 @@ test('diff-rp: 带子页的页面仍按页面读取，页内改动不漏报', as
         }],
       },
     });
-    const before = nestLastPageUnderFirst(createBlankPage(scene, 'Child').file);
+    const flat = createBlankPage(scene, 'Child').file;
+    const before = nestLastPageUnderFirst(flat);
+    // Moving a page in the sitemap alone is a semantic change, even without widget edits.
+    for (const d of [diffRp(flat, before), await diffRpBytes(flat, before)]) {
+      assert.equal(d.summary?.totalChanges ?? d.totalChanges, 1);
+      assert.equal(d.changes.pages[0].page, 'Child');
+      assert.deepEqual(d.changes.pages[0].changes.folder, { before: [], after: ['Page 1'] });
+    }
     const beforePath = join(work, 'before.rp');
     const afterPath = join(work, 'after.rp');
     writeFileSync(beforePath, before);
@@ -150,4 +157,57 @@ test('diff-rp: 带子页的页面仍按页面读取，页内改动不漏报', as
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
+
+test('document tree projection: package identity, hierarchy, real folders and damaged references are independent', () => {
+  const ref = value => ({ tag: 3, value });
+  const pair = (type, id) => ({ tag: 0x13, values: [type, id] });
+  const str = text => ({ tag: 8, text });
+  const list = (...items) => ({ tag: 2, items });
+  const dict = props => ({ tag: 1, entries: Object.entries(props).map(([key, value]) => [str(key), value]) });
+  const objects = new Map();
+  const obj = (id, props) => {
+    const object = { id, body: dict(props) };
+    objects.set(id, object); return object;
+  };
+  const node = (id, ...children) => obj(id, { children: list(...children.map(ref)) });
+  const info = (id, name, type, guid) => obj(id, { 'package-name': str(name), 'package-id': pair(type, guid) });
+  const map = (id, root, entries) => obj(id, { tree: ref(root), 'node-table': { tag: 1, entries: entries.map(([id, v]) => [ref(id), v]) } });
+  const doc = obj(1, { PackageInfos: list(...[101,102,103,104,105].map(ref)), sitemap: ref(2), mastermap: ref(3) });
+  info(101,'Parent',1,201); info(102,'Child',1,202); info(103,'Sibling',1,203);
+  info(104,'MasterParent',2,204); info(105,'MasterChild',2,205);
+  node(10,11,17); node(11,12,13); node(12,14); node(13); node(14); node(17);
+  obj(51,{name:str('Folder')});obj(52,{name:str('EmptyFolder')});
+  map(2,10,[[11,ref(51)],[12,pair(1,201)],[13,pair(1,203)],[14,pair(1,202)],[17,ref(52)]]);
+  node(20,21);node(21,22);node(22);
+  map(3,20,[[21,pair(2,204)],[22,pair(2,205)]]);
+  const strings=['Axure:Page','Axure:Master'];
+  const errors=[];
+  const read=()=>readDocumentTreeMaps({objects},doc,strings,(kind,message,extra)=>errors.push({kind,...extra}));
+  let {site,masterMap}=read();
+  assert.deepEqual(site.items.map(p=>[p.name,p.folder,p.guidIndex]),[
+    ['Parent',['Folder'],201],['Child',['Folder','Parent'],202],['Sibling',['Folder'],203]]);
+  assert.deepEqual(site.folders,[{name:'Folder',folder:[]},{name:'EmptyFolder',folder:[]}]);
+  assert.deepEqual(masterMap.items.map(p=>[p.name,p.folder]),[['MasterParent',[]],['MasterChild',['MasterParent']]]);
+  assert.deepEqual(errors,[]);
+  // Package reference remains a page even when its PackageInfo is missing.
+  field(doc.body,'PackageInfos').items.splice(0,1);
+  // A bad child cycle must not cause unbounded recursion or duplicate valid pages.
+  field(objects.get(14).body,'children').items.push(ref(12));
+  ({site}=read());
+  assert.equal(site.items[0].guidIndex,201);
+  assert.equal(site.items.length,3);
+  assert.deepEqual(errors.map(e=>e.kind),['missing-tree-package-info','repeated-tree-node']);
+});
+
+test('matched page topology: same-name identities, relative reorder and insertion are distinct', () => {
+  const a={name:'Same',folder:[]}, b={name:'Same',folder:[]}, c={name:'C',folder:[]};
+  const a2={name:'Same',folder:['F']}, b2={name:'Same',folder:[]}, c2={name:'C',folder:[]}, added={name:'new',folder:[]};
+  const matches=[[a,a2],[b,b2],[c,c2]];
+  const reordered=compareMatchedPageTopology(matches,[a,b,c],[added,b2,a2,c2]);
+  assert.deepEqual(reordered.map(e=>[e.kind,e.page,e.changes]),[
+    ['modified',a2,{folder:{before:[],after:['F']},order:{before:0,after:1}}],
+    ['moved',b2,{order:{before:1,after:0}}]]);
+  const insertion=compareMatchedPageTopology(matches,[a,b,c],[added,a2,b2,c2]);
+  assert.deepEqual(insertion.map(e=>[e.kind,e.page,e.changes]),[['modified',a2,{folder:{before:[],after:['F']}}]]);
 });

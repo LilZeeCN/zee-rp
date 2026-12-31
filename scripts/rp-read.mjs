@@ -18,6 +18,7 @@ import { guidKey } from './duplicate-page.mjs';
 import { EVENTS } from './ix-actions.mjs';
 import { detectFileVersion, versionLabel } from './version.mjs';
 import { createRpLayoutReader, diagramOrder } from './rp-layout-read.mjs';
+import { readDocumentTreeMaps } from './rp-browser-core.mjs';
 
 // wx.MSDataObject 的 DOAName 常量（实测值）。
 const DOA = { POSITION: 3221225573, SIZE: 3221225577 };
@@ -774,63 +775,7 @@ function describeRp(file, version, records, { full = false, path = null, include
   const docRoot = docGraph.objects.get(docGraph.roots.find(n => n.tag === 0xf)?.value);
   if (!docRoot) throw new Error('DesignDocument root object is missing');
 
-  // guidIndex → PackageInfo（名称 + 类型）。页面和母版共用这一张表。
-  const packageInfos = new Map();
-  for (const item of field(docRoot.body, 'PackageInfos')?.items ?? []) {
-    const info = docGraph.objects.get(item.value);
-    const values = pairValues(field(info?.body ?? {}, 'package-id'));
-    if (!values) continue;
-    packageInfos.set(values[1], {
-      name: strOf(field(info.body, 'package-name')) ?? '(未命名)',
-      kind: docRecord.strings[values[0] - 1],
-      className: info.className,
-      guidIndex: values[1]
-    });
-  }
-
-  // 站点地图 / 母版面板：按树的顺序（含文件夹递归）遍历，比 PackageInfo 列表顺序更贴近 Axure 面板。
-  // node-table 的值有两种：tag 0x13 值对 [类型字符串, 包 GUID 下标] = 页面/母版；
-  //                        tag 3 引用 = 文件夹（Axure:MasterTreeFolder，name 在对象里）。
-  const readTreeMap = (mapField, kind) => {
-    const folders = [], items = [];
-    const mapNode = docGraph.objects.get(field(docRoot.body, mapField)?.value);
-    const nodeTable = field(mapNode?.body ?? {}, 'node-table');
-    const tree = docGraph.objects.get(field(mapNode?.body ?? {}, 'tree')?.value);
-    const metaOf = nodeId => {
-      const entry = nodeTable?.entries?.find(([key]) => key.value === nodeId);
-      const value = entry?.[1];
-      const pair = pairValues(value);
-      if (pair) {
-        const info = packageInfos.get(pair[1]);
-        return { label: info?.name ?? `(节点#${nodeId})`, kind: info?.kind, guidIndex: info?.guidIndex, folder: false };
-      }
-      if (value?.tag === 3) {
-        const folder = docGraph.objects.get(value.value);
-        return { label: strOf(field(folder?.body ?? {}, 'name')) ?? `(节点#${nodeId})`, folder: true };
-      }
-      return { label: `(节点#${nodeId})`, folder: false };
-    };
-    const visit = (node, trail) => {
-      for (const item of field(node?.body ?? {}, 'children')?.items ?? []) {
-        const child = docGraph.objects.get(item.value);
-        if (!child) continue;
-        const meta = metaOf(child.id);
-        const hasChildren = Boolean(field(child.body, 'children')?.items?.length);
-        // Axure 允许页面下挂子页：有子节点不等于文件夹，能解析到包的节点仍是页面/母版。
-        if (meta.folder || (hasChildren && meta.guidIndex === undefined)) folders.push({ name: meta.label, folder: [...trail] });
-        else items.push({ name: meta.label, kind: meta.kind ?? kind, folder: [...trail], guidIndex: meta.guidIndex });
-        if (hasChildren) visit(child, [...trail, meta.label]);
-      }
-    };
-    if (tree) visit(tree, []);
-    if (!items.length && !folders.length) {
-      // 树被裁剪或为空的旧文件：退回 PackageInfo 列表（只取目标类型）。
-      for (const info of packageInfos.values()) if (info.kind === kind) items.push({ name: info.name, kind, folder: [], guidIndex: info.guidIndex });
-    }
-    return { items, folders };
-  };
-  const site = readTreeMap('sitemap', 'Axure:Page');
-  const masterMap = readTreeMap('mastermap', 'Axure:Master');
+  const { site, masterMap } = readDocumentTreeMaps(docGraph, docRoot, docRecord.strings, problem);
   const pages = site.items, masters = masterMap.items;
 
   // 全局变量。

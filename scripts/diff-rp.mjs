@@ -12,6 +12,7 @@ import { field, parsePayload } from './parse-payload.mjs';
 import { EVENTS } from './ix-actions.mjs';
 import { readRecords } from './rp-records.mjs';
 import { readRp } from './rp-read.mjs';
+import { compareMatchedPageTopology } from './rp-browser-core.mjs';
 
 const NULL_GUID = '0'.repeat(32);
 const EVENT_NAMES = new Map(Object.entries(EVENTS).map(([name, type]) => [type, name]));
@@ -342,34 +343,13 @@ export function diffRp(beforeInput, afterInput, options = {}) {
     { name: 'guid', fn: p => p.packageGuid },
     { name: 'name', fn: p => p.name },
   ]);
-  const pageChanges = [];
+  const pageChanges = compareMatchedPageTopology(pageMatch.matched, before.pageEntries, after.pageEntries)
+    .map(({ kind, page, changes }) => ({ kind, page: page.name, guid: page.packageGuid, changes }));
   const pageKeyMap = new Map();
   for (const [pA, pB] of pageMatch.matched) {
     const key = pB.packageGuid ?? pB.name;
     pageKeyMap.set(pA, key);
     pageKeyMap.set(pB, key);
-    const changes = {};
-    if (pA.name !== pB.name) changes.name = { before: pA.name, after: pB.name };
-    if (JSON.stringify(pA.folder) !== JSON.stringify(pB.folder)) {
-      changes.folder = { before: pA.folder, after: pB.folder };
-    }
-    if (Object.keys(changes).length) {
-      pageChanges.push({ kind: 'modified', page: pB.name, guid: pB.packageGuid, changes });
-    }
-  }
-  // Check relative order changes among surviving matched pages
-  const orderedA = pageMatch.matched.map(([a]) => a).sort((x, y) => x.order - y.order);
-  const orderedB = pageMatch.matched.map(([, b]) => b).sort((x, y) => x.order - y.order);
-  for (let i = 0; i < orderedB.length; i++) {
-    const b = orderedB[i];
-    const pair = pageMatch.matched.find(([, y]) => y === b);
-    const idxInA = orderedA.indexOf(pair[0]);
-    if (idxInA !== i) {
-      const existing = pageChanges.find(c => c.page === b.name && c.kind === 'modified');
-      const orderDiff = { before: idxInA, after: i };
-      if (existing) existing.changes.order = orderDiff;
-      else pageChanges.push({ kind: 'moved', page: b.name, guid: b.packageGuid, changes: { order: orderDiff } });
-    }
   }
   for (const p of pageMatch.removed) pageChanges.push({ kind: 'removed', page: p.name, guid: p.packageGuid });
   for (const p of pageMatch.added) pageChanges.push({ kind: 'added', page: p.name, guid: p.packageGuid });

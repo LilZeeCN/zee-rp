@@ -2298,6 +2298,80 @@ function readInteractions(graph, mapNode, widgetsByGuid, panelStates) {
   return results;
 }
 
+// One document-tree projection for Node and the self-contained browser worker.
+// A typed package reference identifies a page/master. Children only determine traversal.
+export function readDocumentTreeMaps(docGraph, docRoot, strings, problem = () => {}) {
+  const packageInfos = new Map();
+  for (const item of field(docRoot.body, 'PackageInfos')?.items ?? []) {
+    const info = docGraph.objects.get(item.value);
+    const values = pairValues(field(info?.body ?? {}, 'package-id'));
+    if (!values) continue;
+    packageInfos.set(values[1], {
+      name: strOf(field(info.body, 'package-name')) ?? '(未命名)',
+      kind: strings[values[0] - 1], guidIndex: values[1],
+    });
+  }
+  const project = (mapField, kind) => {
+    const folders = [], items = [];
+    const map = docGraph.objects.get(field(docRoot.body, mapField)?.value);
+    const tree = docGraph.objects.get(field(map?.body, 'tree')?.value);
+    const entries = field(map?.body, 'node-table')?.entries ?? [];
+    const byNode = new Map();
+    for (const [key, value] of entries) {
+      if (!byNode.has(key.value)) byNode.set(key.value, value);
+      else problem('duplicate-tree-node-entry', `${mapField} 节点 #${key.value} 有重复映射`, { mapField, nodeId: key.value });
+    }
+    const visited = new Set(tree ? [tree.id] : []);
+    const pending = [];
+    const enqueue = (node, trail) => {
+      const children = field(node?.body, 'children')?.items ?? [];
+      for (let i = children.length - 1; i >= 0; i--) pending.push({ nodeId: children[i].value, trail });
+    };
+    if (tree) enqueue(tree, []);
+    while (pending.length) {
+      const { nodeId, trail } = pending.pop();
+      if (visited.has(nodeId)) {
+        problem('repeated-tree-node', `${mapField} 节点 #${nodeId} 重复访问（循环或重复引用）`, { mapField, nodeId });
+        continue;
+      }
+      visited.add(nodeId);
+      const node = docGraph.objects.get(nodeId);
+      if (!node) {
+        problem('missing-tree-node', `${mapField} 节点 #${nodeId} 找不到记录`, { mapField, nodeId });
+        continue;
+      }
+      const value = byNode.get(nodeId);
+      const pair = pairValues(value);
+      let name;
+      if (pair && Number.isInteger(pair[1]) && pair[1] > 0) {
+        const guidIndex = pair[1];
+        const info = packageInfos.get(guidIndex);
+        name = info?.name ?? `(节点#${nodeId})`;
+        if (!info) problem('missing-tree-package-info', `${mapField} 节点 #${nodeId} 缺少 PackageInfo，保留原包 GUID 引用`, { mapField, nodeId, guidIndex });
+        items.push({ name, kind: info?.kind ?? kind, folder: [...trail], guidIndex });
+      } else if (value?.tag === 3) {
+        const folder = docGraph.objects.get(value.value);
+        name = strOf(field(folder?.body, 'name')) ?? `(节点#${nodeId})`;
+        if (!folder) problem('missing-tree-folder', `${mapField} 节点 #${nodeId} 缺少文件夹记录`, { mapField, nodeId });
+        folders.push({ name, folder: [...trail] });
+      } else {
+        // Preserve the legacy display fallback for damaged files, but report uncertainty.
+        name = `(节点#${nodeId})`;
+        problem('unresolved-tree-node', `${mapField} 节点 #${nodeId} 无法判定类型`, { mapField, nodeId });
+        if (field(node.body, 'children')?.items?.length) folders.push({ name, folder: [...trail] });
+        else items.push({ name, kind, folder: [...trail], guidIndex: undefined });
+      }
+      enqueue(node, [...trail, name]);
+    }
+    if (!items.length && !folders.length) {
+      for (const info of packageInfos.values()) if (info.kind === kind)
+        items.push({ name: info.name, kind, folder: [], guidIndex: info.guidIndex });
+    }
+    return { items, folders };
+  };
+  return { site: project('sitemap', 'Axure:Page'), masterMap: project('mastermap', 'Axure:Master') };
+}
+
 export async function inspectRpBytes(inputBytes, { path = '(browser)' } = {}) {
   const file = toUint8Array(inputBytes);
   const version = detectFileVersionBytes(file);
@@ -2341,44 +2415,7 @@ export async function inspectRpBytes(inputBytes, { path = '(browser)' } = {}) {
   const docGraph = graphs.get(docRecord.index);
   const docRoot = docGraph.objects.get(docGraph.roots.find(n => n.tag === 0xf)?.value);
   const docType = intOf(field(docRoot?.body ?? {}, 'document-type')) ?? 1;
-  const packageInfos = new Map();
-  for (const item of field(docRoot.body, 'PackageInfos')?.items ?? []) {
-    const info = docGraph.objects.get(item.value);
-    const values = pairValues(field(info?.body ?? {}, 'package-id'));
-    if (!values) continue;
-    packageInfos.set(values[1], { name: strOf(field(info.body, 'package-name')) ?? '(未命名)', kind: docRecord.strings[values[0] - 1], guidIndex: values[1] });
-  }
-
-  const readTreeMap = (mapField, kind) => {
-    const folders = [], items = [];
-    const mapNode = docGraph.objects.get(field(docRoot.body, mapField)?.value);
-    const nodeTable = field(mapNode?.body ?? {}, 'node-table');
-    const tree = docGraph.objects.get(field(mapNode?.body ?? {}, 'tree')?.value);
-    const metaOf = nodeId => {
-      const value = nodeTable?.entries?.find(([k]) => k.value === nodeId)?.[1];
-      const pair = pairValues(value);
-      if (pair) { const info = packageInfos.get(pair[1]); return { label: info?.name ?? `(节点#${nodeId})`, kind: info?.kind, guidIndex: info?.guidIndex, folder: false }; }
-      if (value?.tag === 3) { const folder = docGraph.objects.get(value.value); return { label: strOf(field(folder?.body ?? {}, 'name')) ?? `(节点#${nodeId})`, folder: true }; }
-      return { label: `(节点#${nodeId})`, folder: false };
-    };
-    const visit = (node, trail) => {
-      for (const item of field(node?.body ?? {}, 'children')?.items ?? []) {
-        const child = docGraph.objects.get(item.value);
-        if (!child) continue;
-        const meta = metaOf(child.id);
-        const hasChildren = Boolean(field(child.body, 'children')?.items?.length);
-        // Axure 允许页面下挂子页：有子节点不等于文件夹，能解析到包的节点仍是页面/母版。
-        if (meta.folder || (hasChildren && meta.guidIndex === undefined)) folders.push({ name: meta.label, folder: [...trail] });
-        else items.push({ name: meta.label, kind: meta.kind ?? kind, folder: [...trail], guidIndex: meta.guidIndex });
-        if (hasChildren) visit(child, [...trail, meta.label]);
-      }
-    };
-    if (tree) visit(tree, []);
-    if (!items.length && !folders.length) for (const info of packageInfos.values()) if (info.kind === kind) items.push({ name: info.name, kind, folder: [], guidIndex: info.guidIndex });
-    return { items, folders };
-  };
-  const site = readTreeMap('sitemap', 'Axure:Page');
-  const masterMap = readTreeMap('mastermap', 'Axure:Master');
+  const { site, masterMap } = readDocumentTreeMaps(docGraph, docRoot, docRecord.strings, problem);
   const globalVariables = [];
   const variableSet = [...docGraph.objects.values()].find(o => o.className === 'Axure:GlobalVariableSet');
   for (const item of field(variableSet?.body ?? {}, 'global-variables')?.items ?? []) {
@@ -2481,15 +2518,49 @@ export async function inspectRpBytes(inputBytes, { path = '(browser)' } = {}) {
   };
 }
 
+// Both callers resolve package identity first, then compare the same topology.
+export function compareMatchedPageTopology(matched, beforePages, afterPages) {
+  const pairsByBefore = new Map(matched.map(pair => [pair[0], pair]));
+  const pairsByAfter = new Map(matched.map(pair => [pair[1], pair]));
+  const orderA = beforePages.filter(page => pairsByBefore.has(page));
+  const orderB = afterPages.filter(page => pairsByAfter.has(page));
+  const rankA = new Map(orderA.map((page, index) => [page, index]));
+  const output = [], byAfter = new Map();
+  for (const [a, b] of matched) {
+    const changes = {};
+    if (a.name !== b.name) changes.name = { before: a.name, after: b.name };
+    if (JSON.stringify(a.folder ?? []) !== JSON.stringify(b.folder ?? []))
+      changes.folder = { before: a.folder ?? [], after: b.folder ?? [] };
+    if (Object.keys(changes).length) {
+      const entry = { kind: 'modified', page: b, changes };
+      byAfter.set(b, entry); output.push(entry);
+    }
+  }
+  for (let i = 0; i < orderB.length; i++) {
+    const b = orderB[i], [a] = pairsByAfter.get(b);
+    const prior = rankA.get(a);
+    if (prior === i) continue;
+    const order = { before: prior, after: i };
+    const existing = byAfter.get(b);
+    if (existing) existing.changes.order = order;
+    else output.push({ kind: 'moved', page: b, changes: { order } });
+  }
+  return output;
+}
+
 export async function diffRpBytes(beforeBytes, afterBytes) {
   const [before, after] = await Promise.all([inspectRpBytes(beforeBytes, { path: 'before.rp' }), inspectRpBytes(afterBytes, { path: 'after.rp' })]);
   const changes = { pages: [], variables: [], widgets: [], interactions: [] };
   const pageMapA = new Map(before.pages.map(p => [p.packageGuid || p.name, p]));
   const pageMapB = new Map(after.pages.map(p => [p.packageGuid || p.name, p]));
+  const matched = [...pageMapA].flatMap(([key, page]) => pageMapB.has(key) ? [[page, pageMapB.get(key)]] : []);
+  for (const { kind, page, changes: topology } of compareMatchedPageTopology(matched, before.pages, after.pages)) {
+    changes.pages.push({ kind, page: page.name, changes: topology,
+      ...(topology.name ? { before: topology.name.before, after: topology.name.after } : {}) });
+  }
   for (const [k, pA] of pageMapA) {
     const pB = pageMapB.get(k);
     if (!pB) { changes.pages.push({ kind: 'removed', page: pA.name }); continue; }
-    if (pA.name !== pB.name) changes.pages.push({ kind: 'modified', page: pB.name, before: pA.name, after: pB.name });
     const wA = new Map(pA.widgets.map(w => [w.guid || w.name || `${w.type}:${w.x},${w.y}`, w]));
     const wB = new Map(pB.widgets.map(w => [w.guid || w.name || `${w.type}:${w.x},${w.y}`, w]));
     for (const [wk, a] of wA) {
