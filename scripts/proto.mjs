@@ -899,7 +899,7 @@ export function buildInteractiveRp(
     return false;
   };
   const renameSymbols = [...sourceMap]
-    .filter(symbol => !['canvas-paint-alias','local-paint-alias'].includes(symbol.nativeRole) && typeof symbol.display === 'string' && symbol.display !== symbol.name)
+    .filter(symbol => !['canvas-paint-alias','local-paint-alias'].includes(symbol.nativeRole) && typeof symbol.display === 'string')
     .sort((a, b) => (b.nativeName ?? b.name).length - (a.nativeName ?? a.name).length);
   const renames = new Map();
   for (const symbol of renameSymbols) {
@@ -921,6 +921,7 @@ export function buildInteractiveRp(
       else if (match.kind === 'grp') nextName = `${symbol.display}_容器${match.suffix}`;
       else if (match.kind === 'slot') nextName = `${symbol.display}_槽位${match.suffix}`;
       else nextName = `${symbol.display}${match.suffix}`;
+      if (nextName === w.name) continue;
       renames.set(key, { record: w.record, id: w.id, name: nextName });
     }
   }

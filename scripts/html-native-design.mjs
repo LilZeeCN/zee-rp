@@ -646,6 +646,86 @@ function liftMeasuredRepeater(anchor,rule,projectNative,nodes,pageId,formLosses)
       rowHeight:node.rowHeight,rowGap:node.rowGap,leafMetrics,reason:rule.reason}}};
 }
 
+function autoNameInteractiveDesignNodes(result, nodes, ordinary) {
+  const staticKinds = new Set(['box', 'card', 'label', 'paragraph', 'image', 'path', 'icon', 'divider', 'sparkline', 'badge']);
+  const statefulKeys = ['styles', 'selected', 'disabled', 'checked', 'hidden', 'when', 'adaptive', 'tableColumns'];
+  const referencedIds = new Set();
+  const collectRefs = value => {
+    if (Array.isArray(value)) { for (const entry of value) collectRefs(entry); return; }
+    if (typeof value === 'string') {
+      if (value.startsWith('=')) {
+        for (const match of value.matchAll(/@([A-Za-z_][A-Za-z0-9_-]*)/g)) referencedIds.add(match[1]);
+      }
+      return;
+    }
+    if (!object(value)) return;
+    for (const [k, v] of Object.entries(value)) {
+      if (k === 'target' || k === 'widget') {
+        if (typeof v === 'string' && v.trim()) referencedIds.add(v.trim().replace(/^@/, ''));
+        else if (object(v) && typeof v.ref === 'string' && v.ref.trim()) referencedIds.add(v.ref.trim().replace(/^@/, ''));
+      } else {
+        collectRefs(v);
+      }
+    }
+  };
+  if (result.on) collectRefs(result.on);
+  for (const node of nodes.values()) if (node.on) collectRefs(node.on);
+
+  const usedNames = new Set();
+  for (const node of nodes.values()) {
+    if (typeof node.name === 'string' && node.name.trim()) usedNames.add(node.name.trim());
+  }
+
+  const cleanText = raw => String(raw ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const isMeaningful = s => s && !/^[\s>›‹<>×÷·•|—–\-+….,:;!?/\\()[\]{}]+$/.test(s);
+  const collectChildText = (node, out) => {
+    if (out.length >= 2 || !node) return;
+    if (['label', 'paragraph', 'button'].includes(node.type) && typeof node.text === 'string') {
+      const t = cleanText(node.text);
+      if (isMeaningful(t)) { out.push(t); return; }
+    }
+    for (const ch of node.children ?? []) {
+      collectChildText(ch, out);
+      if (out.length >= 2) break;
+    }
+  };
+  const stripTechPrefix = id => String(id).replace(/^(?:bg-|grp-|btn-|txt-|img-|inp-|lbl-)+/, '') || String(id);
+  const accessibleLabels = ordinary.accessibleLabels;
+
+  for (const node of nodes.values()) {
+    if (node.id === 'root' || node.name !== undefined) continue;
+    const needsName = !staticKinds.has(node.type)
+      || Boolean(node.on && Object.keys(node.on).length)
+      || referencedIds.has(node.id)
+      || node.visible === false
+      || statefulKeys.some(k => Object.hasOwn(node, k));
+    if (!needsName) continue;
+
+    let candidate = '';
+    const aria = cleanText(accessibleLabels?.get(node.id));
+    if (aria) candidate = aria;
+    else if (typeof node.text === 'string' && cleanText(node.text)) candidate = cleanText(node.text);
+    else if (typeof node.placeholder === 'string' && cleanText(node.placeholder)) candidate = cleanText(node.placeholder);
+    else if (node.type === 'box' && Array.isArray(node.children) && node.children.length) {
+      const parts = [];
+      collectChildText(node, parts);
+      if (parts.length) candidate = parts.join(' ');
+    }
+    if (!candidate) candidate = cleanText(stripTechPrefix(node.id));
+    candidate = candidate.slice(0, 32).trim();
+    if (!candidate) candidate = stripTechPrefix(node.id).slice(0, 32);
+
+    let unique = candidate;
+    let seq = 2;
+    while (usedNames.has(unique)) {
+      const suffix = ` ${seq++}`;
+      unique = candidate.slice(0, Math.max(1, 32 - suffix.length)).trim() + suffix;
+    }
+    node.name = goodWidgetName(unique, node.id);
+    usedNames.add(node.name);
+  }
+}
+
 function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
   const result=ordinary.spec.pages[0];
   result.id=page.id;
@@ -944,6 +1024,10 @@ function applyDesign(ordinary,manifest,page,projectNative,mapping=null) {
     child.fill='#00000000';
     clippedPaintAliases.push({...proof,fill:color,childScope:scopes.get(proof.child),ownerScope:scopes.get(proof.owner),
       normalForm:'transparent-clipped-paint'});
+  }
+  autoNameInteractiveDesignNodes(result, nodes, ordinary);
+  for (const ev of declaredEvents) {
+    if (!ev.pageLevel && nodes.has(ev.id)) ev.name = nodes.get(ev.id).name ?? ev.id;
   }
   // Surviving static copy can be checked by exact source-map scope. Promoted
   // repeater fields are checked against the dataset and item template instead.

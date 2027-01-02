@@ -20,14 +20,15 @@ export async function resolvePointerHit(page, selector) {
     if (!el) return { found: false, reason: 'not-found' };
     el.scrollIntoView({block:'center', inline:'center'});
     let rect = el.getBoundingClientRect();
-    if ((!rect.width || !rect.height) && el.getAttribute('data-label')?.startsWith('grp-')) {
+    if ((!rect.width || !rect.height) && el.querySelector('[data-label]')) {
       const child = [...el.querySelectorAll('[data-label]')].find(child => {
         const r = child.getBoundingClientRect(), cs = child.ownerDocument.defaultView.getComputedStyle(child);
         return r.width && r.height && cs.visibility !== 'hidden' && cs.display !== 'none';
       });
       if (child) { child.scrollIntoView({block:'center', inline:'center'}); rect = child.getBoundingClientRect(); }
     }
-    const hitContainer = el.getAttribute('data-label')?.startsWith('bg-grp-') ? el.parentElement : el;
+    const label = el.getAttribute('data-label') || '';
+    const hitContainer = el.parentElement && (/^bg-(?:grp-|box-)/.test(label) || /_底板(?:_\d+)?$/.test(label)) ? el.parentElement : el;
     const points = [[.5,.5],[.25,.5],[.75,.5],[.5,.8],[.25,.8],[.75,.8]];
     const samples = rect.width && rect.height ? points.map(([a,b]) => [rect.left+rect.width*a,rect.top+rect.height*b]) : [];
     let point = null, occludedBy = null;

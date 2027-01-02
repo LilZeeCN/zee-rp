@@ -448,6 +448,7 @@ async function extractInBrowserDom(design = false, late = false, vectors = [], a
         ...(cell ? {tablePart: [el.colSpan, el.rowSpan].every(v=>v === undefined || v === 1)
           && !el.hasAttribute('aria-colspan') && !el.hasAttribute('aria-rowspan') ? 'cell' : 'span'} : {}),
         ...(design ? { name: el.getAttribute('data-rp-name') || undefined, keep: !!el.id,
+          accessibleLabel: (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim() || undefined,
           order: cs.position==='static' ? 0 : (Number(cs.zIndex) || 0) * 2 + 1 } : {}),
         tag,
         absX,
@@ -743,6 +744,7 @@ function normalizeImportedTree(node, parentAbsX, parentAbsY, state) {
   };
 
   if (cur.name) out.name=cur.name;
+  if (cur.accessibleLabel && state.accessibleLabels) state.accessibleLabels.set(id, cur.accessibleLabel);
   if (cur.tablePart) state.tableParts.set(id, cur.tablePart);
   if (state.editableDesign && state.usedExactIds.has(id) && cur.domId!==id)
     throw Object.assign(Error('HTML id conflicts with a generated RP/1 id: '+id), { code:'E_DESIGN_ID' });
@@ -1094,7 +1096,7 @@ export function normalizeHtmlSnapshot(extracted, {
       imageCount: 0,
       svgCount: 0,
       nodesByDomId: new Map(),
-      tableParts: new Map(),vectorIds:new Map(),
+      tableParts: new Map(),vectorIds:new Map(),accessibleLabels:new Map(),
       bgHistogram: new Map(),
       textHistogram: new Map(),
     };
@@ -1175,7 +1177,7 @@ export function normalizeHtmlSnapshot(extracted, {
       formControlCount: state.formControlCount, imageCount: state.imageCount, svgCount: state.svgCount,
       ...(editableDesign ? { warnings: extracted.warnings } : {}),
     };
-    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns, tableParts: state.tableParts, vectorIds:state.vectorIds };
+    if (editableDesign) return { spec, assets: state.savedAssets, summary, textRuns: state.textRuns, tableParts: state.tableParts, vectorIds:state.vectorIds, accessibleLabels:state.accessibleLabels };
     promoteHtmlTables(rootNode, state.tableParts, [...state.nodesByDomId.values()].map(n=>n.on).filter(Boolean));
     const dslProc = spawnPythonSync(['-B', '-c', `
 import json, sys

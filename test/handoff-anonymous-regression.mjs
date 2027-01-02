@@ -30,3 +30,39 @@ test('HTML-first implicit static names reevaluate by symbolic role and never era
  const studioDoc=importToStudioDocument(gen.source,{projectDir:rp+'.source'});const go=studioDoc.pages[0].root.children.find(n=>n.id==='toggle');go.on.click.push({type:'set-text',target:'title',text:'现在是交互目标'});const reexport=await exportStudioDocumentToRp(studioDoc,{projectDir:rp+'.source',outRpPath:join(cwd,'changed.rp')});assert(reexport.threeZerosPassed);const rebuilt=readNativeWidgetMap(reexport.outRpPath).symbols;assert(rebuilt.find(s=>s.id==='page_1/title').display);assert.equal(rebuilt.find(s=>s.id==='page_1/decoration').display,'');assert.equal(rebuilt.find(s=>s.id==='page_1/same').display,'same');
  if(process.env.ZEE_TEST_OFFICIAL_NATIVE==='1'){const result=await verifyOfficialPreview({cwd,rp:reexport.outRpPath,source:reexport.sourcePath,engine:'official',steps:[{action:'click',target:'toggle'},{action:'expect',target:'title',expect:{text:'现在是交互目标'}}],noCache:true,fast:true,proofDirectory:false});assert.equal(result.status,'completed',JSON.stringify(result).slice(-2000));assert.equal(result.passed,2);}
 });
+
+test('HTML-first interactive nodes get readable names without technical prefixes and wrapper layers are humanized',async t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-readable-names-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const html=`<title>自动可读命名回归</title><style>*{box-sizing:border-box}body{margin:0;font:14px Arial}div,button,input{position:absolute}#heading{left:12px;top:10px;width:200px;height:24px}#ornament{left:240px;top:10px;width:24px;height:24px;background:#336699}#card_search{left:12px;top:44px;width:260px;height:44px;background:#F1F5F9;border:1px solid #CBD5E1}#card_search span{left:10px;top:12px;width:180px;height:20px}#icon_bell{left:284px;top:44px;width:36px;height:36px;background:#FFFFFF;border:1px solid #CBD5E1}#dup_a{left:12px;top:104px;width:100px;height:32px}#dup_b{left:124px;top:104px;width:100px;height:32px}#kw_input{left:12px;top:150px;width:220px;height:34px}</style><div id="heading">纯静态标题</div><div id="ornament"></div><div id="card_search" role="link"><span>搜索网盘文件</span></div><div id="icon_bell" role="link" aria-label="消息通知"><span>›</span></div><button id="dup_a">确定</button><button id="dup_b">确定</button><input id="kw_input" placeholder="输入关键词">`;
+ const rp=join(cwd,'readable.rp');
+ const frozen=await generateCreativeDesign({cwd,output:rp,design:{html,viewport:{width:480,height:320}}});
+ assert.equal(frozen.status,'awaiting-mapping');
+ const mapping={pages:{page_1:{click:{card_search:[{type:'set-text',target:'heading',text:'已点击'}],icon_bell:[{type:'set-text',target:'heading',text:'通知'}]}}}}
+ const gen=await generateCreativeDesign({cwd,output:rp,design:{draft:frozen.draft,mapping}});
+ assert.equal(gen.status,'completed',JSON.stringify(gen).slice(0,2500));
+ const page=readRp(readFileSync(rp),{full:true}).pages[0];
+ const named=page.widgets.map(w=>w.name).filter(Boolean);
+ assert.equal(named.filter(n=>/^(?:bg-|grp-|btn-|txt-|img-|inp-|frame-)/.test(n)).length,0,'unexpected technical names: '+JSON.stringify(named));
+ assert(named.includes('搜索网盘文件'),JSON.stringify(named));
+ assert(named.includes('搜索网盘文件_底板'),JSON.stringify(named));
+ assert(named.includes('消息通知'),JSON.stringify(named));
+ assert(named.includes('消息通知_底板'),JSON.stringify(named));
+ assert(named.includes('确定')&&named.includes('确定 2'),JSON.stringify(named));
+ assert(named.includes('输入关键词'),JSON.stringify(named));
+ const spec=JSON.parse(readFileSync(join(rp+'.source','source.json')));
+ const byId=id=>spec.pages[0].root.children.find(n=>n.id===id);
+ assert(!Object.hasOwn(byId('ornament'),'name'),'static ornament stays anonymous');
+ const ornamentSym=readNativeWidgetMap(rp).symbols.find(s=>s.id==='page_1/ornament');
+ assert.equal(ornamentSym.display,'');
+});
+
+test('RP/1 interactive box without explicit name humanizes its generated bg- wrapper instead of leaking bg-grp-',t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'zee-rp1-wrapper-'));t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+ const source=join(cwd,'spec.json'),output=join(cwd,'spec.rp');
+ writeFileSync(source,JSON.stringify({language:'rp/1',target:9,pages:[{id:'p1',name:'测试',canvasRoot:true,anonymousStatic:true,canvas:{w:390,h:300},root:{id:'root',type:'box',layout:'stack',w:390,h:300,children:[{id:'search_bar',type:'box',layout:'stack',x:16,y:16,w:240,h:40,fill:'#F1F5F9',on:{click:[{type:'set-text',target:'out',text:'ok'}]},children:[{id:'out',type:'label',x:12,y:10,w:120,h:20,text:'搜索'}]}]}}]}));
+ const res=generatePrototype({cwd,source,output,compact:false});
+ assert.equal(res.status,'completed',JSON.stringify(res).slice(0,2500));
+ const names=readRp(readFileSync(output),{full:true}).pages[0].widgets.map(w=>w.name).filter(Boolean);
+ assert(!names.some(n=>n.startsWith('bg-grp-')||n.startsWith('bg-box-')),'leaked raw bg wrapper: '+JSON.stringify(names));
+ assert(names.includes('grp-search_bar_底板'),JSON.stringify(names));
+});

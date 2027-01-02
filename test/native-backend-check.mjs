@@ -91,7 +91,32 @@ test('native backend contracts: zero subprocesses, interactions, forms, and batc
         leaves++;
         return;
       }
-      const info = widgets.get(item.name) ?? [...widgets].find(([n]) => n.endsWith(`-${item.name}`))?.[1];
+      const lookupLeaf = rawName => {
+        const direct = widgets.get(rawName);
+        if (direct) return direct;
+        const mFrameBg = rawName.match(/^(?:[A-Za-z0-9_-]+-)?bg-frame-(.+?)(_\d+)?$/);
+        if (mFrameBg) {
+          const hit = widgets.get(`${mFrameBg[1]}_画板底板${mFrameBg[2] ?? ''}`);
+          if (hit) { assert(!widgets.has(rawName), `leaked raw wrapper ${rawName}`); return hit; }
+        }
+        const mFrame = rawName.match(/^frame-(.+?)(_\d+)?$/);
+        if (mFrame) {
+          const hit = widgets.get(`${mFrame[1]}（画板层）${mFrame[2] ?? ''}`);
+          if (hit) return hit;
+        }
+        const mBg = rawName.match(/^bg-(?:box-)?(.+?)(_\d+)?$/);
+        if (mBg) {
+          const hit = widgets.get(`${mBg[1]}_底板${mBg[2] ?? ''}`) ?? widgets.get(`${mBg[1]}_外框${mBg[2] ?? ''}`);
+          if (hit) { assert(!widgets.has(rawName), `leaked raw wrapper ${rawName}`); return hit; }
+        }
+        const mGrp = rawName.match(/^grp-box-(.+?)(_\d+)?$/);
+        if (mGrp) {
+          const hit = widgets.get(`${mGrp[1]}_容器${mGrp[2] ?? ''}`);
+          if (hit) return hit;
+        }
+        return [...widgets].find(([n]) => n.endsWith(`-${rawName}`))?.[1];
+      };
+      const info = lookupLeaf(item.name);
       assert(info, `Missing native leaf ${item.name}`);
       const { g, o } = info;
       assert.equal(field(prop(g, o, 101), 'X').value, item.rect.location.x);
